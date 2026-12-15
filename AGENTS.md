@@ -4,4 +4,4 @@
 - Keep scanner behavior deterministic and paths relative to the requested root.
 - Add tests when changing scanner behavior or CLI output.
 - Run `.venv\Scripts\python.exe -m pytest --basetemp=.pytest_cache/tmp` and `.venv\Scripts\python.exe -m build --no-isolation` before committing.
-- Phase 2 requires explicit user approval.
+- Phase 3 requires explicit user approval.

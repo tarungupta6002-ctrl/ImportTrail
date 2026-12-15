@@ -1,7 +1,7 @@
 # ImportTrail
 
-ImportTrail Phase 1 finds JavaScript and TypeScript source files in a repository.
-It returns root-relative paths in stable order. It does not read source contents.
+ImportTrail finds JavaScript and TypeScript files and analyzes their static dependencies.
+The Phase 1 scanner still returns root-relative paths in stable order without reading source contents.
 
 ## Requirements
 
@@ -14,7 +14,7 @@ On Windows, use the existing virtual environment explicitly:
 ```powershell
 .venv\Scripts\python.exe -m pip install -e .
 .venv\Scripts\python.exe -m pytest --basetemp=.pytest_cache/tmp
-.venv\Scripts\python.exe -m build
+.venv\Scripts\python.exe -m build --no-isolation
 ```
 
 ## Usage
@@ -28,4 +28,19 @@ The CLI prints a JSON array of paths. The Python API is `importtrail.scan_reposi
 Supported suffixes are `.js`, `.jsx`, `.mjs`, `.cjs`, `.ts`, `.tsx`, `.mts`, and `.cts`.
 The scan skips `.git`, `.venv`, `node_modules`, `dist`, `build`, `coverage`, `.next`, `.nuxt`, `.pytest_cache`, `__pycache__`, `.mypy_cache`, and `.ruff_cache` directories at any depth. It also skips symlinks. Each `--exclude` glob matches a root-relative path or a final file or directory name. Patterns are case-sensitive. An invalid root produces exit code 2 from the CLI.
 
-Phase 1 only discovers files. Dependency analysis and other features require separate approval.
+## Dependency analysis
+
+```powershell
+.venv\Scripts\python.exe -m importtrail.analysis_cli .
+.venv\Scripts\importtrail-analyze.exe . --exclude "*.test.ts"
+```
+
+`importtrail.analyze_repository(root, exclude=())` returns an `AnalysisResult` with typed `files`, `dependencies`, `diagnostics`, and a NetworkX `DiGraph`. `to_dict()` produces JSON-safe data. The new CLI prints that data as JSON. The original `importtrail` command and `scan_repository` API retain their Phase 1 behavior.
+
+The analyzer uses Tree-sitter to identify static ES imports, re-exports, direct `require("...")` calls, and export declarations. Each occurrence keeps its root-relative source path, one-based line number, and original string specifier. It uses the JavaScript grammar for `.js`, `.jsx`, `.mjs`, and `.cjs`; TypeScript for `.ts`, `.mts`, and `.cts`; and TSX for `.tsx`.
+
+Relative imports with a supported explicit extension require an exact scanned file. Extensionless imports consider every supported suffix at the named path and every `index` file under the named directory. One match resolves locally; zero matches are unresolved; multiple matches are ambiguous. An explicit `.js` import does not silently map to `.ts`. Bare imports are recorded as external packages, including scoped package roots. Non-relative aliases, absolute paths, dynamic targets, and escaped specifiers are not guessed. Syntax and resolution problems appear in `diagnostics`.
+
+Graph edges point from the importing file to the resolved local file or a `package:NAME` external node. Unresolved and ambiguous occurrences have no edge. Repeated imports retain separate dependency records and graph edge occurrences.
+
+Phase 3 requires separate approval.

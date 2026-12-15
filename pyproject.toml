@@ -4,15 +4,22 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "importtrail"
-version = "0.1.0"
-description = "Scan repositories for JavaScript and TypeScript source files"
+version = "0.2.0"
+description = "Scan and analyze JavaScript and TypeScript dependencies"
 readme = "README.md"
 requires-python = ">=3.12"
 license = "MIT"
 authors = [{name = "ImportTrail contributors"}]
+dependencies = [
+  "tree-sitter>=0.25,<0.28",
+  "tree-sitter-javascript>=0.25,<0.26",
+  "tree-sitter-typescript>=0.23,<0.24",
+  "networkx>=3.4,<4",
+]
 
 [project.scripts]
 importtrail = "importtrail.cli:main"
+importtrail-analyze = "importtrail.analysis_cli:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
