@@ -1,0 +1,22 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "importtrail"
+version = "0.1.0"
+description = "Scan repositories for JavaScript and TypeScript source files"
+readme = "README.md"
+requires-python = ">=3.12"
+license = "MIT"
+authors = [{name = "ImportTrail contributors"}]
+
+[project.scripts]
+importtrail = "importtrail.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra"
