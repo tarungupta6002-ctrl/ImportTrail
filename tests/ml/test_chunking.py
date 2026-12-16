@@ -35,3 +35,14 @@ def test_syntax_error_and_empty_file(tmp_path: Path) -> None:
     report = chunk_repository(tmp_path)
     assert any(item.code == "syntax_error" for item in report.diagnostics)
     assert all(item.path != "empty.js" for item in report.chunks)
+
+
+def test_deep_member_access_does_not_exhaust_python_stack(tmp_path: Path) -> None:
+    source = "function read() { return root" + ".member" * 1400 + "; }"
+    (tmp_path / "deep.js").write_text(source, encoding="utf-8")
+
+    report = chunk_repository(tmp_path)
+
+    assert [chunk.kind for chunk in report.chunks] == ["module", "function"]
+    assert report.chunks[1].name == "read"
+    assert not report.diagnostics

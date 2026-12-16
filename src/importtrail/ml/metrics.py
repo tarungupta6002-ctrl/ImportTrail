@@ -35,18 +35,17 @@ def _measure(chunk: Chunk) -> dict[str, int]:
     depth = 0
     parameters = 0
 
-    def visit(node: Node, nesting: int) -> None:
+    def visit(node: Node, nesting: int, is_else_if: bool = False) -> None:
         nonlocal branches, depth, parameters
         if node.type in _BRANCHES:
             branches += 1
-        if node.type in _NESTING:
+        if node.type in _NESTING and not is_else_if:
             nesting += 1
             depth = max(depth, nesting)
-        if node.type in {"formal_parameters", "required_parameter", "optional_parameter"}:
-            if node.type == "formal_parameters":
-                parameters = max(parameters, len(node.named_children))
+        if node.type == "formal_parameters":
+            parameters = max(parameters, len(node.named_children))
         for child in node.named_children:
-            visit(child, nesting)
+            visit(child, nesting, node.type == "else_clause" and child.type == "if_statement")
 
     visit(root, 0)
     return {"lines": chunk.end_line - chunk.start_line + 1,

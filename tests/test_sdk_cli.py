@@ -19,7 +19,7 @@ def _repository(root: Path) -> None:
 def test_help_and_version() -> None:
     help_result = runner.invoke(app, ["--help"])
     assert help_result.exit_code == 0
-    for command in ("scan", "analyze", "cycles", "impact", "export", "serve"):
+    for command in ("scan", "analyze", "cycles", "impact", "export", "serve", "ml"):
         assert command in help_result.stdout
     assert runner.invoke(app, ["--version"]).stdout.strip() == __version__
 
@@ -39,8 +39,11 @@ def test_scan_and_analysis_support_plain_json_and_rich_reports(tmp_path: Path) -
 
 def test_analysis_json_escapes_unicode_source(tmp_path: Path) -> None:
     (tmp_path / "flèche.ts").write_text("export const arrow = '→';", encoding="utf-8")
+    scanned = runner.invoke(app, ["scan", str(tmp_path), "--json"])
     result = runner.invoke(app, ["analyze", str(tmp_path), "--json"])
-    assert result.exit_code == 0
+    assert scanned.exit_code == result.exit_code == 0
+    assert "\\u00e8" in scanned.stdout
+    assert json.loads(scanned.stdout) == ["flèche.ts"]
     assert "\\u00e8" in result.stdout
     assert json.loads(result.stdout)["files"][0]["path"] == "flèche.ts"
 

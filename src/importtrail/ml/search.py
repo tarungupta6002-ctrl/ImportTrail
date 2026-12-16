@@ -1,8 +1,9 @@
 """Semantic search and embedding-based candidate similarity."""
 
+from bisect import insort
 from math import sqrt, isfinite
 
-from importtrail.ml.embeddings import EmbeddingProvider
+from importtrail.ml.embeddings import EmbeddingProvider, encode_vectors
 from importtrail.ml.graph_context import file_graph_context
 from importtrail.ml.models import Chunk, SearchHit, SearchReport, SimilarPair, SimilarityReport
 from importtrail.models import AnalysisResult
@@ -16,15 +17,9 @@ def _cosine(left: list[float], right: list[float]) -> float:
     right_norm = sqrt(sum(x * x for x in right))
     if not left_norm or not right_norm:
         raise ValueError("Embeddings must have nonzero magnitude")
+    if left == right:
+        return 1.0
     return sum(a * b for a, b in zip(left, right)) / (left_norm * right_norm)
-
-
-def _vectors(provider: EmbeddingProvider, texts: list[str]) -> list[list[float]]:
-    """Check a provider's output shape before ranking anything."""
-    vectors = provider.encode(texts)
-    if len(vectors) != len(texts):
-        raise ValueError("Embedding provider returned the wrong number of vectors")
-    return vectors
 
 
 def semantic_search(
@@ -37,7 +32,7 @@ def semantic_search(
     ordered = sorted(chunks, key=lambda chunk: chunk.id)
     if not ordered:
         return SearchReport(query, provider.identity, ())
-    vectors = _vectors(provider, [query, *(chunk.text for chunk in ordered)])
+    vectors = encode_vectors(provider, [query, *(chunk.text for chunk in ordered)])
     hits = [
         SearchHit(chunk, _cosine(vectors[0], vector),
                   file_graph_context(analysis, chunk.path) if analysis else {"imports": [], "dependents": []})
@@ -55,12 +50,16 @@ def find_similar_code(
     if not -1 <= threshold <= 1 or limit < 1:
         raise ValueError("Similarity threshold must be in [-1, 1] and limit positive")
     ordered = sorted(chunks, key=lambda chunk: chunk.id)
-    vectors = _vectors(provider, [chunk.text for chunk in ordered])
-    pairs = []
+    vectors = encode_vectors(provider, [chunk.text for chunk in ordered])
+    pairs: list[tuple[tuple[float, str, str], SimilarPair]] = []
     for index, left in enumerate(ordered):
         for right, right_vector in zip(ordered[index + 1:], vectors[index + 1:]):
             score = _cosine(vectors[index], right_vector)
             if score >= threshold:
-                pairs.append(SimilarPair(left, right, score, left.text == right.text))
-    pairs.sort(key=lambda pair: (-pair.score, pair.left.id, pair.right.id))
-    return SimilarityReport(provider.identity, threshold, tuple(pairs[:limit]))
+                rank = (-score, left.id, right.id)
+                if len(pairs) == limit and rank >= pairs[-1][0]:
+                    continue
+                if len(pairs) == limit:
+                    pairs.pop()
+                insort(pairs, (rank, SimilarPair(left, right, score, left.text == right.text)))
+    return SimilarityReport(provider.identity, threshold, tuple(pair for _, pair in pairs))

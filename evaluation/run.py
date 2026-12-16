@@ -35,17 +35,22 @@ def main() -> None:
                          1, 1, item["text"]) for item in data["chunks"])
     examples = tuple((item["text"], item["relevant"]) for item in data["queries"])
     positives = frozenset(frozenset(pair) for pair in data["similar_pairs"])
-    providers: list[EmbeddingProvider] = [TokenBaseline(), SentenceTransformerProvider(
-        MLConfig(arguments.model, arguments.revision, arguments.cache_dir, arguments.allow_download))]
-    for provider in providers:
+    providers = (
+        ("token-overlap-baseline", "v1", lambda: TokenBaseline()),
+        (arguments.model, arguments.revision, lambda: SentenceTransformerProvider(
+            MLConfig(arguments.model, arguments.revision, arguments.cache_dir, arguments.allow_download))),
+    )
+    results = []
+    for model, revision, create_provider in providers:
         try:
+            provider: EmbeddingProvider = create_provider()
             retrieval = evaluate_retrieval(chunks, examples, provider, k=3)
             similarity = evaluate_similarity(chunks, positives, provider, threshold=0.5)
-            print(json.dumps({"retrieval": retrieval.to_dict(),
-                              "similarity": similarity.to_dict()}, indent=2))
+            results.append({"retrieval": retrieval.to_dict(),
+                            "similarity": similarity.to_dict()})
         except (RuntimeError, ValueError) as error:
-            print(json.dumps({"model": provider.identity.model,
-                              "revision": provider.identity.revision, "error": str(error)}))
+            results.append({"model": model, "revision": revision, "error": str(error)})
+    print(json.dumps(results, indent=2))
 
 
 if __name__ == "__main__":

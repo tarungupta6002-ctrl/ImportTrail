@@ -7,27 +7,27 @@ from rich.console import Console
 from rich.table import Table
 import typer
 
-from importtrail.analysis import analyze_repository
+from importtrail.analysis import _analyze_scanned
 from importtrail.ml import (MLConfig, SentenceTransformerProvider, chunk_repository,
                             cluster_code, detect_code_anomalies, find_similar_code,
                             semantic_search)
+from importtrail.ml.chunking import _chunk_scanned
+from importtrail.scanner import scan_repository
 
 ml_app = typer.Typer(help="Optional local code intelligence tools.", add_completion=False)
 console = Console()
 error_console = Console(stderr=True)
 
 
-def _emit(data: dict, json_output: bool, title: str, rows: list[tuple[str, ...]]) -> None:
+def _emit(
+    data: dict, json_output: bool, title: str,
+    columns: tuple[str, ...], rows: list[tuple[str, ...]],
+) -> None:
     """Render JSON or a concise Rich table."""
     if json_output:
         typer.echo(json.dumps(data, indent=2, ensure_ascii=True))
         return
     table = Table(title=title)
-    columns = {"Chunks": ("File", "Lines", "Kind", "Name"),
-               "Search": ("Score", "File", "Lines", "Name"),
-               "Similar": ("Score", "Left", "Right", "Exact text"),
-               "Clusters": ("Cluster", "Members", "Representative"),
-               "Anomalies": ("File", "Metric", "Value", "Threshold")}[title]
     for column in columns:
         table.add_column(column)
     for row in rows:
@@ -56,7 +56,7 @@ def chunks(
     """List AST-derived code spans without loading an embedding model."""
     try:
         report = chunk_repository(root, exclude or ())
-        _emit(report.to_dict(), json_output, "Chunks", [
+        _emit(report.to_dict(), json_output, "Chunks", ("File", "Lines", "Kind", "Name"), [
             (x.path, f"{x.start_line}-{x.end_line}", x.kind, x.name or "")
             for x in report.chunks])
     except (OSError, ValueError, RuntimeError) as error:
@@ -76,10 +76,11 @@ def search(
 ) -> None:
     """Search code semantically with an explicitly selected cached model."""
     try:
-        report = semantic_search(query, chunk_repository(root, exclude or ()).chunks,
+        paths = scan_repository(root, exclude or ())
+        report = semantic_search(query, _chunk_scanned(root, paths).chunks,
                                  _provider(model, revision, cache_dir, allow_download),
-                                 limit=limit, analysis=analyze_repository(root, exclude or ()))
-        _emit(report.to_dict(), json_output, "Search", [
+                                 limit=limit, analysis=_analyze_scanned(root, paths))
+        _emit(report.to_dict(), json_output, "Search", ("Score", "File", "Lines", "Name"), [
             (f"{x.score:.3f}", x.chunk.path, f"{x.chunk.start_line}-{x.chunk.end_line}", x.chunk.name or "")
             for x in report.hits])
     except (OSError, ValueError, RuntimeError) as error:
@@ -103,7 +104,7 @@ def similar(
         report = find_similar_code(chunk_repository(root, exclude or ()).chunks,
                                    _provider(model, revision, cache_dir, allow_download),
                                    threshold=threshold, limit=limit)
-        _emit(report.to_dict(), json_output, "Similar", [
+        _emit(report.to_dict(), json_output, "Similar", ("Score", "Left", "Right", "Exact text"), [
             (f"{x.score:.3f}", x.left.id, x.right.id, str(x.exact_text)) for x in report.pairs])
         if not json_output:
             console.print("Similarity does not prove functional equivalence.")
@@ -126,7 +127,7 @@ def cluster(
     try:
         report = cluster_code(chunk_repository(root, exclude or ()).chunks,
                               _provider(model, revision, cache_dir, allow_download), clusters=count)
-        _emit(report.to_dict(), json_output, "Clusters", [
+        _emit(report.to_dict(), json_output, "Clusters", ("Cluster", "Members", "Representative"), [
             (str(x.id), str(len(x.chunk_ids)), x.representative_id) for x in report.clusters])
     except (OSError, ValueError, RuntimeError) as error:
         _fail(error)
@@ -141,7 +142,7 @@ def anomalies(
     """Show experimental, explainable code metric review hints."""
     try:
         report = detect_code_anomalies(chunk_repository(root, exclude or ()).chunks)
-        _emit(report.to_dict(), json_output, "Anomalies", [
+        _emit(report.to_dict(), json_output, "Anomalies", ("File", "Metric", "Value", "Threshold"), [
             (x.path, x.metric, str(x.value), str(x.threshold)) for x in report.anomalies])
     except (OSError, ValueError, RuntimeError) as error:
         _fail(error)

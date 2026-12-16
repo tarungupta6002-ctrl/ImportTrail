@@ -1,8 +1,7 @@
 """Deterministic K-means clustering of AST chunk embeddings."""
 
-from importtrail.ml.embeddings import EmbeddingProvider
+from importtrail.ml.embeddings import EmbeddingProvider, encode_vectors
 from importtrail.ml.models import Chunk, Cluster, ClusterReport
-from importtrail.ml.search import _vectors
 
 
 def cluster_code(
@@ -18,7 +17,7 @@ def cluster_code(
         from sklearn.metrics import silhouette_score
     except ImportError as error:
         raise RuntimeError("Install the optional ML extra: pip install importtrail[ml]") from error
-    matrix = np.asarray(_vectors(provider, [chunk.text for chunk in ordered]), dtype=float)
+    matrix = np.asarray(encode_vectors(provider, [chunk.text for chunk in ordered]), dtype=float)
     if matrix.ndim != 2 or matrix.shape[1] == 0 or not np.isfinite(matrix).all():
         raise ValueError("Embeddings must form a finite, nonempty matrix")
     model = KMeans(n_clusters=clusters, random_state=0, n_init=10)

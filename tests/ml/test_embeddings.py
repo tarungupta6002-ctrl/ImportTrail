@@ -5,7 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from importtrail.ml.embeddings import MLConfig, SentenceTransformerProvider
+from importtrail.ml.embeddings import MLConfig, SentenceTransformerProvider, encode_vectors
 
 
 def test_cache_only_loading_and_identity(monkeypatch) -> None:
@@ -41,3 +41,12 @@ def test_explicit_download_and_model_failure(monkeypatch) -> None:
         SentenceTransformerProvider(MLConfig("chosen", "commit123", allow_download=True)).encode(["code"])
     with pytest.raises(ValueError):
         MLConfig(batch_size=0)
+
+
+def test_shared_vector_helper_rejects_wrong_count() -> None:
+    class WrongCount:
+        def encode(self, texts: list[str]) -> list[list[float]]:
+            return []
+
+    with pytest.raises(ValueError, match="wrong number"):
+        encode_vectors(WrongCount(), ["code"])  # type: ignore[arg-type]

@@ -36,6 +36,14 @@ class EmbeddingProvider(Protocol):
     def encode(self, texts: list[str]) -> list[list[float]]: ...
 
 
+def encode_vectors(provider: EmbeddingProvider, texts: list[str]) -> list[list[float]]:
+    """Encode texts and reject a provider output with the wrong vector count."""
+    vectors = provider.encode(texts)
+    if len(vectors) != len(texts):
+        raise ValueError("Embedding provider returned the wrong number of vectors")
+    return vectors
+
+
 class SentenceTransformerProvider:
     """Load a pre-trained code model only when inference is requested."""
 

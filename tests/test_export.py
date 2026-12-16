@@ -1,12 +1,14 @@
 """Round-trip and safety tests for JSON and GraphML graph export."""
 
 import json
+import os
 from pathlib import Path
 
 import networkx as nx
 import pytest
 
 from importtrail import analyze_repository, export_graph, graph_to_dict
+import importtrail.export as export_module
 
 
 def _analysis(tmp_path: Path):
@@ -66,3 +68,20 @@ def test_export_protects_existing_files_and_validates_output(tmp_path: Path) -> 
         export_graph(result, tmp_path / "graph.txt", "unknown")  # type: ignore[arg-type]
     with pytest.raises(FileNotFoundError):
         export_graph(result, tmp_path / "missing" / "graph.json", "json")
+
+
+@pytest.mark.parametrize("format", ["json", "graphml"])
+def test_competing_export_cannot_replace_target(tmp_path: Path, monkeypatch, format: str) -> None:
+    result = _analysis(tmp_path)
+    output = tmp_path / f"graph.{format}"
+    link = os.link
+
+    def competing_create(source: Path, target: Path) -> None:
+        target.write_text("competitor", encoding="utf-8")
+        link(source, target)
+
+    monkeypatch.setattr(export_module.os, "link", competing_create)
+    with pytest.raises(FileExistsError):
+        export_graph(result, output, format)  # type: ignore[arg-type]
+    assert output.read_text(encoding="utf-8") == "competitor"
+    assert not list(tmp_path.glob(f".{output.name}.*.tmp"))

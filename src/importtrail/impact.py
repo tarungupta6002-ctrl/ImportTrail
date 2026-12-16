@@ -22,7 +22,10 @@ def _validate_changed_file(root: Path, changed_file: str | Path) -> str:
         or any(part in (".", "..") for part in value.split("/"))
     ):
         raise ValueError("Changed file must be a root-relative source path")
-    candidate = (root / value).resolve(strict=False)
+    try:
+        candidate = (root / value).resolve(strict=False)
+    except RuntimeError as error:
+        raise ValueError(f"Changed file could not be resolved: {value}") from error
     if not candidate.is_relative_to(root):
         raise ValueError("Changed file is outside the repository")
     return value

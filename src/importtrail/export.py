@@ -69,7 +69,10 @@ def export_graph(
             temporary.write_text(json.dumps(graph_to_dict(result), indent=2) + "\n", encoding="utf-8")
         else:
             nx.write_graphml(_graphml_graph(result), temporary, encoding="utf-8")
-        temporary.replace(target)
+        if overwrite:
+            temporary.replace(target)
+        else:
+            os.link(temporary, target)
     finally:
         temporary.unlink(missing_ok=True)
     return target

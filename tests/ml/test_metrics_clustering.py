@@ -33,6 +33,19 @@ def test_explainable_metrics(tmp_path: Path) -> None:
     assert all(finding.value > finding.threshold for finding in report.anomalies)
 
 
+def test_else_if_chain_counts_branches_without_extra_nesting(tmp_path: Path) -> None:
+    (tmp_path / "chain.js").write_text(
+        "function choose(x) { if (x === 1) return 1; "
+        "else if (x === 2) return 2; else if (x === 3) return 3; }",
+        encoding="utf-8",
+    )
+    report = detect_code_anomalies(
+        chunk_repository(tmp_path).chunks,
+        MetricThresholds(lines=80, branches=2, nesting=1, parameters=8),
+    )
+    assert [(item.metric, item.value) for item in report.anomalies] == [("branches", 3)]
+
+
 def test_clustering_is_seeded_and_records_model() -> None:
     pytest.importorskip("sklearn")
     from importtrail.ml.clustering import cluster_code

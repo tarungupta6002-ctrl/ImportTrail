@@ -37,9 +37,14 @@ def chunk_repository(root: Path | str, exclude: Iterable[str] = ()) -> ChunkRepo
     Syntax errors are reported while valid spans are retained.
     """
     repository = Path(root)
+    return _chunk_scanned(repository, scan_repository(repository, exclude))
+
+
+def _chunk_scanned(repository: Path, paths: list[Path]) -> ChunkReport:
+    """Chunk one already scanned inventory without walking the root again."""
     chunks: list[Chunk] = []
     diagnostics: list[MLDiagnostic] = []
-    for relative in scan_repository(repository, exclude):
+    for relative in paths:
         path = relative.as_posix()
         if relative.suffix.lower() not in SOURCE_EXTENSIONS:
             diagnostics.append(MLDiagnostic(path, "unsupported_language", "No parser for this language"))
@@ -57,16 +62,15 @@ def chunk_repository(root: Path | str, exclude: Iterable[str] = ()) -> ChunkRepo
         if root_node.has_error:
             diagnostics.append(MLDiagnostic(path, "syntax_error", "AST contains syntax errors"))
 
-        def visit(node: Node) -> None:
+        stack: list[Node] = [root_node]
+        while stack:
+            node = stack.pop()
             kind = _KINDS.get(node.type)
             if kind is not None and not node.has_error and not node.is_missing:
                 name_node = node.child_by_field_name("name")
                 name = name_node.text.decode("utf-8", errors="replace") if name_node and name_node.text else None
                 chunks.append(_chunk(path, kind, name, node, source))
-            for child in node.named_children:
-                visit(child)
-
-        visit(root_node)
+            stack.extend(reversed(node.named_children))
     chunks.sort(key=lambda item: (item.path, 0 if item.kind == "module" else 1,
                                   item.start_line, item.id))
     diagnostics.sort(key=lambda item: (item.path, item.code, item.message))

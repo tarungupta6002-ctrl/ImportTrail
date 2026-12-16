@@ -3,6 +3,7 @@
 from pathlib import Path
 
 from fastapi.testclient import TestClient
+import pytest
 
 from importtrail.api.app import app
 
@@ -50,3 +51,28 @@ def test_impact_endpoint_honors_exclusions(tmp_path: Path) -> None:
 
     assert response.status_code == 200
     assert response.json()["total_count"] == 0
+
+
+def test_impact_endpoint_rejects_self_referential_symlink(tmp_path: Path) -> None:
+    link = tmp_path / "loop.ts"
+    try:
+        link.symlink_to(link.name)
+    except (OSError, NotImplementedError) as error:
+        pytest.skip(f"Creating symlinks is unavailable: {error}")
+
+    response = client.post("/api/impact", json={"path": str(tmp_path), "file": link.name})
+    assert response.status_code == 422
+
+
+def test_impact_endpoint_maps_resolve_loop_to_422(tmp_path: Path, monkeypatch) -> None:
+    original = Path.resolve
+
+    def resolve(path: Path, strict: bool = False) -> Path:
+        if path.name == "loop.ts":
+            raise RuntimeError("Symlink loop")
+        return original(path, strict=strict)
+
+    monkeypatch.setattr(Path, "resolve", resolve)
+    response = client.post("/api/impact", json={"path": str(tmp_path), "file": "loop.ts"})
+    assert response.status_code == 422
+    assert "could not be resolved" in response.json()["detail"]

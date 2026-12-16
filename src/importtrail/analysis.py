@@ -20,6 +20,11 @@ def analyze_repository(root: Path | str, exclude: Iterable[str] = ()) -> Analysi
     """
     repository = Path(root)
     paths = scan_repository(repository, exclude)
+    return _analyze_scanned(repository, paths)
+
+
+def _analyze_scanned(repository: Path, paths: list[Path]) -> AnalysisResult:
+    """Analyze one already scanned inventory without changing its exclusions."""
     available = frozenset(path.as_posix() for path in paths)
     graph = nx.DiGraph()
     graph.add_nodes_from((path, {"kind": "file"}) for path in sorted(available))
