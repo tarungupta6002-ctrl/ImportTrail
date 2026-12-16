@@ -91,4 +91,30 @@ The Python API is `importtrail.analyze_impact(root, changed_file, exclude=())`, 
 
 The website calls `POST /api/impact` with JSON such as `{"path":"D:\\ImportTrail","file":"frontend/src/api/types.ts"}`. Invalid paths return a client error; a file missing from the source inventory returns HTTP 404. The backend re-analyzes the repository when impact is requested so the report reflects current files.
 
-Phase 5, ML, RAG, and GraphRAG require separate approval.
+## Python SDK and CLI (Phase 5)
+
+The public `importtrail` package exposes `scan_repository`, `analyze_repository`,
+`find_cycles`, `analyze_impact`, `graph_to_dict`, and `export_graph`. Reports
+provide typed, JSON-safe `to_dict()` methods. Graph exports contain only
+relationships found by the core analyzer.
+
+```powershell
+.venv\Scripts\python.exe -m pip install -e ".[dev]"
+.venv\Scripts\importtrail-cli.exe --help
+.venv\Scripts\importtrail-cli.exe scan . --json
+.venv\Scripts\importtrail-cli.exe analyze .
+.venv\Scripts\importtrail-cli.exe cycles . --fail-on-cycles
+.venv\Scripts\importtrail-cli.exe impact . frontend/src/main.tsx --json
+.venv\Scripts\importtrail-cli.exe export . --format graphml --output graph.graphml
+.venv\Scripts\importtrail-cli.exe serve
+```
+
+Report commands default to readable tables; `--json` prints plain JSON.
+`export` supports JSON and GraphML and protects existing files unless `--force`
+is given. Invalid input exits with code 2, filesystem errors with code 1, and
+`cycles --fail-on-cycles` with code 3 when a cycle is found. The old
+`importtrail`, `importtrail-analyze`, and `importtrail-serve` commands retain
+their previous behavior. See [SDK examples](docs/sdk.md) and
+[CLI reference](docs/cli.md).
+
+Phase 6, ML, RAG, and GraphRAG require separate approval.
