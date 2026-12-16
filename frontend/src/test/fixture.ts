@@ -10,6 +10,7 @@ export const report: AnalysisResponse = {
         { source: 'a.ts', line: 1, specifier: './b', kind: 'import', resolution: 'local', target: 'b.ts', candidates: ['b.ts'] },
         { source: 'a.ts', line: 2, specifier: './missing', kind: 'import', resolution: 'unresolved', target: null, candidates: [] },
         { source: 'a.ts', line: 3, specifier: 'react', kind: 'import', resolution: 'external', target: 'react', candidates: [] },
+        { source: 'a.ts', line: 5, specifier: './styles.css', kind: 'import', resolution: 'asset', target: 'styles.css', candidates: [] },
       ],
       exports: [{ source: 'a.ts', line: 4, kind: 'declaration', names: ['value'], specifier: null }],
     },

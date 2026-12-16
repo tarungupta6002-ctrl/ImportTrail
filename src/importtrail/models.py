@@ -6,12 +6,15 @@ from typing import Any, Literal
 import networkx as nx
 
 ImportKind = Literal["import", "reexport", "require"]
-Resolution = Literal["local", "external", "unresolved", "ambiguous"]
+Resolution = Literal["local", "external", "asset", "unresolved", "ambiguous"]
 
 
 @dataclass(frozen=True, slots=True)
 class ImportRecord:
-    """One static import-like source occurrence and its resolution."""
+    """One static import-like source occurrence and its resolution.
+
+    ``asset`` keeps a verified local file path but creates no code dependency.
+    """
 
     source: str
     line: int

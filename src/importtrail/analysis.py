@@ -7,7 +7,7 @@ import networkx as nx
 
 from importtrail.models import AnalysisResult, Dependency, Diagnostic, FileRecord, ImportRecord
 from importtrail.parser import extract_source
-from importtrail.resolver import resolve_import
+from importtrail.resolver import resolve_asset_import, resolve_import
 from importtrail.scanner import scan_repository
 
 
@@ -40,11 +40,17 @@ def analyze_repository(root: Path | str, exclude: Iterable[str] = ()) -> Analysi
         imports: list[ImportRecord] = []
         for occurrence in raw_imports:
             status, target, candidates = resolve_import(source, occurrence.specifier, available)
+            if status == "unresolved":
+                asset = resolve_asset_import(repository, source, occurrence.specifier)
+                if asset is not None:
+                    status, target = "asset", asset
             record = ImportRecord(
                 source, occurrence.line, occurrence.specifier, occurrence.kind,
                 status, target, candidates,
             )
             imports.append(record)
+            if status == "asset":
+                continue
             if status in ("unresolved", "ambiguous"):
                 code = "ambiguous_import" if status == "ambiguous" else "unresolved_import"
                 diagnostics.append(Diagnostic(

@@ -10,6 +10,8 @@ it('shows source locations, unresolved imports, exports, and diagnostics', () =>
   expect(screen.getByText('./missing')).toBeInTheDocument();
   expect(screen.getByText('unresolved')).toBeInTheDocument();
   expect(screen.getByText('Line 4 · declaration: value')).toBeInTheDocument();
+  expect(screen.getByText('./styles.css')).toBeInTheDocument();
+  expect(screen.getByText('asset → styles.css')).toBeInTheDocument();
   expect(screen.getByText('Line 2: Unresolved import: ./missing')).toBeInTheDocument();
 });
 

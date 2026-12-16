@@ -1,9 +1,17 @@
 """Resolve static import specifiers against scanned repository files."""
 
 import posixpath
+from pathlib import Path
 
 from importtrail.models import Resolution
 from importtrail.scanner import SOURCE_EXTENSIONS
+
+ASSET_EXTENSIONS = frozenset({
+    ".css", ".scss", ".sass", ".less", ".json", ".svg", ".png", ".jpg",
+    ".jpeg", ".gif", ".webp", ".avif", ".ico", ".woff", ".woff2",
+    ".ttf", ".otf", ".wasm", ".txt",
+})
+"""Local non-code file types recognized without adding graph dependencies."""
 
 
 def package_name(specifier: str) -> str | None:
@@ -52,3 +60,27 @@ def resolve_import(
     if len(candidates) > 1:
         return "ambiguous", None, candidates
     return "unresolved", None, ()
+
+
+def resolve_asset_import(root: Path, source: str, specifier: str) -> str | None:
+    """Return a verified root-relative asset path, or ``None``.
+
+    Bundler query and fragment suffixes do not change the underlying file.
+    Symlinks are resolved and may only lead to a file inside the repository.
+    """
+    if not specifier.startswith("."):
+        return None
+    path_part = specifier.split("?", 1)[0].split("#", 1)[0]
+    if posixpath.splitext(path_part)[1].lower() not in ASSET_EXTENSIONS:
+        return None
+    relative = posixpath.normpath(posixpath.join(posixpath.dirname(source), path_part))
+    if relative in (".", "..") or relative.startswith("../"):
+        return None
+    try:
+        repository = root.resolve(strict=True)
+        asset = (repository / relative).resolve(strict=True)
+        if asset.is_file() and asset.is_relative_to(repository):
+            return asset.relative_to(repository).as_posix()
+    except (OSError, RuntimeError, ValueError):
+        return None
+    return None

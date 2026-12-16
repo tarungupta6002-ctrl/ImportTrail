@@ -19,7 +19,7 @@ class ImportData(BaseModel):
     line: int
     specifier: str
     kind: Literal["import", "reexport", "require"]
-    resolution: Literal["local", "external", "unresolved", "ambiguous"]
+    resolution: Literal["local", "external", "asset", "unresolved", "ambiguous"]
     target: str | None
     candidates: list[str]
 

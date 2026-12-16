@@ -1,6 +1,6 @@
 /** Data returned by the local ImportTrail API. */
 export type ImportKind = 'import' | 'reexport' | 'require';
-export type Resolution = 'local' | 'external' | 'unresolved' | 'ambiguous';
+export type Resolution = 'local' | 'external' | 'asset' | 'unresolved' | 'ambiguous';
 
 export interface ImportData {
   source: string;

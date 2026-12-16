@@ -43,6 +43,8 @@ Relative imports with a supported explicit extension require an exact scanned fi
 
 Graph edges point from the importing file to the resolved local file or a `package:NAME` external node. Unresolved and ambiguous occurrences have no edge. Repeated imports retain separate dependency records and graph edge occurrences.
 
+Existing local non-code imports with supported suffixes (`.css`, `.scss`, `.sass`, `.less`, `.json`, `.svg`, `.png`, `.jpg`, `.jpeg`, `.gif`, `.webp`, `.avif`, `.ico`, `.woff`, `.woff2`, `.ttf`, `.otf`, `.wasm`, and `.txt`) are recorded with `asset` resolution and their verified root-relative target path. Bundler query or fragment suffixes are preserved in the original specifier. Assets do not create source-code graph edges. Missing or unsupported files remain unresolved.
+
 ## Interactive graph (Phase 3)
 
 Install the local backend and frontend dependencies:
