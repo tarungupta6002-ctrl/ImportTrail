@@ -1,0 +1,16 @@
+{
+  "chunks": [
+    {"id": "sum", "path": "math.ts", "kind": "function", "name": "sum", "text": "export function sum(values: number[]) { return values.reduce((a, b) => a + b, 0); }"},
+    {"id": "total", "path": "totals.js", "kind": "function", "name": "total", "text": "export function total(numbers) { let result = 0; for (const number of numbers) result += number; return result; }"},
+    {"id": "filter", "path": "filter.ts", "kind": "function", "name": "filterActive", "text": "export function filterActive(users: User[]) { return users.filter(user => user.active); }"},
+    {"id": "sort", "path": "sort.js", "kind": "function", "name": "sortNames", "text": "export function sortNames(names) { return [...names].sort(); }"},
+    {"id": "fetch", "path": "network.ts", "kind": "function", "name": "loadUsers", "text": "export async function loadUsers(url: string) { const response = await fetch(url); return response.json(); }"}
+  ],
+  "queries": [
+    {"text": "add all numbers in an array", "relevant": "sum"},
+    {"text": "filter active users", "relevant": "filter"},
+    {"text": "fetch users from a URL", "relevant": "fetch"},
+    {"text": "sort a list of names", "relevant": "sort"}
+  ],
+  "similar_pairs": [["sum", "total"]]
+}

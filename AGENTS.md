@@ -5,4 +5,4 @@
 - Add tests when changing scanner behavior or CLI output.
 - Run `.venv\Scripts\python.exe -m pytest --basetemp=.pytest_cache/tmp` and `.venv\Scripts\python.exe -m build --no-isolation` before committing.
 - Run `npm test`, `npm run typecheck`, and `npm run build` in `frontend/` before committing frontend changes.
-- Phase 6, ML, RAG, and GraphRAG require explicit user approval.
+- Phase 7, RAG, and GraphRAG require explicit user approval.

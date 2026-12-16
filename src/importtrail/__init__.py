@@ -8,6 +8,13 @@ from importtrail.export import export_graph, graph_to_dict
 from importtrail.impact import analyze_impact
 from importtrail.impact_models import AffectedFile, ImpactReport
 from importtrail.models import AnalysisResult, Dependency, Diagnostic, ExportRecord, FileRecord, ImportRecord
+from importtrail.ml import (Anomaly, AnomalyReport, Chunk, ChunkReport, Cluster,
+                            ClusterReport, EmbeddingProvider, MLConfig, MLDiagnostic,
+                            MetricThresholds, ModelIdentity, SearchHit, SearchReport,
+                            SentenceTransformerProvider, SimilarPair, SimilarityReport,
+                            chunk_repository, cluster_code, detect_code_anomalies,
+                            evaluate_retrieval, evaluate_similarity,
+                            find_similar_code, semantic_search)
 from importtrail.scanner import DEFAULT_EXCLUDED_DIRS, SOURCE_EXTENSIONS, scan_repository
 
 try:
@@ -20,4 +27,10 @@ __all__ = [
     "Diagnostic", "ExportRecord", "FileRecord", "ImpactReport", "ImportRecord",
     "SOURCE_EXTENSIONS", "__version__", "analyze_impact", "analyze_repository",
     "export_graph", "find_cycles", "graph_to_dict", "scan_repository",
+    "Chunk", "ChunkReport", "EmbeddingProvider", "MLConfig", "SentenceTransformerProvider",
+    "chunk_repository", "cluster_code", "detect_code_anomalies", "find_similar_code",
+    "semantic_search",
+    "Anomaly", "AnomalyReport", "Cluster", "ClusterReport", "MLDiagnostic",
+    "MetricThresholds", "ModelIdentity", "SearchHit", "SearchReport", "SimilarPair",
+    "SimilarityReport", "evaluate_retrieval", "evaluate_similarity",
 ]

@@ -5,6 +5,7 @@ from pathlib import Path
 
 from typer.testing import CliRunner
 
+from importtrail import __version__
 from importtrail.sdk_cli.app import app
 
 runner = CliRunner()
@@ -20,7 +21,7 @@ def test_help_and_version() -> None:
     assert help_result.exit_code == 0
     for command in ("scan", "analyze", "cycles", "impact", "export", "serve"):
         assert command in help_result.stdout
-    assert runner.invoke(app, ["--version"]).stdout.strip() == "0.5.0"
+    assert runner.invoke(app, ["--version"]).stdout.strip() == __version__
 
 
 def test_scan_and_analysis_support_plain_json_and_rich_reports(tmp_path: Path) -> None:
@@ -34,6 +35,14 @@ def test_scan_and_analysis_support_plain_json_and_rich_reports(tmp_path: Path) -
     assert json.loads(scanned.stdout) == ["a.ts", "b.ts"]
     assert json.loads(analyzed.stdout)["dependencies"][0]["target"] == "b.ts"
     assert "Resolved dependencies" in rich.stdout
+
+
+def test_analysis_json_escapes_unicode_source(tmp_path: Path) -> None:
+    (tmp_path / "flèche.ts").write_text("export const arrow = '→';", encoding="utf-8")
+    result = runner.invoke(app, ["analyze", str(tmp_path), "--json"])
+    assert result.exit_code == 0
+    assert "\\u00e8" in result.stdout
+    assert json.loads(result.stdout)["files"][0]["path"] == "flèche.ts"
 
 
 def test_cycles_impact_and_exit_codes(tmp_path: Path) -> None:

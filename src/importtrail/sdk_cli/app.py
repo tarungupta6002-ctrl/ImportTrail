@@ -18,6 +18,7 @@ from importtrail.export import export_graph
 from importtrail.impact import analyze_impact
 from importtrail.scanner import scan_repository
 from importtrail.sdk_cli.render import show_analysis, show_cycles, show_impact, show_scan
+from importtrail.sdk_cli.ml import ml_app
 
 app = typer.Typer(
     help="Local JavaScript and TypeScript dependency tools.",
@@ -27,6 +28,7 @@ app = typer.Typer(
 )
 console = Console()
 error_console = Console(stderr=True)
+app.add_typer(ml_app, name="ml")
 
 
 class ExportFormat(str, Enum):
@@ -51,7 +53,7 @@ def _errors() -> Iterator[None]:
 
 def _json(value: object) -> None:
     """Write unstyled JSON to stdout for scripts and pipelines."""
-    typer.echo(json.dumps(value, indent=2, ensure_ascii=False))
+    typer.echo(json.dumps(value, indent=2, ensure_ascii=True))
 
 
 @app.command()

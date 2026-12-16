@@ -117,4 +117,24 @@ is given. Invalid input exits with code 2, filesystem errors with code 1, and
 their previous behavior. See [SDK examples](docs/sdk.md) and
 [CLI reference](docs/cli.md).
 
-Phase 6, ML, RAG, and GraphRAG require separate approval.
+## Optional code intelligence (Phase 6)
+
+Install the optional ML extra when you want embedding search, similarity, or
+clustering:
+
+```powershell
+.venv\Scripts\python.exe -m pip install -e ".[dev,ml]"
+.venv\Scripts\importtrail-cli.exe ml chunks . --json
+.venv\Scripts\importtrail-cli.exe ml search . "find dependency resolution" --json
+.venv\Scripts\importtrail-cli.exe ml similar . --threshold 0.8 --json
+.venv\Scripts\importtrail-cli.exe ml cluster . --count 3 --json
+.venv\Scripts\importtrail-cli.exe ml anomalies . --json
+```
+
+Model commands use local cache only by default. An explicit `--allow-download`
+permits downloading the selected `--model` and `--revision`. The model and
+revision are recorded in every model report. Similarity suggests candidates
+for review; it does not prove functional equivalence. ML results remain separate
+from dependency edges. See [ML usage and evaluation](docs/ml.md).
+
+Phase 7, RAG, and GraphRAG require separate approval.
