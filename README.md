@@ -43,4 +43,40 @@ Relative imports with a supported explicit extension require an exact scanned fi
 
 Graph edges point from the importing file to the resolved local file or a `package:NAME` external node. Unresolved and ambiguous occurrences have no edge. Repeated imports retain separate dependency records and graph edge occurrences.
 
-Phase 3 requires separate approval.
+## Interactive graph (Phase 3)
+
+Install the local backend and frontend dependencies:
+
+```powershell
+.venv\Scripts\python.exe -m pip install -e ".[dev]"
+cd frontend
+npm ci
+```
+
+Start the backend and frontend in separate terminals from the repository root:
+
+```powershell
+.venv\Scripts\python.exe -m importtrail.api.serve
+```
+
+```powershell
+cd frontend
+npm run dev
+```
+
+Open `http://127.0.0.1:5173`. Enter an absolute path to a local repository. The development backend binds to `127.0.0.1:8000`; Vite also binds to `127.0.0.1` and proxies `/api` requests to it. The page displays actual source files, external packages, resolved edges, diagnostics, and local-file cycles. Select a node to see its import and export details. The first 100 detected cycles are shown, with a notice if more exist.
+
+The API accepts `POST /api/analyze` with JSON such as `{"path":"D:\\Projects\\sample","exclude":["*.test.ts"]}`. The path must be an absolute local directory. Its response contains the core `files`, `dependencies`, and `diagnostics`, plus graph `nodes`, `edges`, `cycles`, and `cycles_truncated`. Unresolved and ambiguous imports are shown as diagnostics and do not create graph edges.
+
+Run all checks with:
+
+```powershell
+.venv\Scripts\python.exe -m pytest --basetemp=.pytest_cache/tmp
+.venv\Scripts\python.exe -m build --no-isolation
+cd frontend
+npm test
+npm run typecheck
+npm run build
+```
+
+Phase 4, ML, RAG, and GraphRAG require separate approval.

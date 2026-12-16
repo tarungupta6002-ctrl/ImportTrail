@@ -1,0 +1,17 @@
+@import "tailwindcss";
+
+@layer components {
+  .panel { @apply rounded-xl border border-slate-200 bg-white shadow-sm; }
+  .eyebrow { @apply text-xs font-bold uppercase tracking-[0.18em] text-blue-700; }
+  .section-heading { @apply mt-6 mb-2 border-t border-slate-100 pt-4 text-sm font-semibold; }
+  .detail-row { @apply flex flex-col gap-1 rounded-lg bg-slate-50 p-2.5; }
+  .stat { @apply flex flex-col rounded-xl border border-slate-200 bg-white px-4 py-3 shadow-sm; }
+  .stat strong { @apply text-2xl font-bold; }
+  .stat span { @apply text-xs text-slate-500; }
+}
+
+.react-flow__node { width: 220px; overflow-wrap: anywhere; border-radius: 10px; padding: 12px; font-size: 12px; font-weight: 600; box-shadow: 0 2px 8px #0f172a18; }
+.react-flow__node.file-node { border: 1px solid #93c5fd; background: #eff6ff; color: #1e3a8a; }
+.react-flow__node.external-node { border: 1px solid #c4b5fd; background: #f5f3ff; color: #5b21b6; }
+.react-flow__node.cycle-node { border: 2px solid #fb923c; background: #fff7ed; color: #9a3412; }
+.react-flow__node.selected { box-shadow: 0 0 0 3px #2563eb55; }
