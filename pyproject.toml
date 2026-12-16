@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "importtrail"
-version = "0.3.0"
-description = "Scan, analyze, and visualize JavaScript and TypeScript dependencies"
+version = "0.4.0"
+description = "Scan, visualize, and assess JavaScript and TypeScript dependencies"
 readme = "README.md"
 requires-python = ">=3.12"
 license = "MIT"

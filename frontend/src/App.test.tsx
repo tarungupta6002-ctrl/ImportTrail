@@ -2,16 +2,19 @@ import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, expect, it, vi } from 'vitest';
 import App from './App';
-import { report } from './test/fixture';
+import { impactReport, report } from './test/fixture';
 
-const { analyzeRepository } = vi.hoisted(() => ({ analyzeRepository: vi.fn() }));
-vi.mock('./api/client', () => ({ analyzeRepository }));
+const { analyzeRepository, analyzeImpact } = vi.hoisted(() => ({
+  analyzeRepository: vi.fn(), analyzeImpact: vi.fn(),
+}));
+vi.mock('./api/client', () => ({ analyzeRepository, analyzeImpact }));
 vi.mock('./components/GraphCanvas', () => ({
   GraphCanvas: ({ onSelect }: { onSelect: (id: string) => void }) =>
-    <button onClick={() => onSelect('a.ts')}>Select a.ts</button>,
+    <><button onClick={() => onSelect('a.ts')}>Select a.ts</button>
+      <button onClick={() => onSelect('package:react')}>Select package</button></>,
 }));
 
-beforeEach(() => analyzeRepository.mockReset());
+beforeEach(() => { analyzeRepository.mockReset(); analyzeImpact.mockReset(); });
 
 it('loads a repository, shows its findings, and selects a file', async () => {
   analyzeRepository.mockResolvedValue(report);
@@ -47,4 +50,21 @@ it('asks for a path before contacting the backend', async () => {
   await user.click(screen.getByRole('button', { name: 'Analyze repository' }));
   expect(screen.getByRole('alert')).toHaveTextContent('Enter an absolute repository path.');
   expect(analyzeRepository).not.toHaveBeenCalled();
+});
+
+it('analyzes impact only for a selected source file', async () => {
+  analyzeRepository.mockResolvedValue(report);
+  analyzeImpact.mockResolvedValue(impactReport);
+  const user = userEvent.setup();
+  render(<App />);
+
+  await user.type(screen.getByLabelText('Local repository path'), 'C:\\sample');
+  await user.click(screen.getByRole('button', { name: 'Analyze repository' }));
+  await user.click(await screen.findByText('Select package'));
+  expect(screen.queryByRole('button', { name: 'Analyze Impact' })).not.toBeInTheDocument();
+  await user.click(screen.getByText('Select a.ts'));
+  await user.click(screen.getByRole('button', { name: 'Analyze Impact' }));
+
+  expect(analyzeImpact).toHaveBeenCalledWith('C:\\sample', 'a.ts');
+  expect(await screen.findByText('a.ts → b.ts')).toBeInTheDocument();
 });

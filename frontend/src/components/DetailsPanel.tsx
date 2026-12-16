@@ -4,9 +4,11 @@ import type { AnalysisResponse } from '../api/types';
 interface Props {
   report: AnalysisResponse;
   selectedId: string | null;
+  onAnalyzeImpact?: () => void;
+  impactLoading?: boolean;
 }
 
-export function DetailsPanel({ report, selectedId }: Props) {
+export function DetailsPanel({ report, selectedId, onAnalyzeImpact, impactLoading = false }: Props) {
   if (!selectedId) return <aside className="panel p-5 text-slate-500">Select a node to inspect its dependencies.</aside>;
   const node = report.nodes.find((item) => item.id === selectedId);
   if (!node) return null;
@@ -36,6 +38,12 @@ export function DetailsPanel({ report, selectedId }: Props) {
     <aside className="panel max-h-full overflow-auto p-5" aria-label="Node details">
       <p className="eyebrow">Source file</p>
       <h2 className="break-all text-lg font-semibold">{file.path}</h2>
+      {onAnalyzeImpact && <button
+        type="button"
+        onClick={onAnalyzeImpact}
+        disabled={impactLoading}
+        className="mt-4 w-full rounded-lg bg-blue-700 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-800 disabled:opacity-60"
+      >{impactLoading ? 'Analyzing impact…' : 'Analyze Impact'}</button>}
       <h3 className="section-heading">Imports and re-exports ({file.imports.length})</h3>
       {file.imports.length === 0 && <p className="text-sm text-slate-500">None</p>}
       <ul className="space-y-2 text-sm">

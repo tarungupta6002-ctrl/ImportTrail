@@ -8,9 +8,10 @@ from starlette.concurrency import run_in_threadpool
 
 from importtrail.analysis import analyze_repository
 from importtrail.api.graph_view import graph_payload
-from importtrail.api.schemas import AnalyzeRequest, AnalyzeResponse
+from importtrail.api.schemas import AnalyzeRequest, AnalyzeResponse, ImpactRequest, ImpactResponse
+from importtrail.impact import UnscannedFileError, analyze_impact
 
-app = FastAPI(title="ImportTrail", version="0.3.0")
+app = FastAPI(title="ImportTrail", version="0.4.0")
 
 
 def _validate_root(value: str) -> Path:
@@ -41,3 +42,16 @@ async def analyze(request: AnalyzeRequest) -> AnalyzeResponse:
         return AnalyzeResponse.model_validate(payload)
     except (OSError, ValueError) as error:
         raise HTTPException(status_code=422, detail=f"Unable to analyze repository: {error}") from error
+
+
+@app.post("/api/impact", response_model=ImpactResponse)
+async def impact(request: ImpactRequest) -> ImpactResponse:
+    """Return potential static dependents of a scanned source file."""
+    root = _validate_root(request.path)
+    try:
+        result = await run_in_threadpool(analyze_impact, root, request.file, request.exclude)
+        return ImpactResponse.model_validate(result.to_dict())
+    except UnscannedFileError as error:
+        raise HTTPException(status_code=404, detail=str(error)) from error
+    except (OSError, ValueError) as error:
+        raise HTTPException(status_code=422, detail=f"Unable to analyze impact: {error}") from error

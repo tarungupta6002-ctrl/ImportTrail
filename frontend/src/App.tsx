@@ -1,11 +1,12 @@
 /** Local repository form and dependency visualization. */
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import type { FormEvent } from 'react';
-import { analyzeRepository } from './api/client';
-import type { AnalysisResponse } from './api/types';
+import { analyzeImpact, analyzeRepository } from './api/client';
+import type { AnalysisResponse, ImpactResponse } from './api/types';
 import { DetailsPanel } from './components/DetailsPanel';
 import { DiagnosticsPanel } from './components/DiagnosticsPanel';
 import { GraphCanvas } from './components/GraphCanvas';
+import { ImpactPanel } from './components/ImpactPanel';
 
 export default function App() {
   const [path, setPath] = useState('');
@@ -13,6 +14,36 @@ export default function App() {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [impact, setImpact] = useState<ImpactResponse | null>(null);
+  const [impactLoading, setImpactLoading] = useState(false);
+  const [impactError, setImpactError] = useState<string | null>(null);
+  const impactRequestId = useRef(0);
+
+  function selectNode(id: string) {
+    impactRequestId.current += 1;
+    setSelectedId(id);
+    setImpact(null);
+    setImpactError(null);
+    setImpactLoading(false);
+  }
+
+  async function runImpact() {
+    if (!report || !selectedId || !report.files.some((file) => file.path === selectedId)) return;
+    const requestId = ++impactRequestId.current;
+    setImpactLoading(true);
+    setImpactError(null);
+    setImpact(null);
+    try {
+      const result = await analyzeImpact(report.root, selectedId);
+      if (requestId === impactRequestId.current) setImpact(result);
+    } catch (cause) {
+      if (requestId === impactRequestId.current) {
+        setImpactError(cause instanceof Error ? cause.message : 'Impact analysis failed.');
+      }
+    } finally {
+      if (requestId === impactRequestId.current) setImpactLoading(false);
+    }
+  }
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -24,6 +55,10 @@ export default function App() {
     setError(null);
     setReport(null);
     setSelectedId(null);
+    impactRequestId.current += 1;
+    setImpact(null);
+    setImpactError(null);
+    setImpactLoading(false);
     try {
       setReport(await analyzeRepository(path.trim()));
     } catch (cause) {
@@ -71,10 +106,17 @@ export default function App() {
           <p className="break-all font-mono text-xs text-slate-500">{report.root}</p>
           {report.nodes.length === 0 ? <div className="panel p-10 text-center text-slate-500">No supported source files were found.</div> :
             <section className="grid min-h-[36rem] gap-4 lg:grid-cols-[minmax(0,1fr)_21rem]">
-              <div className="panel overflow-hidden"><GraphCanvas report={report} onSelect={setSelectedId} /></div>
-              <DetailsPanel report={report} selectedId={selectedId} />
+              <div className="panel overflow-hidden"><GraphCanvas report={report} onSelect={selectNode} /></div>
+              <DetailsPanel
+                report={report}
+                selectedId={selectedId}
+                onAnalyzeImpact={selectedId && report.files.some((file) => file.path === selectedId) ? runImpact : undefined}
+                impactLoading={impactLoading}
+              />
             </section>
           }
+          {selectedId && report.files.some((file) => file.path === selectedId) &&
+            <ImpactPanel report={impact} loading={impactLoading} error={impactError} />}
           <DiagnosticsPanel report={report} />
         </>}
       </main>

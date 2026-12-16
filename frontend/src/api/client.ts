@@ -1,13 +1,24 @@
 /** Fetch real analysis data from the local FastAPI backend. */
-import type { AnalysisResponse } from './types';
+import type { AnalysisResponse, ImpactResponse } from './types';
 
 export async function analyzeRepository(path: string, signal?: AbortSignal): Promise<AnalysisResponse> {
+  return postJson('/api/analyze', { path }, signal);
+}
+
+/** Request potential static impact for a root-relative source file. */
+export async function analyzeImpact(
+  path: string, file: string, signal?: AbortSignal,
+): Promise<ImpactResponse> {
+  return postJson('/api/impact', { path, file }, signal);
+}
+
+async function postJson<T>(url: string, body: object, signal?: AbortSignal): Promise<T> {
   let response: Response;
   try {
-    response = await fetch('/api/analyze', {
+    response = await fetch(url, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ path }),
+      body: JSON.stringify(body),
       signal,
     });
   } catch (error) {
@@ -25,5 +36,5 @@ export async function analyzeRepository(path: string, signal?: AbortSignal): Pro
     }
     throw new Error(message);
   }
-  return (await response.json()) as AnalysisResponse;
+  return (await response.json()) as T;
 }

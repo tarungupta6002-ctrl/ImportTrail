@@ -1,5 +1,5 @@
 /** A test-only API response representing a two-file cycle and one package. */
-import type { AnalysisResponse } from '../api/types';
+import type { AnalysisResponse, ImpactResponse } from '../api/types';
 
 export const report: AnalysisResponse = {
   root: 'C:\\sample',
@@ -38,4 +38,15 @@ export const report: AnalysisResponse = {
   ],
   cycles: [['a.ts', 'b.ts']],
   cycles_truncated: false,
+};
+
+export const impactReport: ImpactResponse = {
+  root: 'C:\\sample',
+  changed_file: 'a.ts',
+  direct_dependents: ['b.ts'],
+  indirect_dependents: [],
+  affected_files: [{ path: 'b.ts', distance: 1, chain: ['a.ts', 'b.ts'] }],
+  direct_count: 1,
+  indirect_count: 0,
+  total_count: 1,
 };

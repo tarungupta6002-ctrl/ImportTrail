@@ -66,3 +66,22 @@ export interface AnalysisResponse {
   cycles: string[][];
   cycles_truncated: boolean;
 }
+
+/** One affected source file reached by reverse dependency traversal. */
+export interface AffectedFileData {
+  path: string;
+  distance: number;
+  chain: string[];
+}
+
+/** Potential static impact of changing one scanned source file. */
+export interface ImpactResponse {
+  root: string;
+  changed_file: string;
+  direct_dependents: string[];
+  indirect_dependents: string[];
+  affected_files: AffectedFileData[];
+  direct_count: number;
+  indirect_count: number;
+  total_count: number;
+}

@@ -1,6 +1,6 @@
 # ImportTrail
 
-ImportTrail finds JavaScript and TypeScript files and analyzes their static dependencies.
+ImportTrail finds JavaScript and TypeScript files, analyzes static dependencies, and reports potential change impact.
 The Phase 1 scanner still returns root-relative paths in stable order without reading source contents.
 
 ## Requirements
@@ -81,4 +81,14 @@ npm run typecheck
 npm run build
 ```
 
-Phase 4, ML, RAG, and GraphRAG require separate approval.
+## Change impact (Phase 4)
+
+Select a source-file node in the graph and click **Analyze Impact**. ImportTrail lists files that directly import it and files reached through other importers. Each displayed chain starts at the changed file and ends at an affected file. Counts are for unique source files. Circular imports terminate safely and never count the changed file as its own dependent.
+
+The result is **potential static impact**, not a guarantee that runtime behavior changes. External packages, assets, unresolved imports, and ambiguous imports do not create local-file impact relationships.
+
+The Python API is `importtrail.analyze_impact(root, changed_file, exclude=())`, where `changed_file` is a canonical root-relative POSIX source path such as `frontend/src/api/types.ts`. It returns a typed `ImpactReport` with `direct_dependents`, `indirect_dependents`, `affected_files`, counts, and `to_dict()` for JSON serialization. Paths outside the repository or absent from the scan are rejected.
+
+The website calls `POST /api/impact` with JSON such as `{"path":"D:\\ImportTrail","file":"frontend/src/api/types.ts"}`. Invalid paths return a client error; a file missing from the source inventory returns HTTP 404. The backend re-analyzes the repository when impact is requested so the report reflects current files.
+
+Phase 5, ML, RAG, and GraphRAG require separate approval.
