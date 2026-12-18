@@ -97,3 +97,71 @@ hybrid Recall@2 is 0 and MRR is 4/15; graph-assisted Recall@2 is 1 and MRR is
 they do not establish real-world retrieval quality. An index change during
 evaluation raises an error so metrics from different corpus versions are not
 combined.
+
+## Evidence-grounded answers (Milestone 5)
+
+`ask_codebase` uses the existing hybrid or graph retrieval results. It sends
+selected source chunks and graph evidence to the provider you construct and
+returns an `AnswerReport` with root-relative file paths and source line spans.
+The provider must return JSON with an `answer` string containing evidence
+markers such as `[E1]` and a `citations` array containing those IDs. ImportTrail
+checks every ID against the selected chunks, replaces markers with actual
+`[path:Lstart-Lend]` citations, and rejects unsupported or malformed replies
+as `insufficient_evidence`. The report also distinguishes retrieval and provider
+errors. These checks validate references, not the truth of every sentence;
+review generated answers against the cited source.
+
+```python
+from pathlib import Path
+from importtrail.ml import MLConfig, SentenceTransformerProvider
+from importtrail.rag import (ConversationTurn, OllamaProvider, ask_codebase,
+                             open_repository_index)
+
+root = Path(r"D:\ImportTrail")
+embeddings = SentenceTransformerProvider(MLConfig(allow_download=False))
+llm = OllamaProvider(model="your-already-installed-local-model")
+with open_repository_index(root, embeddings) as index:
+    report = ask_codebase(index, "Where are relative imports resolved?",
+                          embeddings, llm, retrieval="graph",
+                          direction="both", max_hops=2,
+                          history=(ConversationTurn("user", "Explain import resolution"),))
+    print(report.to_dict())
+```
+
+Run `index_repository(root, embeddings)` first if the index does not exist.
+Neither indexing nor asking automatically downloads an embedding or LLM model.
+Ollama is restricted to a loopback server. `retrieval="hybrid"` uses only
+hybrid hits; the default `"graph"` adds bounded dependency context. `limit`,
+`max_context_chars`, `seed_limit`, `context_limit`, and `file_limit` bound the
+evidence sent to the model. `history` accepts at most 20 user or assistant
+turns. Source snippets, paths, import strings, and history are treated as
+untrusted evidence. The provider system instruction tells the model to ignore
+instructions in that evidence, and citations are checked after generation.
+Prompt injection cannot be completely ruled out; review answers before acting.
+
+For remote providers, set the relevant environment variable in your shell
+and pass explicit consent for each call that may send source code. Keys are
+read at request time and are never written to the index or answer report.
+Use a model name supported by the configured service:
+
+| Provider | Construction | Environment variable |
+| --- | --- | --- |
+| Gemini | `GeminiProvider(model="your-model")` | `GEMINI_API_KEY` |
+| OpenAI | `OpenAICompatibleProvider("openai", model="your-model")` | `OPENAI_API_KEY` |
+| Groq | `OpenAICompatibleProvider("groq", model="your-model")` | `GROQ_API_KEY` |
+| OpenRouter | `OpenAICompatibleProvider("openrouter", model="your-model")` | `OPENROUTER_API_KEY` |
+
+```python
+from importtrail.rag import GeminiProvider, ask_codebase
+
+llm = GeminiProvider(model="your-selected-model")
+with open_repository_index(root, embeddings) as index:
+    report = ask_codebase(index, "How does indexing handle deleted files?",
+                          embeddings, llm, consent_remote_source=True)
+```
+
+The optional custom OpenAI-compatible adapter requires an explicit HTTPS
+`base_url` and `api_key_env`. API calls are made only by `generate`; constructing
+a provider or importing `importtrail.rag` makes no network request. Redirects
+are refused to avoid forwarding source code or credentials to another host.
+This milestone adds a Python API; website and CLI behavior remain unchanged.

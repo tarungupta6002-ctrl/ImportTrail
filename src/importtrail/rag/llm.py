@@ -1,0 +1,206 @@
+"""Small, explicit chat-provider adapters with no network work at import time."""
+
+from dataclasses import dataclass
+import json
+import os
+from typing import Any, Literal, Protocol
+from urllib.error import HTTPError, URLError
+from urllib.parse import quote, urlparse
+from urllib.request import HTTPRedirectHandler, Request, build_opener
+
+
+@dataclass(frozen=True, slots=True)
+class LLMMessage:
+    """One instruction or conversation turn sent to a chat provider."""
+
+    role: Literal["system", "user", "assistant"]
+    content: str
+
+
+class LLMProvider(Protocol):
+    """Common synchronous chat interface used by the answer service."""
+
+    @property
+    def name(self) -> str: ...
+
+    @property
+    def model(self) -> str: ...
+
+    @property
+    def is_remote(self) -> bool: ...
+
+    def generate(self, messages: tuple[LLMMessage, ...]) -> str: ...
+
+
+class LLMProviderError(RuntimeError):
+    """A sanitized transport or response failure from a chat provider."""
+
+
+class JSONTransport(Protocol):
+    """Injectable HTTP boundary for offline provider tests."""
+
+    def post_json(self, url: str, headers: dict[str, str],
+                  payload: dict[str, Any], timeout: float) -> dict[str, Any]: ...
+
+
+class UrllibTransport:
+    """Standard-library JSON POST transport with bounded responses."""
+
+    def post_json(self, url: str, headers: dict[str, str],
+                  payload: dict[str, Any], timeout: float) -> dict[str, Any]:
+        request = Request(url, data=json.dumps(payload).encode("utf-8"),
+                          headers={"Content-Type": "application/json", **headers}, method="POST")
+        try:
+            # A redirect could silently send source text or an API key elsewhere.
+            with build_opener(_NoRedirect()).open(request, timeout=timeout) as response:
+                body = response.read(2_000_001)
+        except HTTPError as error:
+            raise LLMProviderError(f"LLM request failed (HTTP {error.code})") from None
+        except (OSError, URLError):
+            raise LLMProviderError("LLM service is unavailable") from None
+        if len(body) > 2_000_000:
+            raise LLMProviderError("LLM response exceeded the size limit")
+        try:
+            result = json.loads(body)
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            raise LLMProviderError("LLM returned invalid JSON") from None
+        if not isinstance(result, dict):
+            raise LLMProviderError("LLM returned an unexpected response")
+        return result
+
+
+class _NoRedirect(HTTPRedirectHandler):
+    """Reject redirects rather than forwarding source or credentials."""
+
+    def redirect_request(self, request, fp, code, msg, headers, newurl):
+        return None
+
+
+def _valid_base_url(base_url: str, *, local_only: bool = False) -> tuple[str, bool]:
+    parsed = urlparse(base_url)
+    local = parsed.hostname in {"localhost", "127.0.0.1", "::1"}
+    if (parsed.scheme not in {"http", "https"} or not parsed.netloc or
+            parsed.username or parsed.password or parsed.query or parsed.fragment or
+            (not local and parsed.scheme != "https") or (local_only and not local)):
+        raise ValueError("Provider URL must use HTTPS, or HTTP on a loopback host")
+    return base_url.rstrip("/"), not local
+
+
+def _model_name(model: str) -> str:
+    if not model.strip() or model != model.strip():
+        raise ValueError("An explicit model name is required")
+    return model
+
+
+def _content(value: object) -> str:
+    if not isinstance(value, str) or not value.strip():
+        raise LLMProviderError("LLM returned no answer text")
+    return value
+
+
+class OllamaProvider:
+    """Use an already available model on a loopback Ollama server."""
+
+    name = "ollama"
+    is_remote = False
+
+    def __init__(self, model: str, *, base_url: str = "http://127.0.0.1:11434",
+                 timeout: float = 60, transport: JSONTransport | None = None) -> None:
+        self.model = _model_name(model)
+        self.base_url, _remote = _valid_base_url(base_url, local_only=True)
+        if timeout <= 0:
+            raise ValueError("Timeout must be positive")
+        self.timeout = timeout
+        self._transport = transport or UrllibTransport()
+
+    def generate(self, messages: tuple[LLMMessage, ...]) -> str:
+        """Call the local chat API without pulling a model."""
+        payload = {"model": self.model, "stream": False,
+                   "messages": [{"role": item.role, "content": item.content} for item in messages]}
+        result = self._transport.post_json(f"{self.base_url}/api/chat", {}, payload, self.timeout)
+        try:
+            return _content(result["message"]["content"])
+        except (KeyError, TypeError):
+            raise LLMProviderError("Ollama returned an unexpected response") from None
+
+
+class GeminiProvider:
+    """Use Gemini generateContent with a key read from the environment."""
+
+    name = "gemini"
+    is_remote = True
+
+    def __init__(self, model: str, *, base_url: str = "https://generativelanguage.googleapis.com/v1beta",
+                 api_key_env: str = "GEMINI_API_KEY", timeout: float = 60,
+                 transport: JSONTransport | None = None) -> None:
+        self.model = _model_name(model)
+        self.base_url, remote = _valid_base_url(base_url)
+        self.is_remote = remote
+        if not api_key_env or timeout <= 0:
+            raise ValueError("API key variable and positive timeout are required")
+        self.api_key_env = api_key_env
+        self.timeout = timeout
+        self._transport = transport or UrllibTransport()
+
+    def generate(self, messages: tuple[LLMMessage, ...]) -> str:
+        """Convert shared chat turns to Gemini roles and text parts."""
+        key = os.environ.get(self.api_key_env)
+        if not key:
+            raise LLMProviderError(f"Set {self.api_key_env} to use Gemini")
+        system = "\n".join(item.content for item in messages if item.role == "system")
+        contents = [{"role": "model" if item.role == "assistant" else "user",
+                     "parts": [{"text": item.content}]}
+                    for item in messages if item.role != "system"]
+        payload: dict[str, Any] = {"contents": contents}
+        if system:
+            payload["systemInstruction"] = {"parts": [{"text": system}]}
+        url = f"{self.base_url}/models/{quote(self.model, safe='')}:generateContent"
+        result = self._transport.post_json(url, {"x-goog-api-key": key}, payload, self.timeout)
+        try:
+            parts = result["candidates"][0]["content"]["parts"]
+            return _content("".join(part["text"] for part in parts if "text" in part))
+        except (KeyError, IndexError, TypeError):
+            raise LLMProviderError("Gemini returned an unexpected response") from None
+
+
+_COMPATIBLE = {
+    "openai": ("https://api.openai.com/v1", "OPENAI_API_KEY"),
+    "groq": ("https://api.groq.com/openai/v1", "GROQ_API_KEY"),
+    "openrouter": ("https://openrouter.ai/api/v1", "OPENROUTER_API_KEY"),
+}
+
+
+class OpenAICompatibleProvider:
+    """Chat Completions adapter for OpenAI, Groq, OpenRouter, or a custom API."""
+
+    def __init__(self, name: Literal["openai", "groq", "openrouter", "custom"], model: str,
+                 *, base_url: str | None = None, api_key_env: str | None = None,
+                 timeout: float = 60, transport: JSONTransport | None = None) -> None:
+        if name not in (*_COMPATIBLE, "custom"):
+            raise ValueError("Unsupported OpenAI-compatible provider")
+        if name == "custom" and (not base_url or not api_key_env):
+            raise ValueError("Custom providers require a base URL and API key variable")
+        default_url, default_env = _COMPATIBLE.get(name, ("", ""))
+        self.name = name
+        self.model = _model_name(model)
+        self.base_url, self.is_remote = _valid_base_url(base_url or default_url)
+        self.api_key_env = api_key_env or default_env
+        if timeout <= 0:
+            raise ValueError("Timeout must be positive")
+        self.timeout = timeout
+        self._transport = transport or UrllibTransport()
+
+    def generate(self, messages: tuple[LLMMessage, ...]) -> str:
+        """Call a nonstreaming OpenAI-compatible chat endpoint."""
+        key = os.environ.get(self.api_key_env)
+        if not key:
+            raise LLMProviderError(f"Set {self.api_key_env} to use {self.name}")
+        payload = {"model": self.model, "stream": False,
+                   "messages": [{"role": item.role, "content": item.content} for item in messages]}
+        result = self._transport.post_json(f"{self.base_url}/chat/completions",
+                                           {"Authorization": f"Bearer {key}"},
+                                           payload, self.timeout)
+        try:
+            return _content(result["choices"][0]["message"]["content"])
+        except (KeyError, IndexError, TypeError):
+            raise LLMProviderError(f"{self.name} returned an unexpected response") from None

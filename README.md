@@ -137,7 +137,7 @@ revision are recorded in every model report. Similarity suggests candidates
 for review; it does not prove functional equivalence. ML results remain separate
 from dependency edges. See [ML usage and evaluation](docs/ml.md).
 
-## Local RAG indexing and retrieval (Phase 7, Milestones 1–4)
+## Local RAG indexing, retrieval, and answers (Phase 7, Milestones 1–5)
 
 `importtrail.rag` provides a transactional SQLite store and incremental
 repository indexing. It uses the existing JavaScript/TypeScript scanner and
@@ -161,5 +161,8 @@ files are reported as stale and excluded from results. See the
 
 Milestone 4 adds bounded graph context around hybrid hits. It traverses
 resolved local dependencies and dependents from the existing NetworkX graph,
-preserving source import lines and paths. Question answering is not part of
-these milestones.
+preserving source import lines and paths. Milestone 5 adds opt-in codebase
+question answering with Ollama, Gemini, OpenAI, Groq, or OpenRouter. Remote
+source transfer requires `consent_remote_source=True`. Answers include verified
+file and line citations or report insufficient evidence. See the
+[RAG guide](docs/rag.md) for provider setup and examples.

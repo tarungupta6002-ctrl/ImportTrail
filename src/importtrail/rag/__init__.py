@@ -1,6 +1,6 @@
-"""Local persistence primitives for future retrieval features.
+"""Local indexing, retrieval, and opt-in codebase question answering.
 
-This package performs no model inference, indexing walk, or network access.
+Importing this package performs no model inference, indexing walk, or network access.
 """
 
 from importtrail.rag.models import EmbeddingRecord, FileMetadata, IndexedFile, IndexMetadata
@@ -10,12 +10,20 @@ from importtrail.rag.evaluation import (HybridEvaluation, RetrievalExample,
 from importtrail.rag.graph_evaluation import GraphComparison, evaluate_graph_retrieval
 from importtrail.rag.graph_retrieval import (GraphRetrievalHit, GraphRetrievalReport,
                                              GraphStep, retrieve_graph)
+from importtrail.rag.llm import (GeminiProvider, LLMMessage, LLMProvider,
+                                 LLMProviderError, OllamaProvider,
+                                 OpenAICompatibleProvider)
+from importtrail.rag.qa import (AnswerCitation, AnswerReport, ConversationTurn,
+                                 ask_codebase)
 from importtrail.rag.retrieval import RetrievalHit, RetrievalReport, retrieve
 from importtrail.rag.storage import SQLiteIndex, default_index_path
 
-__all__ = ["EmbeddingRecord", "FileMetadata", "IndexedFile", "IndexMetadata",
+__all__ = ["AnswerCitation", "AnswerReport", "ConversationTurn", "EmbeddingRecord",
+           "FileMetadata", "GeminiProvider", "IndexedFile", "IndexMetadata",
            "GraphComparison", "GraphRetrievalHit", "GraphRetrievalReport", "GraphStep",
-           "HybridEvaluation", "IndexReport", "RetrievalExample", "RetrievalHit",
+           "HybridEvaluation", "IndexReport", "LLMMessage", "LLMProvider",
+           "LLMProviderError", "OllamaProvider", "OpenAICompatibleProvider",
+           "RetrievalExample", "RetrievalHit",
            "RetrievalMetrics", "RetrievalReport", "SQLiteIndex", "default_index_path",
-           "evaluate_graph_retrieval", "evaluate_hybrid", "index_repository",
+           "ask_codebase", "evaluate_graph_retrieval", "evaluate_hybrid", "index_repository",
            "open_repository_index", "retrieve", "retrieve_graph"]
