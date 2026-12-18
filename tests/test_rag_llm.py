@@ -67,7 +67,8 @@ def test_compatible_providers(monkeypatch, name, base, key_name):
     assert payload["stream"] is False and provider.is_remote
 
 
-def test_missing_key_and_bad_responses_are_safe(monkeypatch):
+def test_missing_key_and_bad_responses_are_safe(monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
     transport = Transport({"choices": []})
     provider = OpenAICompatibleProvider("openai", "model", transport=transport)
@@ -81,6 +82,22 @@ def test_missing_key_and_bad_responses_are_safe(monkeypatch):
     with pytest.raises(ValueError):
         OpenAICompatibleProvider("custom", "model", base_url="http://example.com",
                                  api_key_env="CUSTOM_KEY")
+
+
+@pytest.mark.parametrize(("env_name", "provider"), [
+    ("GEMINI_API_KEY", lambda transport: GeminiProvider("model", transport=transport)),
+    ("GROQ_API_KEY", lambda transport: OpenAICompatibleProvider("groq", "model",
+                                                                 transport=transport)),
+])
+def test_invalid_header_key_is_rejected_without_exposure(monkeypatch, env_name, provider):
+    secret = "private-token\nInjected: header"
+    monkeypatch.setenv(env_name, secret)
+    transport = Transport({})
+    with pytest.raises(LLMProviderError, match="Invalid API key value") as error:
+        provider(transport).generate(MESSAGES)
+    assert secret not in str(error.value)
+    assert error.value.__context__ is None
+    assert not transport.calls
 
 
 def test_loopback_transport_disables_proxy_but_remote_keeps_proxy_discovery(monkeypatch):

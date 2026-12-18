@@ -1,5 +1,5 @@
 /** Repository-scoped search and cited codebase conversation. */
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { providerStatus, ragAsk, ragIndex, ragSearch, ragStatus } from '../api/client';
 import type { AnswerResponse, ChatProvider, ChatTurn, IndexStatus, SearchResponse } from '../api/types';
 
@@ -18,18 +18,28 @@ export function CodebaseChat({ root, sourceFiles, onSelectFile }: Props) {
   const [search, setSearch] = useState<SearchResponse | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const statusRequest = useRef(0);
 
   useEffect(() => {
     let active = true;
-    void Promise.all([ragStatus(root), providerStatus()]).then(([nextStatus, nextProviders]) => {
-      if (active) { setStatus(nextStatus); setProviders(nextProviders); }
+    const request = ++statusRequest.current;
+    setStatus(null); setProviders(null); setError(null);
+    void ragStatus(root).then((nextStatus) => {
+      if (active && request === statusRequest.current) setStatus(nextStatus);
     }).catch((cause: unknown) => {
-      if (active) setError(cause instanceof Error ? cause.message : 'Index status unavailable.');
+      if (active && request === statusRequest.current)
+        setError(cause instanceof Error ? cause.message : 'Index status unavailable.');
+    });
+    void providerStatus().then((nextProviders) => {
+      if (active) setProviders(nextProviders);
+    }).catch((cause: unknown) => {
+      if (active) setError(cause instanceof Error ? cause.message : 'Provider status unavailable.');
     });
     return () => { active = false; };
   }, [root]);
 
   async function refreshIndex() {
+    statusRequest.current += 1;
     setBusy(true); setError(null);
     try {
       await ragIndex(root);

@@ -105,6 +105,18 @@ def _content(value: object) -> str:
     return value
 
 
+def _api_key(env_name: str, provider: str) -> str:
+    """Read a key and reject characters unsafe in HTTP headers without echoing it."""
+    load_local_env()
+    key = os.environ.get(env_name)
+    if not key:
+        raise LLMProviderError(f"Set {env_name} to use {provider}")
+    if not key.isascii() or any(ord(character) < 32 or ord(character) == 127
+                                for character in key):
+        raise LLMProviderError("Invalid API key value")
+    return key
+
+
 class OllamaProvider:
     """Use an already available model on a loopback Ollama server."""
 
@@ -151,10 +163,7 @@ class GeminiProvider:
 
     def generate(self, messages: tuple[LLMMessage, ...]) -> str:
         """Convert shared chat turns to Gemini roles and text parts."""
-        load_local_env()
-        key = os.environ.get(self.api_key_env)
-        if not key:
-            raise LLMProviderError(f"Set {self.api_key_env} to use Gemini")
+        key = _api_key(self.api_key_env, "Gemini")
         system = "\n".join(item.content for item in messages if item.role == "system")
         contents = [{"role": "model" if item.role == "assistant" else "user",
                      "parts": [{"text": item.content}]}
@@ -200,10 +209,7 @@ class OpenAICompatibleProvider:
 
     def generate(self, messages: tuple[LLMMessage, ...]) -> str:
         """Call a nonstreaming OpenAI-compatible chat endpoint."""
-        load_local_env()
-        key = os.environ.get(self.api_key_env)
-        if not key:
-            raise LLMProviderError(f"Set {self.api_key_env} to use {self.name}")
+        key = _api_key(self.api_key_env, self.name)
         payload = {"model": self.model, "stream": False,
                    "messages": [{"role": item.role, "content": item.content} for item in messages]}
         result = self._transport.post_json(f"{self.base_url}/chat/completions",

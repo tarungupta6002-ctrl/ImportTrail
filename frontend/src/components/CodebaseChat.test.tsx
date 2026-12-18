@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react';
+import { act, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { CodebaseChat } from './CodebaseChat';
@@ -39,6 +39,34 @@ it('searches real returned chunks and opens source details', async () => {
   await user.click(await screen.findByRole('button', { name: 'a.ts:L1-L2' }));
   expect(onSelectFile).toHaveBeenCalledWith('a.ts');
   expect(screen.getByText(/b.ts:1 → a.ts/)).toBeInTheDocument();
+});
+
+it('keeps indexed search available when provider discovery fails', async () => {
+  api.providerStatus.mockRejectedValue(new Error('Provider status unavailable.'));
+  const user = userEvent.setup();
+  render(<CodebaseChat root={ROOT} sourceFiles={['a.ts']} onSelectFile={vi.fn()} />);
+  expect(await screen.findByText(/1 indexed files/)).toBeInTheDocument();
+  expect(screen.getByRole('alert')).toHaveTextContent('Provider status unavailable.');
+  await user.type(screen.getByLabelText('Codebase question'), 'main');
+  await user.click(screen.getByRole('button', { name: 'Search' }));
+  expect(api.ragSearch).toHaveBeenCalledWith(ROOT, 'main');
+});
+
+it('does not replace a refreshed index with a late initial status', async () => {
+  let resolveInitial!: (value: object) => void;
+  api.ragStatus.mockReturnValueOnce(new Promise((done) => { resolveInitial = done; }))
+    .mockResolvedValueOnce({ indexed: true, file_count: 2, chunk_count: 3,
+      configuration_stale: false, model: 'fixture', revision: 'r1' });
+  const user = userEvent.setup();
+  render(<CodebaseChat root={ROOT} sourceFiles={['a.ts']} onSelectFile={vi.fn()} />);
+  await user.click(screen.getByRole('button', { name: 'Index repository' }));
+  expect(await screen.findByText(/2 indexed files/)).toBeInTheDocument();
+  await act(async () => {
+    resolveInitial({ indexed: false, file_count: 0, chunk_count: 0,
+      configuration_stale: false, model: 'fixture', revision: 'r1' });
+  });
+  expect(screen.getByText(/2 indexed files/)).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Search' })).toBeEnabled();
 });
 
 it('requires remote consent, supports follow-up history and reset', async () => {

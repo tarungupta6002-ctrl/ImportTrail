@@ -7,7 +7,7 @@ The pinned model is loaded from local cache only; this runner never downloads it
 import json
 from math import log2
 import os
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from statistics import median
 from tempfile import TemporaryDirectory
 from time import perf_counter
@@ -60,9 +60,13 @@ def run_benchmark(provider: EmbeddingProvider, fixture: Path = FIXTURE) -> dict[
         root = Path(temporary) / "repo"
         root.mkdir()
         for relative, source in files.items():
-            if Path(relative).is_absolute() or ".." in Path(relative).parts:
+            candidate = Path(relative)
+            windows_candidate = PureWindowsPath(relative)
+            if (candidate.drive or candidate.root or windows_candidate.drive or
+                    windows_candidate.root or ".." in candidate.parts or
+                    ".." in windows_candidate.parts):
                 raise ValueError("Fixture file paths must stay inside its repository")
-            target = root / relative
+            target = root / candidate
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_text(source, encoding="utf-8")
         database = Path(temporary) / "index.sqlite3"

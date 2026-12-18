@@ -64,6 +64,17 @@ def test_fixture_labels_are_real_js_ts_files():
     assert all(set(item["target_paths"]).issubset(data["files"]) for item in data["queries"])
 
 
+@pytest.mark.parametrize("unsafe", ["../outside.ts", "/outside.ts", r"\outside.ts",
+                                          "C:outside.ts", r"C:\outside.ts"])
+def test_fixture_rejects_root_drive_and_traversal_paths(tmp_path, unsafe):
+    data = json.loads(FIXTURE.read_text(encoding="utf-8"))
+    data["files"][unsafe] = "export const outside = true;\n"
+    fixture = tmp_path / "unsafe.json"
+    fixture.write_text(json.dumps(data), encoding="utf-8")
+    with pytest.raises(ValueError, match="stay inside"):
+        run_benchmark(Embeddings(), fixture)
+
+
 def test_runner_forces_offline_mode_before_inference(monkeypatch, capsys):
     monkeypatch.delenv("HF_HUB_OFFLINE", raising=False)
     monkeypatch.delenv("TRANSFORMERS_OFFLINE", raising=False)

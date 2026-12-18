@@ -127,6 +127,16 @@ def test_invalid_grouped_id_cannot_hide_beside_valid_marker(tmp_path, invalid_id
     assert report.status == "insufficient_evidence" and not report.citations
 
 
+@pytest.mark.parametrize("group", ["[E1, E2,]", "[E1, E99,]", "[E1,]"])
+def test_trailing_comma_group_cannot_hide_beside_valid_marker(tmp_path, group):
+    root, database, embedding = indexed(tmp_path)
+    response = json.dumps({"answer": f"Supported [E1]. Hidden {group}.",
+                           "citations": ["E1"]})
+    with open_repository_index(root, embedding, database_path=database) as index:
+        report = ask_codebase(index, "entry", embedding, Model(response), retrieval="hybrid")
+    assert report.status == "insufficient_evidence" and not report.citations
+
+
 @pytest.mark.parametrize("failure", [ValueError("bad JSON"), RecursionError("too deep")])
 def test_json_decoder_failures_are_insufficient_evidence(tmp_path, monkeypatch, failure):
     def fail(_raw):
