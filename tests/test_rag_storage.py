@@ -1,6 +1,7 @@
 """Milestone 1 storage contracts; no model inference or network access."""
 
 import json
+from dataclasses import replace
 from pathlib import Path
 import sqlite3
 
@@ -101,3 +102,55 @@ def test_identity_version_and_transaction_guards(tmp_path: Path) -> None:
         connection.execute("PRAGMA user_version = 99")
     with pytest.raises(ValueError, match="schema version"):
         SQLiteIndex(first, path)
+
+
+def test_stale_connection_cannot_write_old_model_embedding(tmp_path: Path) -> None:
+    path = tmp_path / "index.sqlite3"
+    old_metadata = metadata(tmp_path)
+    new_metadata = replace(old_metadata, embedding_revision="revision-2")
+    file, chunk, _imported, embedding = records()
+    with SQLiteIndex(old_metadata, path) as stale:
+        with stale.transaction():
+            stale.put_file(file)
+            stale.put_chunk(chunk)
+            stale.put_embedding(embedding)
+        with SQLiteIndex(new_metadata, path) as current:
+            with current.transaction():
+                current.reset_for_configuration()
+                current.put_file(file)
+                current.put_chunk(chunk)
+                current.put_embedding(replace(embedding, revision="revision-2"))
+        with pytest.raises(RuntimeError, match="Reset index configuration"):
+            with stale.transaction():
+                stale.put_embedding(embedding)
+    with SQLiteIndex(new_metadata, path) as current:
+        assert current.get_embedding(chunk.id).revision == "revision-2"
+
+
+def test_delete_uses_database_key_when_target_resolves_outside(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    root = tmp_path / "repo"
+    root.mkdir()
+    file, chunk, _imported, _embedding = records()
+    with SQLiteIndex(metadata(root), tmp_path / "index.sqlite3") as index:
+        with index.transaction():
+            index.put_file(file)
+            index.put_chunk(chunk)
+        original_resolve = Path.resolve
+
+        def external_target(path: Path, *args: object, **kwargs: object) -> Path:
+            if path == root / file.path:
+                return tmp_path / "outside.ts"
+            return original_resolve(path, *args, **kwargs)
+
+        monkeypatch.setattr(Path, "resolve", external_target)
+        with pytest.raises(ValueError, match="escapes"):
+            with index.transaction():
+                index.put_file(file)
+        with index.transaction():
+            index.delete_file(file.path)
+        assert index.list_files() == ()
+        assert index.get_embedding(chunk.id) is None
+        with pytest.raises(ValueError, match="root-relative"):
+            with index.transaction():
+                index.delete_file("../outside.ts")

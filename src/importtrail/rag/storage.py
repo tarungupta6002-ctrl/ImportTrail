@@ -67,6 +67,20 @@ class SQLiteIndex:
         self._connection.close()
 
     @contextmanager
+    def snapshot(self) -> Iterator["SQLiteIndex"]:
+        """Read one consistent database snapshot without taking a write lock."""
+        if self._connection.in_transaction:
+            raise RuntimeError("Nested index transactions are unsupported")
+        prior_rebuild = self.needs_rebuild
+        self._connection.execute("BEGIN")
+        try:
+            self.refresh_configuration()
+            yield self
+        finally:
+            self._connection.rollback()
+            self.needs_rebuild = prior_rebuild
+
+    @contextmanager
     def transaction(self) -> Iterator["SQLiteIndex"]:
         """Commit every write together, or roll all writes back on failure."""
         if self._connection.in_transaction:
@@ -74,6 +88,7 @@ class SQLiteIndex:
         prior_rebuild = self.needs_rebuild
         self._connection.execute("BEGIN IMMEDIATE")
         try:
+            self.refresh_configuration()
             yield self
         except BaseException:
             self._connection.rollback()
@@ -162,10 +177,28 @@ class SQLiteIndex:
                                      (json.dumps(self.metadata.to_dict(), sort_keys=True),))
             self.needs_rebuild = False
 
-    def _check_path(self, relative: str) -> None:
+    def refresh_configuration(self) -> None:
+        """Refresh producer identity inside a consistent SQLite transaction."""
+        if not self._connection.in_transaction:
+            raise RuntimeError("Index identity refresh requires a transaction")
+        row = self._connection.execute("SELECT value FROM metadata WHERE key = 'identity'").fetchone()
+        if row is None:
+            raise ValueError("Index identity is missing")
+        previous = json.loads(row[0])
+        current = self.metadata.to_dict()
+        if any(previous.get(key) != current[key] for key in ("repository_root", "exclusions")):
+            raise ValueError("Index belongs to another repository or exclusion configuration")
+        self.needs_rebuild = previous != current
+
+    def _check_key(self, relative: str) -> None:
+        """Validate a root-relative database key without following the filesystem."""
         path = Path(relative)
         if not relative or path.is_absolute() or "\\" in relative or any(p in ("", ".", "..") for p in relative.split("/")):
             raise ValueError("Index paths must be root-relative POSIX paths")
+
+    def _check_path(self, relative: str) -> None:
+        self._check_key(relative)
+        path = Path(relative)
         root = Path(self.metadata.repository_root)
         try:
             (root / path).resolve(strict=False).relative_to(root)
@@ -249,7 +282,7 @@ class SQLiteIndex:
     def delete_file(self, path: str) -> None:
         """Delete a file and all dependent chunks, vectors, imports, and FTS entries."""
         self._require_transaction()
-        self._check_path(path)
+        self._check_key(path)
         self._connection.execute("DELETE FROM files WHERE path = ?", (path,))
 
     def list_files(self) -> tuple[FileMetadata, ...]:
@@ -257,3 +290,16 @@ class SQLiteIndex:
         return tuple(FileMetadata(row["path"], row["content_hash"], row["size_bytes"],
                                   row["modified_ns"])
                      for row in self._connection.execute("SELECT * FROM files ORDER BY path"))
+
+    def list_chunks(self) -> tuple[Chunk, ...]:
+        """Return stored chunks in stable ID order."""
+        return tuple(Chunk(row["id"], row["file_path"], row["kind"], row["name"],
+                           row["start_line"], row["end_line"], row["text"])
+                     for row in self._connection.execute("SELECT * FROM chunks ORDER BY id"))
+
+    def lexical_matches(self, match_query: str) -> tuple[tuple[str, float], ...]:
+        """Return FTS5 chunk IDs and BM25 scores for a caller-sanitized query."""
+        return tuple((row["chunk_id"], -float(row["score"])) for row in
+                     self._connection.execute("""SELECT chunk_id, bm25(chunks_fts) AS score
+                         FROM chunks_fts WHERE chunks_fts MATCH ? ORDER BY score, chunk_id""",
+                         (match_query,)))

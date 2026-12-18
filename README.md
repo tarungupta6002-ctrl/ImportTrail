@@ -137,7 +137,7 @@ revision are recorded in every model report. Similarity suggests candidates
 for review; it does not prove functional equivalence. ML results remain separate
 from dependency edges. See [ML usage and evaluation](docs/ml.md).
 
-## Local RAG index foundation (Phase 7, Milestones 1–2)
+## Local RAG indexing and retrieval (Phase 7, Milestones 1–3)
 
 `importtrail.rag` provides a transactional SQLite store and incremental
 repository indexing. It uses the existing JavaScript/TypeScript scanner and
@@ -153,4 +153,10 @@ database under the local user cache, isolated by repository and exclusions.
 Set `database_path` to choose another local location. The returned `IndexReport`
 has file and embedding counts, import resolution counts, and elapsed time.
 
-Question answering, retrieval, and GraphRAG are not part of these milestones.
+Milestone 3 adds FTS5 lexical search, cosine search over stored embeddings,
+and reciprocal rank fusion. Hits include actual source text, root-relative
+paths, line ranges, component scores, and ranks. Missing or changed source
+files are reported as stale and excluded from results. See the
+[RAG indexing and retrieval guide](docs/rag.md) for API use and evaluation.
+
+Question answering and GraphRAG are not part of these milestones.

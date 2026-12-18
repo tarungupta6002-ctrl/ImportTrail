@@ -1,0 +1,12 @@
+{
+  "files": {
+    "src/auth.ts": "export const tokenValid = (token: string) => token.length > 0;\n",
+    "src/math.js": "export const sumNumbers = (a, b) => a + b;\n",
+    "src/parser.ts": "export const parseConfig = (text: string) => JSON.parse(text);\n"
+  },
+  "queries": [
+    {"query": "authenticate credentials", "target_path": "src/auth.ts"},
+    {"query": "add numbers", "target_path": "src/math.js"},
+    {"query": "read JSON configuration", "target_path": "src/parser.ts"}
+  ]
+}
