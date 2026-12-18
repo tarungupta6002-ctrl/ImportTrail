@@ -2,6 +2,7 @@
 
 import json
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 from pathlib import Path
 from threading import Event
 
@@ -165,7 +166,9 @@ def test_writer_can_commit_while_query_inference_waits(tmp_path: Path) -> None:
     def write() -> None:
         with SQLiteIndex(_metadata(root.resolve(), (), MeaningProvider()), database) as index:
             with index.transaction():
-                index.put_imports("src/math.js", ())
+                file = index.get_file("src/math.js")
+                assert file is not None
+                index.put_file(replace(file.file, modified_ns=file.file.modified_ns + 1))
 
     with ThreadPoolExecutor(max_workers=2) as pool:
         result = pool.submit(search)

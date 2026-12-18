@@ -154,3 +154,18 @@ def test_delete_uses_database_key_when_target_resolves_outside(
         with pytest.raises(ValueError, match="root-relative"):
             with index.transaction():
                 index.delete_file("../outside.ts")
+
+
+def test_change_token_detects_wal_commit_before_checkpoint(tmp_path: Path) -> None:
+    root = tmp_path / "repo"
+    root.mkdir()
+    database = tmp_path / "index.sqlite3"
+    identity = metadata(root)
+    with SQLiteIndex(identity, database) as reader:
+        assert reader._connection.execute("PRAGMA journal_mode=WAL").fetchone()[0] == "wal"
+        with SQLiteIndex(identity, database) as writer:
+            before = reader.change_token()
+            with writer.transaction():
+                writer.put_file(FileMetadata("source.ts", "a" * 64, 1, 1))
+            assert Path(str(database) + "-wal").exists()
+            assert reader.change_token() != before

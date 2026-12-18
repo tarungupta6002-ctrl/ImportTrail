@@ -178,3 +178,24 @@ def test_graph_retrieval_rejects_index_change_during_inference(tmp_path: Path) -
     with open_repository_index(root, provider, database_path=database) as index:
         with pytest.raises(RuntimeError, match="Index changed during graph retrieval"):
             retrieve_graph(index, "handleRequest", provider, seed_limit=1)
+
+
+def test_graph_evaluation_rejects_mid_run_index_change(tmp_path: Path) -> None:
+    root, database, _provider, _data = fixture_index(tmp_path)
+
+    class UpdatingProvider(GraphProvider):
+        updated = False
+
+        def encode(self, texts: list[str]) -> list[list[float]]:
+            if texts == ["handleRequest"] and not self.updated:
+                self.updated = True
+                (root / "src" / "new.ts").write_text("export const newValue = true;")
+                index_repository(root, GraphProvider(), database_path=database)
+            return super().encode(texts)
+
+    provider = UpdatingProvider()
+    with open_repository_index(root, provider, database_path=database) as index:
+        target = next(chunk.id for chunk in index.list_chunks() if chunk.path == "src/auth.ts")
+        with pytest.raises(RuntimeError, match="Index changed during evaluation"):
+            evaluate_graph_retrieval(index, (RetrievalExample("handleRequest", target),),
+                                     provider, seed_limit=1)
