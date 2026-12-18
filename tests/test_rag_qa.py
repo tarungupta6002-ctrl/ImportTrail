@@ -137,6 +137,18 @@ def test_trailing_comma_group_cannot_hide_beside_valid_marker(tmp_path, group):
     assert report.status == "insufficient_evidence" and not report.citations
 
 
+def test_multiline_groups_validate_every_evidence_id(tmp_path):
+    root, database, embedding = indexed(tmp_path)
+    valid = json.dumps({"answer": "Supported [E1,\nE2].", "citations": ["E1", "E2"]})
+    malformed = json.dumps({"answer": "Supported [E1]. Hidden [E1,\nE99,].",
+                            "citations": ["E1"]})
+    with open_repository_index(root, embedding, database_path=database) as index:
+        accepted = ask_codebase(index, "entry", embedding, Model(valid), retrieval="hybrid")
+        rejected = ask_codebase(index, "entry", embedding, Model(malformed), retrieval="hybrid")
+    assert accepted.status == "answered" and len(accepted.citations) == 2
+    assert rejected.status == "insufficient_evidence" and not rejected.citations
+
+
 @pytest.mark.parametrize("failure", [ValueError("bad JSON"), RecursionError("too deep")])
 def test_json_decoder_failures_are_insufficient_evidence(tmp_path, monkeypatch, failure):
     def fail(_raw):

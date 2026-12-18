@@ -39,7 +39,7 @@ export function CodebaseChat({ root, sourceFiles, onSelectFile }: Props) {
   }, [root]);
 
   async function refreshIndex() {
-    statusRequest.current += 1;
+    const request = ++statusRequest.current;
     setBusy(true); setError(null);
     try {
       await ragIndex(root);
@@ -47,6 +47,12 @@ export function CodebaseChat({ root, sourceFiles, onSelectFile }: Props) {
       setSearch(null); setAnswers([]); setHistory([]);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Indexing failed.');
+      try {
+        const currentStatus = await ragStatus(root);
+        if (request === statusRequest.current) setStatus(currentStatus);
+      } catch {
+        // Keep the indexing error visible if status recovery also fails.
+      }
     } finally { setBusy(false); }
   }
 

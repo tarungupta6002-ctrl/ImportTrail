@@ -69,6 +69,26 @@ it('does not replace a refreshed index with a late initial status', async () => 
   expect(screen.getByRole('button', { name: 'Search' })).toBeEnabled();
 });
 
+it('recovers index status after indexing fails during initial loading', async () => {
+  let resolveInitial!: (value: object) => void;
+  api.ragStatus.mockReturnValueOnce(new Promise((done) => { resolveInitial = done; }))
+    .mockResolvedValueOnce({ indexed: true, file_count: 1, chunk_count: 2,
+      configuration_stale: false, model: 'fixture', revision: 'r1' });
+  api.ragIndex.mockRejectedValue(new Error('Indexing failed.'));
+  const user = userEvent.setup();
+  render(<CodebaseChat root={ROOT} sourceFiles={['a.ts']} onSelectFile={vi.fn()} />);
+  await user.click(screen.getByRole('button', { name: 'Index repository' }));
+  expect(await screen.findByText(/1 indexed files/)).toBeInTheDocument();
+  expect(screen.getByRole('alert')).toHaveTextContent('Indexing failed.');
+  expect(screen.getByRole('button', { name: 'Search' })).toBeEnabled();
+  await act(async () => {
+    resolveInitial({ indexed: false, file_count: 0, chunk_count: 0,
+      configuration_stale: false, model: 'fixture', revision: 'r1' });
+  });
+  expect(screen.getByText(/1 indexed files/)).toBeInTheDocument();
+  expect(screen.getByRole('alert')).toHaveTextContent('Indexing failed.');
+});
+
 it('requires remote consent, supports follow-up history and reset', async () => {
   const user = userEvent.setup();
   render(<CodebaseChat root={ROOT} sourceFiles={['a.ts']} onSelectFile={vi.fn()} />);

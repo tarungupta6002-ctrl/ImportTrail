@@ -14,7 +14,7 @@ from importtrail.rag.storage import SQLiteIndex
 AnswerStatus = Literal["answered", "insufficient_evidence", "provider_error", "retrieval_error"]
 _CITATION = re.compile(r"\[E[1-9][0-9]*\]")
 _GROUPED_CITATION = re.compile(r"\[(E[0-9]+(?:\s*,\s*E[0-9]+)+)\]")
-_EVIDENCE_BRACKET = re.compile(r"\[E[0-9]+[^\]\n]*\]")
+_EVIDENCE_BRACKET = re.compile(r"\[E[0-9]+[^\]]*\]")
 _ANY_CITATION = re.compile(r"\[E[0-9]+\]")
 _PATH_CITATION = re.compile(r"\[[^\]\n]+:L[0-9]+(?:-L[0-9]+)?\]")
 _INSUFFICIENT = "The indexed code does not provide enough evidence to answer this question."
