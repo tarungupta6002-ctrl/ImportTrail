@@ -1,0 +1,129 @@
+"""Incremental indexing contracts with deterministic, offline embeddings."""
+
+from pathlib import Path
+
+import pytest
+
+from importtrail.ml.models import ModelIdentity
+from importtrail.rag import SQLiteIndex, default_index_path, index_repository
+from importtrail.rag.indexing import _metadata
+
+
+class StubProvider:
+    def __init__(self, revision: str = "r1", fail: bool = False) -> None:
+        self.identity = ModelIdentity("stub", revision)
+        self.calls: list[list[str]] = []
+        self.fail = fail
+
+    def encode(self, texts: list[str]) -> list[list[float]]:
+        self.calls.append(texts)
+        if self.fail:
+            raise RuntimeError("provider failed")
+        return [[float(len(text)), 1.0] for text in texts]
+
+
+def test_add_reuse_modify_delete_and_resolution(tmp_path: Path) -> None:
+    root = tmp_path / "repo"
+    root.mkdir()
+    database = tmp_path / "index.sqlite3"
+    (root / "main.ts").write_text('import { value } from "./value";\nexport { value };')
+    provider = StubProvider()
+    first = index_repository(root, provider, database_path=database)
+    assert (first.added, first.modified, first.deleted, first.unchanged) == (1, 0, 0, 0)
+    assert first.chunks_embedded > 0
+    assert first.elapsed_seconds >= 0
+    with SQLiteIndex(_metadata(root.resolve(), (), provider), database) as index:
+        assert index.get_file("main.ts").imports[0].resolution == "unresolved"
+        original = index.get_embedding(index.get_file("main.ts").chunks[0].id)
+    calls = len(provider.calls)
+    second = index_repository(root, provider, database_path=database)
+    assert (second.added, second.modified, second.deleted, second.unchanged) == (0, 0, 0, 1)
+    assert second.chunks_embedded == 0 and second.embeddings_reused > 0
+    assert len(provider.calls) == calls
+    (root / "value.ts").write_text("export const value = 1;")
+    third = index_repository(root, provider, database_path=database)
+    assert third.added == 1 and third.unchanged == 1 and third.imports_reresolved == 1
+    with SQLiteIndex(_metadata(root.resolve(), (), provider), database) as index:
+        assert index.get_file("main.ts").imports[0].target == "value.ts"
+        assert index.get_embedding(index.get_file("main.ts").chunks[0].id) == original
+    (root / "value.ts").write_text("export const value = 2;")
+    fourth = index_repository(root, provider, database_path=database)
+    assert fourth.modified == 1 and fourth.unchanged == 1
+    (root / "value.ts").unlink()
+    fifth = index_repository(root, provider, database_path=database)
+    assert fifth.deleted == 1 and fifth.imports_reresolved == 1
+    with SQLiteIndex(_metadata(root.resolve(), (), provider), database) as index:
+        assert index.get_file("value.ts") is None
+        assert index.get_file("main.ts").imports[0].resolution == "unresolved"
+
+
+def test_failed_inference_preserves_previous_index(tmp_path: Path) -> None:
+    root = tmp_path / "repo"
+    root.mkdir()
+    database = tmp_path / "index.sqlite3"
+    source = root / "main.js"
+    source.write_text("export const x = 1;")
+    provider = StubProvider()
+    index_repository(root, provider, database_path=database)
+    source.write_text("export const x = 2;")
+    with pytest.raises(RuntimeError, match="provider failed"):
+        index_repository(root, StubProvider(fail=True), database_path=database)
+    with SQLiteIndex(_metadata(root.resolve(), (), provider), database) as index:
+        assert "x = 1" in index.get_file("main.js").chunks[0].text
+
+
+def test_model_change_invalidates_and_rollback_preserves_old_config(tmp_path: Path) -> None:
+    root = tmp_path / "repo"
+    root.mkdir()
+    database = tmp_path / "index.sqlite3"
+    (root / "main.ts").write_text("export const x = 1;")
+    old = StubProvider("r1")
+    assert default_index_path(_metadata(root.resolve(), (), old)) == default_index_path(
+        _metadata(root.resolve(), (), StubProvider("r2")))
+    index_repository(root, old, database_path=database)
+    with pytest.raises(RuntimeError, match="provider failed"):
+        index_repository(root, StubProvider("r2", fail=True), database_path=database)
+    with SQLiteIndex(_metadata(root.resolve(), (), old), database) as index:
+        assert len(index.list_files()) == 1
+    new = StubProvider("r2")
+    report = index_repository(root, new, database_path=database)
+    assert report.added == 1 and report.chunks_embedded > 0
+    with SQLiteIndex(_metadata(root.resolve(), (), new), database) as index:
+        chunk = index.get_file("main.ts").chunks[0]
+        assert index.get_embedding(chunk.id).revision == "r2"
+
+
+def test_repository_isolation_and_exclusions(tmp_path: Path) -> None:
+    one = tmp_path / "one"
+    two = tmp_path / "two"
+    one.mkdir()
+    two.mkdir()
+    (one / "a.ts").write_text("export const a = 1;")
+    (one / "ignored.ts").write_text("export const ignored = 1;")
+    (two / "b.ts").write_text("export const b = 1;")
+    database = tmp_path / "index.sqlite3"
+    provider = StubProvider()
+    report = index_repository(one, provider, exclude=("ignored.ts",), database_path=database)
+    assert report.added == 1
+    with pytest.raises(ValueError, match="another repository"):
+        index_repository(two, provider, database_path=database)
+    with SQLiteIndex(_metadata(one.resolve(), ("ignored.ts",), provider), database) as index:
+        assert [item.path for item in index.list_files()] == ["a.ts"]
+
+
+@pytest.mark.parametrize("configuration", ["parser", "chunking"])
+def test_producer_version_change_rebuilds(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+                                          configuration: str) -> None:
+    root = tmp_path / "repo"
+    root.mkdir()
+    (root / "main.js").write_text("export const value = 1;")
+    database = tmp_path / "index.sqlite3"
+    provider = StubProvider()
+    index_repository(root, provider, database_path=database)
+    if configuration == "chunking":
+        monkeypatch.setattr("importtrail.rag.indexing.CHUNKING_VERSION", "ast-chunks-2")
+    else:
+        monkeypatch.setattr("importtrail.rag.indexing.version", lambda name: "new-parser")
+    report = index_repository(root, provider, database_path=database)
+    assert report.added == 1 and report.embeddings_reused == 0
+    assert report.chunks_embedded > 0

@@ -18,10 +18,11 @@ SCHEMA_VERSION = 1
 
 
 def default_index_path(metadata: IndexMetadata) -> Path:
-    """Choose a local user-cache database isolated by the full index identity."""
+    """Choose a local cache database isolated by repository and exclusions."""
     cache = os.environ.get("LOCALAPPDATA") if os.name == "nt" else os.environ.get("XDG_CACHE_HOME")
     base = Path(cache) if cache else Path.home() / ".cache"
-    digest = sha256(json.dumps(metadata.to_dict(), sort_keys=True).encode("utf-8")).hexdigest()
+    scope = {"repository_root": metadata.repository_root, "exclusions": metadata.exclusions}
+    digest = sha256(json.dumps(scope, sort_keys=True).encode("utf-8")).hexdigest()
     return base / "ImportTrail" / "indexes" / digest / "index.sqlite3"
 
 
@@ -47,6 +48,7 @@ class SQLiteIndex:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self._connection = sqlite3.connect(self.path, isolation_level=None)
         self._connection.row_factory = sqlite3.Row
+        self.needs_rebuild = False
         try:
             self._connection.execute("PRAGMA foreign_keys = ON")
             self._initialize()
@@ -69,11 +71,13 @@ class SQLiteIndex:
         """Commit every write together, or roll all writes back on failure."""
         if self._connection.in_transaction:
             raise RuntimeError("Nested index transactions are unsupported")
+        prior_rebuild = self.needs_rebuild
         self._connection.execute("BEGIN IMMEDIATE")
         try:
             yield self
         except BaseException:
             self._connection.rollback()
+            self.needs_rebuild = prior_rebuild
             raise
         else:
             self._connection.commit()
@@ -133,12 +137,30 @@ class SQLiteIndex:
                 raise
         else:
             row = self._connection.execute("SELECT value FROM metadata WHERE key = 'identity'").fetchone()
-            if row is None or json.loads(row[0]) != self.metadata.to_dict():
-                raise ValueError("Index belongs to another repository or producer configuration")
+            if row is None:
+                raise ValueError("Index identity is missing")
+            previous = json.loads(row[0])
+            current = self.metadata.to_dict()
+            if any(previous.get(key) != current[key] for key in ("repository_root", "exclusions")):
+                raise ValueError("Index belongs to another repository or exclusion configuration")
+            if previous != current:
+                self.needs_rebuild = True
 
     def _require_transaction(self) -> None:
         if not self._connection.in_transaction:
             raise RuntimeError("Index writes require a transaction")
+        if self.needs_rebuild:
+            raise RuntimeError("Reset index configuration before writing")
+
+    def reset_for_configuration(self) -> None:
+        """Invalidate all derived data after a producer version change."""
+        if not self._connection.in_transaction:
+            raise RuntimeError("Index reset requires a transaction")
+        if self.needs_rebuild:
+            self._connection.execute("DELETE FROM files")
+            self._connection.execute("UPDATE metadata SET value = ? WHERE key = 'identity'",
+                                     (json.dumps(self.metadata.to_dict(), sort_keys=True),))
+            self.needs_rebuild = False
 
     def _check_path(self, relative: str) -> None:
         path = Path(relative)
@@ -229,3 +251,9 @@ class SQLiteIndex:
         self._require_transaction()
         self._check_path(path)
         self._connection.execute("DELETE FROM files WHERE path = ?", (path,))
+
+    def list_files(self) -> tuple[FileMetadata, ...]:
+        """Return stored file metadata in stable path order."""
+        return tuple(FileMetadata(row["path"], row["content_hash"], row["size_bytes"],
+                                  row["modified_ns"])
+                     for row in self._connection.execute("SELECT * FROM files ORDER BY path"))

@@ -137,4 +137,20 @@ revision are recorded in every model report. Similarity suggests candidates
 for review; it does not prove functional equivalence. ML results remain separate
 from dependency edges. See [ML usage and evaluation](docs/ml.md).
 
-Phase 7, RAG, and GraphRAG require separate approval.
+## Local RAG index foundation (Phase 7, Milestones 1–2)
+
+`importtrail.rag` provides a transactional SQLite store and incremental
+repository indexing. It uses the existing JavaScript/TypeScript scanner and
+Tree-sitter chunker. Files are compared by SHA-256 content hash; unchanged
+chunks keep their embeddings. Adding or deleting a file re-resolves cached
+imports against the new inventory. Parser, chunking, or model version changes
+invalidate derived records. SQLite FTS5 stores chunk text for future retrieval.
+
+Pass an embedding provider explicitly; indexing does not create or download a
+model. For example, use `SentenceTransformerProvider(MLConfig(...))` with a
+model already in the local cache. `index_repository(root, provider)` stores its
+database under the local user cache, isolated by repository and exclusions.
+Set `database_path` to choose another local location. The returned `IndexReport`
+has file and embedding counts, import resolution counts, and elapsed time.
+
+Question answering, retrieval, and GraphRAG are not part of these milestones.
