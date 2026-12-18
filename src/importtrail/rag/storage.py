@@ -1,0 +1,231 @@
+"""Transactional, repository-bound SQLite storage for future RAG retrieval."""
+
+from collections.abc import Iterator
+from contextlib import contextmanager
+from hashlib import sha256
+import json
+import math
+import os
+from pathlib import Path
+import sqlite3
+import struct
+
+from importtrail.ml.models import Chunk
+from importtrail.models import ImportRecord
+from importtrail.rag.models import EmbeddingRecord, FileMetadata, IndexedFile, IndexMetadata
+
+SCHEMA_VERSION = 1
+
+
+def default_index_path(metadata: IndexMetadata) -> Path:
+    """Choose a local user-cache database isolated by the full index identity."""
+    cache = os.environ.get("LOCALAPPDATA") if os.name == "nt" else os.environ.get("XDG_CACHE_HOME")
+    base = Path(cache) if cache else Path.home() / ".cache"
+    digest = sha256(json.dumps(metadata.to_dict(), sort_keys=True).encode("utf-8")).hexdigest()
+    return base / "ImportTrail" / "indexes" / digest / "index.sqlite3"
+
+
+class SQLiteIndex:
+    """Persist records for exactly one repository and producer configuration.
+
+    Writes must occur inside :meth:`transaction`. Each instance owns one SQLite
+    connection; create a separate instance per thread or request. This layer
+    does not scan files or compute embeddings.
+    """
+
+    def __init__(self, metadata: IndexMetadata, path: Path | str | None = None) -> None:
+        if metadata.schema_version != SCHEMA_VERSION:
+            raise ValueError("Unsupported requested schema version")
+        root = Path(metadata.repository_root).resolve(strict=True)
+        if not root.is_dir():
+            raise ValueError("Repository root must be a directory")
+        self.metadata = IndexMetadata(str(root), tuple(sorted(set(metadata.exclusions))),
+                                      metadata.parser_version, metadata.chunking_version,
+                                      metadata.embedding_model, metadata.embedding_revision,
+                                      SCHEMA_VERSION)
+        self.path = Path(path) if path is not None else default_index_path(self.metadata)
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self._connection = sqlite3.connect(self.path, isolation_level=None)
+        self._connection.row_factory = sqlite3.Row
+        try:
+            self._connection.execute("PRAGMA foreign_keys = ON")
+            self._initialize()
+        except BaseException:
+            self._connection.close()
+            raise
+
+    def __enter__(self) -> "SQLiteIndex":
+        return self
+
+    def __exit__(self, *_exc: object) -> None:
+        self.close()
+
+    def close(self) -> None:
+        """Close this instance's SQLite connection."""
+        self._connection.close()
+
+    @contextmanager
+    def transaction(self) -> Iterator["SQLiteIndex"]:
+        """Commit every write together, or roll all writes back on failure."""
+        if self._connection.in_transaction:
+            raise RuntimeError("Nested index transactions are unsupported")
+        self._connection.execute("BEGIN IMMEDIATE")
+        try:
+            yield self
+        except BaseException:
+            self._connection.rollback()
+            raise
+        else:
+            self._connection.commit()
+
+    def _initialize(self) -> None:
+        version = int(self._connection.execute("PRAGMA user_version").fetchone()[0])
+        if version not in (0, SCHEMA_VERSION):
+            raise ValueError(f"Unsupported index schema version: {version}")
+        if version == 0:
+            # A nonempty, unversioned database is never silently claimed.
+            objects = self._connection.execute(
+                "SELECT name FROM sqlite_master WHERE name NOT LIKE 'sqlite_%'").fetchall()
+            if objects:
+                raise ValueError("Unversioned database is not an ImportTrail index")
+            try:
+                self._connection.executescript("""
+                    BEGIN IMMEDIATE;
+                    CREATE TABLE metadata (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+                    CREATE TABLE files (
+                        path TEXT PRIMARY KEY, content_hash TEXT NOT NULL,
+                        size_bytes INTEGER NOT NULL, modified_ns INTEGER NOT NULL
+                    );
+                    CREATE TABLE chunks (
+                        id TEXT PRIMARY KEY, file_path TEXT NOT NULL REFERENCES files(path) ON DELETE CASCADE,
+                        kind TEXT NOT NULL, name TEXT, start_line INTEGER NOT NULL,
+                        end_line INTEGER NOT NULL, text TEXT NOT NULL
+                    );
+                    CREATE TABLE embeddings (
+                        chunk_id TEXT PRIMARY KEY REFERENCES chunks(id) ON DELETE CASCADE,
+                        model TEXT NOT NULL, revision TEXT NOT NULL,
+                        dimensions INTEGER NOT NULL, vector BLOB NOT NULL
+                    );
+                    CREATE TABLE imports (
+                        file_path TEXT NOT NULL REFERENCES files(path) ON DELETE CASCADE,
+                        ordinal INTEGER NOT NULL, line INTEGER NOT NULL, specifier TEXT NOT NULL,
+                        kind TEXT NOT NULL, resolution TEXT NOT NULL, target TEXT,
+                        candidates_json TEXT NOT NULL, PRIMARY KEY (file_path, ordinal)
+                    );
+                    CREATE VIRTUAL TABLE chunks_fts USING fts5(chunk_id UNINDEXED, text);
+                    CREATE TRIGGER chunks_insert AFTER INSERT ON chunks BEGIN
+                        INSERT INTO chunks_fts(rowid, chunk_id, text) VALUES (new.rowid, new.id, new.text);
+                    END;
+                    CREATE TRIGGER chunks_delete AFTER DELETE ON chunks BEGIN
+                        DELETE FROM chunks_fts WHERE rowid = old.rowid;
+                    END;
+                    CREATE TRIGGER chunks_update AFTER UPDATE ON chunks BEGIN
+                        DELETE FROM chunks_fts WHERE rowid = old.rowid;
+                        INSERT INTO chunks_fts(rowid, chunk_id, text) VALUES (new.rowid, new.id, new.text);
+                    END;
+                """)
+                self._connection.execute("INSERT INTO metadata VALUES (?, ?)",
+                                         ("identity", json.dumps(self.metadata.to_dict(), sort_keys=True)))
+                self._connection.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
+                self._connection.commit()
+            except BaseException:
+                self._connection.rollback()
+                raise
+        else:
+            row = self._connection.execute("SELECT value FROM metadata WHERE key = 'identity'").fetchone()
+            if row is None or json.loads(row[0]) != self.metadata.to_dict():
+                raise ValueError("Index belongs to another repository or producer configuration")
+
+    def _require_transaction(self) -> None:
+        if not self._connection.in_transaction:
+            raise RuntimeError("Index writes require a transaction")
+
+    def _check_path(self, relative: str) -> None:
+        path = Path(relative)
+        if not relative or path.is_absolute() or "\\" in relative or any(p in ("", ".", "..") for p in relative.split("/")):
+            raise ValueError("Index paths must be root-relative POSIX paths")
+        root = Path(self.metadata.repository_root)
+        try:
+            (root / path).resolve(strict=False).relative_to(root)
+        except (ValueError, RuntimeError) as error:
+            raise ValueError("Index path escapes repository") from error
+
+    def put_file(self, file: FileMetadata) -> None:
+        """Insert or update one root-relative file record."""
+        self._require_transaction()
+        self._check_path(file.path)
+        if file.size_bytes < 0 or file.modified_ns < 0:
+            raise ValueError("File size and modification time must be nonnegative")
+        self._connection.execute("""INSERT INTO files VALUES (?, ?, ?, ?)
+            ON CONFLICT(path) DO UPDATE SET content_hash=excluded.content_hash,
+            size_bytes=excluded.size_bytes, modified_ns=excluded.modified_ns""",
+            (file.path, file.content_hash, file.size_bytes, file.modified_ns))
+
+    def put_chunk(self, chunk: Chunk) -> None:
+        """Insert or update a source chunk and its FTS5 text atomically."""
+        self._require_transaction()
+        self._check_path(chunk.path)
+        if chunk.start_line < 1 or chunk.end_line < chunk.start_line:
+            raise ValueError("Invalid chunk line range")
+        self._connection.execute("""INSERT INTO chunks VALUES (?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(id) DO UPDATE SET file_path=excluded.file_path, kind=excluded.kind,
+            name=excluded.name, start_line=excluded.start_line, end_line=excluded.end_line,
+            text=excluded.text""", (chunk.id, chunk.path, chunk.kind, chunk.name,
+                                     chunk.start_line, chunk.end_line, chunk.text))
+
+    def put_embedding(self, embedding: EmbeddingRecord) -> None:
+        """Persist a finite float64 vector tied to the configured model."""
+        self._require_transaction()
+        if (embedding.model, embedding.revision) != (self.metadata.embedding_model, self.metadata.embedding_revision):
+            raise ValueError("Embedding model does not match index identity")
+        if not embedding.vector or not all(math.isfinite(value) for value in embedding.vector):
+            raise ValueError("Embedding vector must contain finite values")
+        vector = struct.pack(f"<{len(embedding.vector)}d", *embedding.vector)
+        self._connection.execute("""INSERT INTO embeddings VALUES (?, ?, ?, ?, ?)
+            ON CONFLICT(chunk_id) DO UPDATE SET model=excluded.model, revision=excluded.revision,
+            dimensions=excluded.dimensions, vector=excluded.vector""",
+            (embedding.chunk_id, embedding.model, embedding.revision, len(embedding.vector), vector))
+
+    def put_imports(self, path: str, records: tuple[ImportRecord, ...]) -> None:
+        """Replace all import occurrences for one file, retaining their order."""
+        self._require_transaction()
+        self._check_path(path)
+        if any(record.source != path or record.line < 1 for record in records):
+            raise ValueError("Import source or line is invalid")
+        self._connection.execute("DELETE FROM imports WHERE file_path = ?", (path,))
+        self._connection.executemany("INSERT INTO imports VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            [(path, ordinal, record.line, record.specifier, record.kind,
+              record.resolution, record.target, json.dumps(record.candidates))
+             for ordinal, record in enumerate(records)])
+
+    def get_file(self, path: str) -> IndexedFile | None:
+        """Load one file with its persisted chunks and import occurrences."""
+        self._check_path(path)
+        row = self._connection.execute("SELECT * FROM files WHERE path = ?", (path,)).fetchone()
+        if row is None:
+            return None
+        file = FileMetadata(row["path"], row["content_hash"], row["size_bytes"], row["modified_ns"])
+        chunks = tuple(Chunk(row["id"], row["file_path"], row["kind"], row["name"],
+                             row["start_line"], row["end_line"], row["text"])
+                       for row in self._connection.execute(
+                           "SELECT * FROM chunks WHERE file_path = ? ORDER BY start_line, id", (path,)))
+        imports = tuple(ImportRecord(row["file_path"], row["line"], row["specifier"],
+                                     row["kind"], row["resolution"], row["target"],
+                                     tuple(json.loads(row["candidates_json"])))
+                        for row in self._connection.execute(
+                            "SELECT * FROM imports WHERE file_path = ? ORDER BY ordinal", (path,)))
+        return IndexedFile(file, chunks, imports)
+
+    def get_embedding(self, chunk_id: str) -> EmbeddingRecord | None:
+        """Load a vector without invoking an embedding model."""
+        row = self._connection.execute("SELECT * FROM embeddings WHERE chunk_id = ?", (chunk_id,)).fetchone()
+        if row is None:
+            return None
+        vector = struct.unpack(f"<{row['dimensions']}d", row["vector"])
+        return EmbeddingRecord(row["chunk_id"], vector, row["model"], row["revision"])
+
+    def delete_file(self, path: str) -> None:
+        """Delete a file and all dependent chunks, vectors, imports, and FTS entries."""
+        self._require_transaction()
+        self._check_path(path)
+        self._connection.execute("DELETE FROM files WHERE path = ?", (path,))
