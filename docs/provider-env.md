@@ -21,10 +21,23 @@ local file when a remote provider generates an answer. If you start ImportTrail
 from another directory, use a `.env` in that working directory or set the
 process environment variables there.
 
-## Prepared non-sensitive sample
+## Prepare the non-sensitive sample locally
 
-An ignored temporary repository is prepared at
-`D:\ImportTrail\.pytest_cache\live_llm_sample`. It contains:
+From `D:\ImportTrail`, create an ignored temporary repository. This step is
+local only and does not contact Gemini or Groq:
+
+```powershell
+New-Item -ItemType Directory -Force -Path .pytest_cache\live_llm_sample | Out-Null
+Set-Content -LiteralPath .pytest_cache\live_llm_sample\math.ts -Encoding ascii -Value 'export function add(a: number, b: number): number { return a + b; }'
+Set-Content -LiteralPath .pytest_cache\live_llm_sample\main.js -Encoding ascii -Value @("import { add } from './math';", 'export const total = add(2, 3);')
+$env:LOCALAPPDATA = Join-Path (Get-Location) '.pytest_cache\live_llm_cache'
+$env:HF_HUB_OFFLINE = '1'
+$env:TRANSFORMERS_OFFLINE = '1'
+.venv\Scripts\python.exe -m importtrail.sdk_cli.app rag index .pytest_cache\live_llm_sample
+```
+
+Indexing requires the selected embedding model to be cached already; it will
+not download one. The two files contain:
 
 ```typescript
 // math.ts, line 1
@@ -37,7 +50,7 @@ import { add } from './math';
 export const total = add(2, 3);
 ```
 
-The local index contains two files and three AST chunks. Offline graph search
+After indexing, the local index contains two files and three AST chunks. Offline graph search
 for “Where is the add function defined?” returns `math.ts` first, without
 stale files. The expected answer is that `add` is defined in `math.ts` on
 line 1 and returns the sum of its two arguments. A supported answer should
@@ -46,14 +59,12 @@ repository content.
 
 ## Live test procedure — requires separate approval
 
-These commands send retrieved sample source to the selected provider. They
-are prepared here but must not be executed until you explicitly approve that
-source sharing and have filled the local `.env` file. From `D:\ImportTrail`:
+Only after the local preparation above, these commands send retrieved sample
+source to the selected provider. Do not execute them until you explicitly
+approve source sharing and have filled the local `.env` file. From
+`D:\ImportTrail` in the same PowerShell session:
 
 ```powershell
-$env:LOCALAPPDATA = Join-Path (Get-Location) '.pytest_cache\live_llm_cache'
-$env:HF_HUB_OFFLINE = '1'
-$env:TRANSFORMERS_OFFLINE = '1'
 .venv\Scripts\python.exe -m importtrail.sdk_cli.app rag ask .pytest_cache\live_llm_sample "Which file defines the add function, and what does it return?" --provider gemini --model gemini-3.5-flash-lite --share-source
 .venv\Scripts\python.exe -m importtrail.sdk_cli.app rag ask .pytest_cache\live_llm_sample "Which file defines the add function, and what does it return?" --provider groq --model openai/gpt-oss-20b --share-source
 ```
