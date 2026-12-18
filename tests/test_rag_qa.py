@@ -117,6 +117,16 @@ def test_fenced_json_and_grouped_ids_still_require_real_citations(tmp_path):
         assert rejected.status == "insufficient_evidence"
 
 
+@pytest.mark.parametrize("invalid_id", ["E0", "E01"])
+def test_invalid_grouped_id_cannot_hide_beside_valid_marker(tmp_path, invalid_id):
+    root, database, embedding = indexed(tmp_path)
+    response = ('{"answer":"Supported [E1]. Hidden [E1, ' + invalid_id + '].",'
+                '"citations":["E1"]}')
+    with open_repository_index(root, embedding, database_path=database) as index:
+        report = ask_codebase(index, "entry", embedding, Model(response), retrieval="hybrid")
+    assert report.status == "insufficient_evidence" and not report.citations
+
+
 @pytest.mark.parametrize("failure", [ValueError("bad JSON"), RecursionError("too deep")])
 def test_json_decoder_failures_are_insufficient_evidence(tmp_path, monkeypatch, failure):
     def fail(_raw):
