@@ -1,0 +1,33 @@
+{
+  "description": "Hand-labeled JS/TS retrieval smoke dataset; file relevance, not production benchmark",
+  "files": {
+    "src/auth.ts": "export function verifySession(token: string): boolean { return token.length > 0; }\n",
+    "src/permissions.ts": "import { verifySession } from './auth';\nexport function canEdit(token: string): boolean { return verifySession(token); }\n",
+    "src/request.ts": "import { canEdit } from './permissions';\nexport function handleRequest(token: string): boolean { return canEdit(token); }\n",
+    "src/math.js": "export function sumValues(left, right) { return left + right; }\n",
+    "src/format.ts": "export function formatPrice(amount: number): string { return amount.toFixed(2); }\n",
+    "src/config.ts": "export function readConfig(text: string): unknown { return JSON.parse(text); }\n",
+    "src/cache.js": "const store = new Map();\nexport function cacheResult(key, value) { store.set(key, value); }\n",
+    "src/logger.ts": "export function logError(message: string): void { console.error(message); }\n",
+    "src/array.js": "export function uniqueItems(items) { return [...new Set(items)]; }\n",
+    "src/date.ts": "export function parseDate(value: string): Date { return new Date(value); }\n",
+    "src/url.ts": "export function encodeQuery(value: string): string { return encodeURIComponent(value); }\n",
+    "src/validation.ts": "export function isEmail(value: string): boolean { return value.includes('@'); }\n"
+  },
+  "queries": [
+    {"query": "check whether a session token is valid", "target_paths": ["src/auth.ts"]},
+    {"query": "authorize editing with a token", "target_paths": ["src/permissions.ts"]},
+    {"query": "handle an incoming request", "target_paths": ["src/request.ts"]},
+    {"query": "add two values", "target_paths": ["src/math.js"]},
+    {"query": "display a price with two decimal places", "target_paths": ["src/format.ts"]},
+    {"query": "parse JSON configuration text", "target_paths": ["src/config.ts"]},
+    {"query": "store a cached result by key", "target_paths": ["src/cache.js"]},
+    {"query": "write an error message to the console", "target_paths": ["src/logger.ts"]},
+    {"query": "remove duplicate array items", "target_paths": ["src/array.js"]},
+    {"query": "convert a string into a date", "target_paths": ["src/date.ts"]},
+    {"query": "URL encode a query parameter", "target_paths": ["src/url.ts"]},
+    {"query": "validate an email address", "target_paths": ["src/validation.ts"]},
+    {"query": "trace request authorization dependencies", "target_paths": ["src/permissions.ts", "src/auth.ts"]},
+    {"query": "which code checks a request token", "target_paths": ["src/request.ts", "src/permissions.ts", "src/auth.ts"]}
+  ]
+}

@@ -174,3 +174,6 @@ provider configuration presence, source citations, and graph evidence.
 Remote source sharing requires an explicit checkbox for each provider choice.
 No API keys are returned to the browser. See [CLI reference](docs/cli.md) and
 [RAG guide](docs/rag.md).
+
+Milestone 7 records a reproducible offline retrieval comparison with the
+cached real embedding model. See the [measured results and limitations](docs/evaluation-milestone7.md).
