@@ -85,6 +85,7 @@ def test_missing_key_and_bad_responses_are_safe(monkeypatch):
 
 def test_loopback_transport_disables_proxy_but_remote_keeps_proxy_discovery(monkeypatch):
     seen = []
+    requests = []
 
     class Response:
         def __enter__(self):
@@ -98,6 +99,7 @@ def test_loopback_transport_disables_proxy_but_remote_keeps_proxy_discovery(monk
 
     class Opener:
         def open(self, request, timeout):
+            requests.append(request)
             return Response()
 
     def opener(*handlers):
@@ -114,6 +116,9 @@ def test_loopback_transport_disables_proxy_but_remote_keeps_proxy_discovery(monk
     assert all(any(isinstance(handler, ProxyHandler) and handler.proxies == {}
                    for handler in handlers) for handlers in seen[:3])
     assert not any(isinstance(handler, ProxyHandler) for handler in seen[3])
+    assert all(request.get_header("User-agent") == "ImportTrail/0.6.0"
+               and request.get_header("Accept") == "application/json"
+               for request in requests)
 
 
 @pytest.mark.parametrize("failure", [ValueError("bad JSON"), RecursionError("too deep")])

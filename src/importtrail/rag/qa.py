@@ -13,6 +13,7 @@ from importtrail.rag.storage import SQLiteIndex
 
 AnswerStatus = Literal["answered", "insufficient_evidence", "provider_error", "retrieval_error"]
 _CITATION = re.compile(r"\[E[1-9][0-9]*\]")
+_GROUPED_CITATION = re.compile(r"\[(E[1-9][0-9]*(?:\s*,\s*E[1-9][0-9]*)+)\]")
 _ANY_CITATION = re.compile(r"\[E[0-9]+\]")
 _PATH_CITATION = re.compile(r"\[[^\]\n]+:L[0-9]+(?:-L[0-9]+)?\]")
 _INSUFFICIENT = "The indexed code does not provide enough evidence to answer this question."
@@ -88,8 +89,13 @@ def _source_marker(citation: AnswerCitation) -> str:
 
 
 def _validated_answer(raw: str, available: dict[str, AnswerCitation]) -> tuple[str, tuple[AnswerCitation, ...]] | None:
+    cleaned = raw.strip()
+    fenced = re.fullmatch(r"```(?:json)?\s*\n(.*?)\n```", cleaned,
+                          flags=re.IGNORECASE | re.DOTALL)
+    if fenced:
+        cleaned = fenced.group(1)
     try:
-        payload = json.loads(raw)
+        payload = json.loads(cleaned)
     except (ValueError, RecursionError):
         return None
     if not isinstance(payload, dict):
@@ -99,6 +105,9 @@ def _validated_answer(raw: str, available: dict[str, AnswerCitation]) -> tuple[s
     if (not isinstance(answer, str) or not answer.strip() or not isinstance(ids, list)
             or not ids or not all(isinstance(item, str) and item in available for item in ids)):
         return None
+    answer = _GROUPED_CITATION.sub(
+        lambda match: "".join(f"[{item.strip()}]" for item in match.group(1).split(",")),
+        answer)
     markers = _CITATION.findall(answer)
     cited_ids = [marker[1:-1] for marker in markers]
     if (not cited_ids or set(cited_ids) != set(ids)

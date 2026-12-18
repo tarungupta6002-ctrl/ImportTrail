@@ -54,8 +54,8 @@ source sharing and have filled the local `.env` file. From `D:\ImportTrail`:
 $env:LOCALAPPDATA = Join-Path (Get-Location) '.pytest_cache\live_llm_cache'
 $env:HF_HUB_OFFLINE = '1'
 $env:TRANSFORMERS_OFFLINE = '1'
-.venv\Scripts\python.exe -m importtrail.sdk_cli.app rag ask .pytest_cache\live_llm_sample "Which file defines the add function, and what does it return?" --provider gemini --model gemini-3.8-flash --share-source
-.venv\Scripts\python.exe -m importtrail.sdk_cli.app rag ask .pytest_cache\live_llm_sample "Which file defines the add function, and what does it return?" --provider groq --model llama-3.1-8b-instant --share-source
+.venv\Scripts\python.exe -m importtrail.sdk_cli.app rag ask .pytest_cache\live_llm_sample "Which file defines the add function, and what does it return?" --provider gemini --model gemini-3.5-flash-lite --share-source
+.venv\Scripts\python.exe -m importtrail.sdk_cli.app rag ask .pytest_cache\live_llm_sample "Which file defines the add function, and what does it return?" --provider groq --model openai/gpt-oss-20b --share-source
 ```
 
 The model IDs above are examples from the current [Gemini model list](https://ai.google.dev/gemini-api/docs/models)
@@ -66,4 +66,26 @@ must cite an actual `math.ts` line containing `add` and must describe addition
 accurately. If a provider returns `insufficient_evidence`, `provider_error`,
 or an uncited answer, record that result rather than claiming success.
 Citation checks prove the file span exists; they do not prove every generated
-claim is correct. No live Gemini or Groq request has been made yet.
+claim is correct.
+
+## Approved live sample result
+
+With explicit user approval, both providers were called using only the two
+sample files above. The local embedding model was warmed before timing. In one
+successful run, Gemini `gemini-3.5-flash-lite` answered in **7.455 seconds**;
+Groq `openai/gpt-oss-20b` answered in **0.699 seconds**. Both correctly said
+that `add` is defined in `math.ts` and returns `a + b`. Both answers cited the
+real `math.ts:L1` span. Each model cited two overlapping chunks at that same
+line, so the rendered answer repeats the line citation. These are individual
+observations, not stable latency benchmarks or a broad answer-quality study.
+
+Earlier attempts exposed provider and formatting issues: Gemini timed out
+once at 60 seconds and returned HTTP 503 once; no HTTP 429 rate limit was
+observed. Groq returned HTTP 403 with urllib's default request headers, then
+HTTP 404 for a model absent from this account's available-model list. A normal
+`User-Agent` and `Accept: application/json` header allowed Groq requests, and
+`openai/gpt-oss-20b` was available. Gemini sometimes wrapped otherwise valid
+JSON in a Markdown fence and grouped citation IDs; the answer validator now
+normalizes those forms while still checking every ID against actual indexed
+chunks. No key values were printed or committed, and no ImportTrail project
+source was sent.

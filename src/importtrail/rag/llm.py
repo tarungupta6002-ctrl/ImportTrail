@@ -51,7 +51,9 @@ class UrllibTransport:
     def post_json(self, url: str, headers: dict[str, str],
                   payload: dict[str, Any], timeout: float) -> dict[str, Any]:
         request = Request(url, data=json.dumps(payload).encode("utf-8"),
-                          headers={"Content-Type": "application/json", **headers}, method="POST")
+                          headers={"Content-Type": "application/json",
+                                   "Accept": "application/json",
+                                   "User-Agent": "ImportTrail/0.6.0", **headers}, method="POST")
         try:
             # A redirect could silently send source text or an API key elsewhere.
             handlers = [_NoRedirect()]

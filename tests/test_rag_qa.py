@@ -102,6 +102,21 @@ def test_unverifiable_answers_are_rejected(tmp_path, response):
     assert report.status == "insufficient_evidence" and not report.citations
 
 
+def test_fenced_json_and_grouped_ids_still_require_real_citations(tmp_path):
+    root, database, embedding = indexed(tmp_path)
+    model = Model('```json\n{"answer":"The entry is here [E1, E2].",'
+                  '"citations":["E1","E2"]}\n```')
+    with open_repository_index(root, embedding, database_path=database) as index:
+        report = ask_codebase(index, "entry", embedding, model, retrieval="hybrid")
+        assert report.status == "answered"
+        assert len(report.citations) == 2
+        assert all(citation.path in {"entry.ts", "helper.ts"} for citation in report.citations)
+        model.response = ('```json\n{"answer":"Made up [E1, E99].",'
+                          '"citations":["E1","E99"]}\n```')
+        rejected = ask_codebase(index, "entry", embedding, model, retrieval="hybrid")
+        assert rejected.status == "insufficient_evidence"
+
+
 @pytest.mark.parametrize("failure", [ValueError("bad JSON"), RecursionError("too deep")])
 def test_json_decoder_failures_are_insufficient_evidence(tmp_path, monkeypatch, failure):
     def fail(_raw):
