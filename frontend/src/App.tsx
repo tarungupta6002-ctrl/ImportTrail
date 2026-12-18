@@ -7,6 +7,7 @@ import { DetailsPanel } from './components/DetailsPanel';
 import { DiagnosticsPanel } from './components/DiagnosticsPanel';
 import { GraphCanvas } from './components/GraphCanvas';
 import { ImpactPanel } from './components/ImpactPanel';
+import { CodebaseChat } from './components/CodebaseChat';
 
 export default function App() {
   const [path, setPath] = useState('');
@@ -117,6 +118,8 @@ export default function App() {
           }
           {selectedId && report.files.some((file) => file.path === selectedId) &&
             <ImpactPanel report={impact} loading={impactLoading} error={impactError} />}
+          <CodebaseChat key={report.root} root={report.root}
+            sourceFiles={report.files.map((file) => file.path)} onSelectFile={selectNode} />
           <DiagnosticsPanel report={report} />
         </>}
       </main>

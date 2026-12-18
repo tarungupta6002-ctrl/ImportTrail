@@ -1,9 +1,11 @@
 """Offline contract tests for the supported chat adapters."""
 
 import pytest
+from urllib.request import ProxyHandler
 
 from importtrail.rag import (GeminiProvider, LLMMessage, LLMProviderError,
                              OllamaProvider, OpenAICompatibleProvider)
+from importtrail.rag.llm import UrllibTransport
 
 
 class Transport:
@@ -79,3 +81,58 @@ def test_missing_key_and_bad_responses_are_safe(monkeypatch):
     with pytest.raises(ValueError):
         OpenAICompatibleProvider("custom", "model", base_url="http://example.com",
                                  api_key_env="CUSTOM_KEY")
+
+
+def test_loopback_transport_disables_proxy_but_remote_keeps_proxy_discovery(monkeypatch):
+    seen = []
+
+    class Response:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            pass
+
+        def read(self, _limit):
+            return b'{"ok":true}'
+
+    class Opener:
+        def open(self, request, timeout):
+            return Response()
+
+    def opener(*handlers):
+        seen.append(handlers)
+        return Opener()
+
+    monkeypatch.setattr("importtrail.rag.llm.build_opener", opener)
+    transport = UrllibTransport()
+    for url in ("http://127.0.0.1:11434/api/chat",
+                "http://localhost:9000/chat/completions",
+                "https://[::1]:9000/models/test:generateContent",
+                "https://api.example.com/v1/chat/completions"):
+        assert transport.post_json(url, {}, {}, 1) == {"ok": True}
+    assert all(any(isinstance(handler, ProxyHandler) and handler.proxies == {}
+                   for handler in handlers) for handlers in seen[:3])
+    assert not any(isinstance(handler, ProxyHandler) for handler in seen[3])
+
+
+@pytest.mark.parametrize("failure", [ValueError("bad JSON"), RecursionError("too deep")])
+def test_transport_normalizes_decoder_failures(monkeypatch, failure):
+    class Response:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            pass
+
+        def read(self, _limit):
+            return b"{}"
+
+    class Opener:
+        def open(self, request, timeout):
+            return Response()
+
+    monkeypatch.setattr("importtrail.rag.llm.build_opener", lambda *_handlers: Opener())
+    monkeypatch.setattr("importtrail.rag.llm.json.loads", lambda _body: (_ for _ in ()).throw(failure))
+    with pytest.raises(LLMProviderError, match="invalid JSON"):
+        UrllibTransport().post_json("http://127.0.0.1:11434/api/chat", {}, {}, 1)

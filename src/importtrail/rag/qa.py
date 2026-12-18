@@ -90,7 +90,7 @@ def _source_marker(citation: AnswerCitation) -> str:
 def _validated_answer(raw: str, available: dict[str, AnswerCitation]) -> tuple[str, tuple[AnswerCitation, ...]] | None:
     try:
         payload = json.loads(raw)
-    except json.JSONDecodeError:
+    except (ValueError, RecursionError):
         return None
     if not isinstance(payload, dict):
         return None

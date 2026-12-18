@@ -165,3 +165,42 @@ The optional custom OpenAI-compatible adapter requires an explicit HTTPS
 a provider or importing `importtrail.rag` makes no network request. Redirects
 are refused to avoid forwarding source code or credentials to another host.
 This milestone adds a Python API; website and CLI behavior remain unchanged.
+
+## SDK, CLI, API, and website (Milestone 6)
+
+The public SDK offers `index_codebase(root, embeddings)`,
+`index_status(root, embeddings)`, `search_codebase(root, query, embeddings,
+graph=True)`, and `answer_codebase(root, question, embeddings, llm,
+consent_remote_source=False)`. These wrap the same incremental index and
+retrieval engine. Pass `database_path` when an isolated index location is
+needed. Each index is scoped to the canonical repository root and exclusions.
+
+```powershell
+.venv\Scripts\importtrail-cli.exe rag index D:\ImportTrail
+.venv\Scripts\importtrail-cli.exe rag search D:\ImportTrail "resolve imports" --graph
+.venv\Scripts\importtrail-cli.exe rag ask D:\ImportTrail "Where are imports resolved?" --provider ollama --model YOUR_LOCAL_MODEL
+```
+
+The `rag ask` command supports `--provider gemini|openai|groq|openrouter` and
+`--share-source` for explicit remote consent. All three commands produce JSON.
+The index and search commands do not call an LLM. Missing cached embedding
+models, missing keys, unavailable providers, and stale indexes are reported
+without silently downloading anything.
+
+The loopback FastAPI backend provides `GET /api/rag/providers` (booleans only),
+and `POST /api/rag/status`, `/api/rag/index`, `/api/rag/search`, and
+`/api/rag/chat`. All POST requests require an absolute local `path`; chat also
+requires `question`, `provider`, and `model`. Set `consent_remote_source: true`
+to allow a remote provider to receive retrieved source chunks. Without it,
+the endpoint returns HTTP 403 before calling the provider. Indexing uses the
+default cached embedding model and does not download it. API keys remain on
+the backend in environment variables.
+
+Start the backend and frontend with the commands in the README. After analyzing
+a repository, the page's chat panel can refresh its index, search chunks, and
+ask follow-up questions. It shows missing or stale index states, loading and
+provider errors, clickable file citations, source line ranges, and dependency
+evidence. Conversation state resets when the selected repository changes or
+when you press **Reset conversation**. The website sends actual retrieved
+source to a remote service only after you check its consent box. This browser
+panel and the SDK are retrieval clients; no answers are hardcoded.

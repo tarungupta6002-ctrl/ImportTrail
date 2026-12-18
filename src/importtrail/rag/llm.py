@@ -6,7 +6,7 @@ import os
 from typing import Any, Literal, Protocol
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urlparse
-from urllib.request import HTTPRedirectHandler, Request, build_opener
+from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
 
 @dataclass(frozen=True, slots=True)
@@ -52,7 +52,10 @@ class UrllibTransport:
                           headers={"Content-Type": "application/json", **headers}, method="POST")
         try:
             # A redirect could silently send source text or an API key elsewhere.
-            with build_opener(_NoRedirect()).open(request, timeout=timeout) as response:
+            handlers = [_NoRedirect()]
+            if urlparse(url).hostname in {"localhost", "127.0.0.1", "::1"}:
+                handlers.append(ProxyHandler({}))
+            with build_opener(*handlers).open(request, timeout=timeout) as response:
                 body = response.read(2_000_001)
         except HTTPError as error:
             raise LLMProviderError(f"LLM request failed (HTTP {error.code})") from None
@@ -62,7 +65,7 @@ class UrllibTransport:
             raise LLMProviderError("LLM response exceeded the size limit")
         try:
             result = json.loads(body)
-        except (UnicodeDecodeError, json.JSONDecodeError):
+        except (UnicodeDecodeError, ValueError, RecursionError):
             raise LLMProviderError("LLM returned invalid JSON") from None
         if not isinstance(result, dict):
             raise LLMProviderError("LLM returned an unexpected response")

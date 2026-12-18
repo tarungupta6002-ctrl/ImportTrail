@@ -102,6 +102,16 @@ def test_unverifiable_answers_are_rejected(tmp_path, response):
     assert report.status == "insufficient_evidence" and not report.citations
 
 
+@pytest.mark.parametrize("failure", [ValueError("bad JSON"), RecursionError("too deep")])
+def test_json_decoder_failures_are_insufficient_evidence(tmp_path, monkeypatch, failure):
+    def fail(_raw):
+        raise failure
+
+    monkeypatch.setattr("importtrail.rag.qa.json.loads", fail)
+    from importtrail.rag.qa import _validated_answer
+    assert _validated_answer("{}", {}) is None
+
+
 def test_provider_failure_and_empty_index(tmp_path):
     root, database, embedding = indexed(tmp_path)
     with open_repository_index(root, embedding, database_path=database) as index:

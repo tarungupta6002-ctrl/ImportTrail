@@ -19,6 +19,7 @@ from importtrail.impact import analyze_impact
 from importtrail.scanner import scan_repository
 from importtrail.sdk_cli.render import show_analysis, show_cycles, show_impact, show_scan
 from importtrail.sdk_cli.ml import ml_app
+from importtrail.sdk_cli.rag import rag_app
 
 app = typer.Typer(
     help="Local JavaScript and TypeScript dependency tools.",
@@ -29,6 +30,7 @@ app = typer.Typer(
 console = Console()
 error_console = Console(stderr=True)
 app.add_typer(ml_app, name="ml")
+app.add_typer(rag_app, name="rag")
 
 
 class ExportFormat(str, Enum):

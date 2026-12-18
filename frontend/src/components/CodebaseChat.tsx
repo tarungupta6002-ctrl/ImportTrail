@@ -1,0 +1,146 @@
+/** Repository-scoped search and cited codebase conversation. */
+import { useEffect, useState } from 'react';
+import { providerStatus, ragAsk, ragIndex, ragSearch, ragStatus } from '../api/client';
+import type { AnswerResponse, ChatProvider, ChatTurn, IndexStatus, SearchResponse } from '../api/types';
+
+interface Props { root: string; sourceFiles: string[]; onSelectFile: (path: string) => void }
+const REMOTE: ChatProvider[] = ['gemini', 'openai', 'groq', 'openrouter'];
+
+export function CodebaseChat({ root, sourceFiles, onSelectFile }: Props) {
+  const [status, setStatus] = useState<IndexStatus | null>(null);
+  const [providers, setProviders] = useState<Record<ChatProvider, boolean> | null>(null);
+  const [provider, setProvider] = useState<ChatProvider>('ollama');
+  const [model, setModel] = useState('');
+  const [consent, setConsent] = useState(false);
+  const [question, setQuestion] = useState('');
+  const [history, setHistory] = useState<ChatTurn[]>([]);
+  const [answers, setAnswers] = useState<AnswerResponse[]>([]);
+  const [search, setSearch] = useState<SearchResponse | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    void Promise.all([ragStatus(root), providerStatus()]).then(([nextStatus, nextProviders]) => {
+      if (active) { setStatus(nextStatus); setProviders(nextProviders); }
+    }).catch((cause: unknown) => {
+      if (active) setError(cause instanceof Error ? cause.message : 'Index status unavailable.');
+    });
+    return () => { active = false; };
+  }, [root]);
+
+  async function refreshIndex() {
+    setBusy(true); setError(null);
+    try {
+      await ragIndex(root);
+      setStatus(await ragStatus(root));
+      setSearch(null); setAnswers([]); setHistory([]);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Indexing failed.');
+    } finally { setBusy(false); }
+  }
+
+  async function submit(action: 'search' | 'ask') {
+    const query = question.trim();
+    if (!query) return;
+    if (action === 'ask' && providers && !providers[provider]) {
+      setError(`${provider} is not configured on the backend.`); return;
+    }
+    if (action === 'ask' && REMOTE.includes(provider) && !consent) {
+      setError('Confirm source sharing before using a remote provider.'); return;
+    }
+    if (action === 'ask' && !model.trim()) {
+      setError('Enter a chat model name.'); return;
+    }
+    setBusy(true); setError(null);
+    try {
+      if (action === 'search') {
+        setSearch(await ragSearch(root, query));
+      } else {
+        const result = await ragAsk(root, query, provider, model.trim(), history, consent);
+        setAnswers((previous) => [...previous, result]);
+        if (result.status === 'answered') {
+          setHistory((previous) => [...previous, { role: 'user' as const, content: query },
+            { role: 'assistant' as const, content: result.answer }].slice(-20));
+        }
+      }
+      setQuestion('');
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Request failed.');
+    } finally {
+      if (action === 'ask' && REMOTE.includes(provider)) setConsent(false);
+      setBusy(false);
+    }
+  }
+
+  function citation(path: string, start: number, end: number, label?: string) {
+    const text = label ?? `${path}:L${start}${end === start ? '' : `-L${end}`}`;
+    return sourceFiles.includes(path) ?
+      <button type="button" className="text-blue-700 underline" onClick={() => onSelectFile(path)}>{text}</button> :
+      <span>{text}</span>;
+  }
+
+  return <section className="panel space-y-4 p-5" aria-label="Codebase chat">
+    <div className="flex flex-wrap items-center justify-between gap-3">
+      <div><h2 className="text-lg font-semibold">Codebase search and chat</h2>
+        <p className="text-sm text-slate-600">Answers use indexed source evidence from this repository.</p></div>
+      <button type="button" onClick={() => void refreshIndex()} disabled={busy}
+        className="rounded-lg bg-blue-700 px-4 py-2 text-sm font-semibold text-white disabled:opacity-60">
+        {status?.indexed ? 'Refresh index' : 'Index repository'}</button>
+    </div>
+    {!status && !error && <p role="status">Checking index…</p>}
+    {status && <p className="text-sm text-slate-600">
+      {status.indexed ? `${status.file_count} indexed files · ${status.chunk_count} chunks` : 'No index yet.'}
+      {status.configuration_stale && ' · Model or parser changed; refresh the index.'}
+    </p>}
+    <div className="grid gap-3 sm:grid-cols-3">
+      <label className="text-sm">Provider
+        <select aria-label="Provider" value={provider} onChange={(event) => {
+          setProvider(event.target.value as ChatProvider); setConsent(false);
+        }} className="mt-1 w-full rounded border p-2">
+          {(['ollama', ...REMOTE] as ChatProvider[]).map((item) =>
+            <option key={item} value={item}>{item} {item === 'ollama' ? '· local' :
+              providers && (providers[item] ? '· configured' : '· key missing')}</option>)}</select>
+      </label>
+      <label className="text-sm sm:col-span-2">Chat model
+        <input aria-label="Chat model" value={model} onChange={(event) => setModel(event.target.value)}
+          placeholder="Model available in the selected service" className="mt-1 w-full rounded border p-2" /></label>
+    </div>
+    {REMOTE.includes(provider) && <label className="flex gap-2 text-sm">
+      <input type="checkbox" checked={consent} onChange={(event) => setConsent(event.target.checked)} />
+      I consent to send retrieved source code to {provider} for this question.
+    </label>}
+    <form onSubmit={(event) => { event.preventDefault(); void submit('ask'); }} className="flex flex-wrap gap-2">
+      <input aria-label="Codebase question" value={question} onChange={(event) => setQuestion(event.target.value)}
+        placeholder="Ask about this codebase" className="min-w-0 flex-1 rounded border p-2" />
+      <button type="button" onClick={() => void submit('search')}
+        disabled={busy || !status?.indexed} className="rounded border px-4 py-2 disabled:opacity-50">Search</button>
+      <button type="submit" disabled={busy || !status?.indexed}
+        className="rounded bg-blue-700 px-4 py-2 text-white disabled:opacity-50">Ask</button>
+      <button type="button" onClick={() => { setAnswers([]); setHistory([]); setSearch(null); setQuestion(''); }}
+        className="rounded border px-4 py-2">Reset conversation</button>
+    </form>
+    {busy && <p role="status">Working with the local index…</p>}
+    {error && <p role="alert" className="text-red-700">{error}</p>}
+    {search && <div><h3 className="font-semibold">Search results</h3>
+      {search.configuration_stale && <p className="text-amber-700">Index configuration changed. Refresh index.</p>}
+      {search.stale_files.length > 0 && <p className="text-amber-700">Stale files: {search.stale_files.join(', ')}</p>}
+      {search.hits.length === 0 && <p>No matching indexed chunks.</p>}
+      <ul>{search.hits.map((hit) => <li key={hit.chunk.id} className="border-t py-2 text-sm">
+        {citation(hit.chunk.path, hit.chunk.start_line, hit.chunk.end_line)}
+        {hit.reason && <span> · {hit.reason}</span>}
+        {hit.evidence?.map((step, index) => <p key={index} className="text-slate-600">
+          {step.dependency_source}:{step.line} → {step.dependency_target} ({step.specifier})</p>)}
+      </li>)}</ul></div>}
+    {answers.map((answer, index) => <article key={index} className="border-t pt-3 text-sm">
+      <p className="font-medium">{answer.question}</p><p className="whitespace-pre-wrap">{answer.answer}</p>
+      {answer.message && <p className="text-amber-700">{answer.message}</p>}
+      {answer.stale_files.length > 0 && <p className="text-amber-700">Stale files: {answer.stale_files.join(', ')}</p>}
+      <ul className="mt-2 space-y-1">{answer.citations.map((item) => <li key={item.id}>
+        {citation(item.path, item.start_line, item.end_line, item.id)} · {item.reason}
+        {item.graph_evidence.map((step, stepIndex) => <p key={stepIndex} className="text-slate-600">
+          {step.dependency_source}:{step.line} → {step.dependency_target} ({step.specifier})</p>)}
+      </li>)}</ul>
+    </article>)}
+  </section>;
+}

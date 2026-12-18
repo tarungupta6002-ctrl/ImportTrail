@@ -1,0 +1,81 @@
+import { render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { beforeEach, expect, it, vi } from 'vitest';
+import { CodebaseChat } from './CodebaseChat';
+
+const api = vi.hoisted(() => ({
+  ragStatus: vi.fn(), providerStatus: vi.fn(), ragIndex: vi.fn(),
+  ragSearch: vi.fn(), ragAsk: vi.fn(),
+}));
+vi.mock('../api/client', () => api);
+const ROOT = String.raw`C:\repo`;
+
+beforeEach(() => {
+  for (const mock of Object.values(api)) mock.mockReset();
+  api.ragStatus.mockResolvedValue({ indexed: true, file_count: 1, chunk_count: 1,
+    configuration_stale: false, model: 'fixture', revision: 'r1' });
+  api.providerStatus.mockResolvedValue({ ollama: true, gemini: false, openai: true,
+    groq: false, openrouter: false });
+  api.ragIndex.mockResolvedValue({ added: 1 });
+  api.ragSearch.mockResolvedValue({ query: 'main', stale_files: [], configuration_stale: false,
+    hits: [{ chunk: { id: 'one', path: 'a.ts', start_line: 1, end_line: 2, text: 'main' },
+      rank: 1, score: 1, reason: 'graph_context',
+      evidence: [{ dependency_source: 'b.ts', dependency_target: 'a.ts', line: 1,
+        specifier: './a', direction: 'dependency', from_path: 'b.ts', to_path: 'a.ts', kind: 'import' }] }] });
+  api.ragAsk.mockResolvedValue({ question: 'main', status: 'answered', answer: 'Found [a.ts:L1-L2]',
+    citations: [{ id: 'E1', path: 'a.ts', start_line: 1, end_line: 2, chunk_id: 'one',
+      reason: 'graph_context', graph_evidence: [] }], provider: 'ollama', model: 'local',
+    retrieval: 'graph', evidence_count: 1, stale_files: [], message: null });
+});
+
+it('searches real returned chunks and opens source details', async () => {
+  const onSelectFile = vi.fn();
+  const user = userEvent.setup();
+  render(<CodebaseChat root={ROOT} sourceFiles={['a.ts']} onSelectFile={onSelectFile} />);
+  await screen.findByText(/1 indexed files/);
+  await user.type(screen.getByLabelText('Codebase question'), 'main');
+  await user.click(screen.getByRole('button', { name: 'Search' }));
+  expect(api.ragSearch).toHaveBeenCalledWith(ROOT, 'main');
+  await user.click(await screen.findByRole('button', { name: 'a.ts:L1-L2' }));
+  expect(onSelectFile).toHaveBeenCalledWith('a.ts');
+  expect(screen.getByText(/b.ts:1 → a.ts/)).toBeInTheDocument();
+});
+
+it('requires remote consent, supports follow-up history and reset', async () => {
+  const user = userEvent.setup();
+  render(<CodebaseChat root={ROOT} sourceFiles={['a.ts']} onSelectFile={vi.fn()} />);
+  await screen.findByText(/1 indexed files/);
+  await user.selectOptions(screen.getByLabelText('Provider'), 'openai');
+  await user.type(screen.getByLabelText('Chat model'), 'remote-model');
+  await user.type(screen.getByLabelText('Codebase question'), 'main');
+  await user.click(screen.getByRole('button', { name: 'Ask' }));
+  expect(screen.getByRole('alert')).toHaveTextContent('Confirm source sharing');
+  expect(api.ragAsk).not.toHaveBeenCalled();
+  await user.click(screen.getByRole('checkbox'));
+  await user.click(screen.getByRole('button', { name: 'Ask' }));
+  expect(await screen.findByRole('button', { name: 'E1' })).toBeInTheDocument();
+  expect(api.ragAsk).toHaveBeenCalledWith(ROOT, 'main', 'openai', 'remote-model', [], true);
+  await user.click(screen.getByRole('checkbox'));
+  await user.type(screen.getByLabelText('Codebase question'), 'follow-up');
+  await user.click(screen.getByRole('button', { name: 'Ask' }));
+  expect(api.ragAsk).toHaveBeenLastCalledWith(ROOT, 'follow-up', 'openai', 'remote-model',
+    [{ role: 'user', content: 'main' }, { role: 'assistant', content: 'Found [a.ts:L1-L2]' }], true);
+  await user.click(screen.getByRole('button', { name: 'Reset conversation' }));
+  expect(screen.queryByRole('button', { name: 'E1' })).not.toBeInTheDocument();
+});
+
+it('shows stale index and provider failure without inventing an answer', async () => {
+  api.ragStatus.mockResolvedValue({ indexed: true, file_count: 1, chunk_count: 1,
+    configuration_stale: true, model: 'fixture', revision: 'r1' });
+  api.ragAsk.mockResolvedValue({ question: 'main', status: 'provider_error', answer: '',
+    citations: [], provider: 'ollama', model: 'local', retrieval: 'graph',
+    evidence_count: 1, stale_files: ['a.ts'], message: 'LLM service is unavailable' });
+  const user = userEvent.setup();
+  render(<CodebaseChat root={ROOT} sourceFiles={['a.ts']} onSelectFile={vi.fn()} />);
+  expect(await screen.findByText(/Model or parser changed/)).toBeInTheDocument();
+  await user.type(screen.getByLabelText('Chat model'), 'local');
+  await user.type(screen.getByLabelText('Codebase question'), 'main');
+  await user.click(screen.getByRole('button', { name: 'Ask' }));
+  expect(await screen.findByText('LLM service is unavailable')).toBeInTheDocument();
+  expect(screen.getByText('Stale files: a.ts')).toBeInTheDocument();
+});

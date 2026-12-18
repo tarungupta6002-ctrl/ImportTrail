@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest';
-import { analyzeImpact, analyzeRepository } from './client';
+import { analyzeImpact, analyzeRepository, ragAsk, ragIndex, ragSearch, ragStatus } from './client';
 import { impactReport, report } from '../test/fixture';
 
 afterEach(() => vi.unstubAllGlobals());
@@ -43,4 +43,21 @@ it('reports an impact request for a file outside the scan', async () => {
   }));
 
   await expect(analyzeImpact('C:\\sample', 'missing.ts')).rejects.toThrow('not a scanned source file');
+});
+
+it('posts repository-scoped RAG requests and explicit consent', async () => {
+  const fetchMock = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ indexed: true }) });
+  vi.stubGlobal('fetch', fetchMock);
+  await ragStatus('C:\\repo');
+  await ragIndex('C:\\repo');
+  await ragSearch('C:\\repo', 'imports', true);
+  await ragAsk('C:\\repo', 'imports', 'gemini', 'model',
+    [{ role: 'user', content: 'earlier' }], true);
+  expect(fetchMock.mock.calls.map((call) => call[0])).toEqual([
+    '/api/rag/status', '/api/rag/index', '/api/rag/search', '/api/rag/chat',
+  ]);
+  expect(JSON.parse(fetchMock.mock.calls[3][1].body)).toEqual({
+    path: 'C:\\repo', question: 'imports', provider: 'gemini', model: 'model',
+    history: [{ role: 'user', content: 'earlier' }], consent_remote_source: true, graph: true,
+  });
 });

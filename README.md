@@ -166,3 +166,11 @@ question answering with Ollama, Gemini, OpenAI, Groq, or OpenRouter. Remote
 source transfer requires `consent_remote_source=True`. Answers include verified
 file and line citations or report insufficient evidence. See the
 [RAG guide](docs/rag.md) for provider setup and examples.
+
+Milestone 6 exposes the same index, search, and answer flows through the public
+Python SDK, `importtrail-cli rag`, the local FastAPI backend, and a codebase
+chat panel beside the dependency graph. The panel displays index state,
+provider configuration presence, source citations, and graph evidence.
+Remote source sharing requires an explicit checkbox for each provider choice.
+No API keys are returned to the browser. See [CLI reference](docs/cli.md) and
+[RAG guide](docs/rag.md).

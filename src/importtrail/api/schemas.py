@@ -120,3 +120,38 @@ class ImpactResponse(BaseModel):
     direct_count: int
     indirect_count: int
     total_count: int
+
+
+class RAGRepositoryRequest(BaseModel):
+    """Select one local index and optional cached embedding identity."""
+
+    path: str = Field(min_length=1)
+    embedding_model: str | None = None
+    embedding_revision: str | None = None
+
+
+class RAGSearchRequest(RAGRepositoryRequest):
+    """Search one indexed repository."""
+
+    query: str = Field(min_length=1)
+    graph: bool = False
+    limit: int = Field(default=10, ge=1, le=50)
+
+
+class ChatTurnData(BaseModel):
+    """One conversation turn scoped by the caller to a repository."""
+
+    role: Literal["user", "assistant"]
+    content: str = Field(min_length=1, max_length=4096)
+
+
+class RAGChatRequest(RAGRepositoryRequest):
+    """A question, explicit provider, history, and source-sharing choice."""
+
+    question: str = Field(min_length=1, max_length=4096)
+    provider: Literal["ollama", "gemini", "openai", "groq", "openrouter"]
+    model: str = Field(min_length=1)
+    consent_remote_source: bool = False
+    graph: bool = True
+    limit: int = Field(default=6, ge=1, le=20)
+    history: list[ChatTurnData] = Field(default_factory=list, max_length=20)

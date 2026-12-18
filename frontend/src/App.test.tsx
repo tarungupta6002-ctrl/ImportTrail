@@ -8,6 +8,7 @@ const { analyzeRepository, analyzeImpact } = vi.hoisted(() => ({
   analyzeRepository: vi.fn(), analyzeImpact: vi.fn(),
 }));
 vi.mock('./api/client', () => ({ analyzeRepository, analyzeImpact }));
+vi.mock('./components/CodebaseChat', () => ({ CodebaseChat: () => <div>Codebase chat</div> }));
 vi.mock('./components/GraphCanvas', () => ({
   GraphCanvas: ({ onSelect }: { onSelect: (id: string) => void }) =>
     <><button onClick={() => onSelect('a.ts')}>Select a.ts</button>

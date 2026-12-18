@@ -85,3 +85,74 @@ export interface ImpactResponse {
   indirect_count: number;
   total_count: number;
 }
+
+export type ChatProvider = 'ollama' | 'gemini' | 'openai' | 'groq' | 'openrouter';
+
+export interface IndexStatus {
+  indexed: boolean;
+  file_count: number;
+  chunk_count: number;
+  configuration_stale: boolean;
+  model: string;
+  revision: string;
+}
+
+export interface RagChunk {
+  id: string;
+  path: string;
+  start_line: number;
+  end_line: number;
+  text: string;
+}
+
+export interface GraphEvidence {
+  from_path: string;
+  to_path: string;
+  direction: 'dependency' | 'dependent';
+  dependency_source: string;
+  dependency_target: string;
+  line: number;
+  specifier: string;
+  kind: ImportKind;
+}
+
+export interface SearchHit {
+  chunk: RagChunk;
+  rank: number;
+  score: number;
+  reason?: 'hybrid_seed' | 'graph_context';
+  dependency_path?: string[];
+  evidence?: GraphEvidence[];
+}
+
+export interface SearchResponse {
+  query: string;
+  hits: SearchHit[];
+  stale_files: string[];
+  configuration_stale: boolean;
+}
+
+export interface ChatTurn { role: 'user' | 'assistant'; content: string }
+
+export interface AnswerCitation {
+  id: string;
+  path: string;
+  start_line: number;
+  end_line: number;
+  chunk_id: string;
+  reason: string;
+  graph_evidence: GraphEvidence[];
+}
+
+export interface AnswerResponse {
+  question: string;
+  status: 'answered' | 'insufficient_evidence' | 'provider_error' | 'retrieval_error';
+  answer: string;
+  citations: AnswerCitation[];
+  provider: string;
+  model: string;
+  retrieval: 'graph' | 'hybrid';
+  evidence_count: number;
+  stale_files: string[];
+  message: string | null;
+}
