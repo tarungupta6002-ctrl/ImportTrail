@@ -6,6 +6,7 @@ from typing import Literal
 import os
 
 from importtrail.ml.embeddings import EmbeddingProvider, MLConfig, SentenceTransformerProvider
+from importtrail.rag.config import KEY_VARIABLES, load_local_env
 from importtrail.rag.graph_retrieval import GraphRetrievalReport, TraversalDirection, retrieve_graph
 from importtrail.rag.indexing import IndexReport, _metadata, index_repository, open_repository_index
 from importtrail.rag.llm import GeminiProvider, LLMProvider, OllamaProvider, OpenAICompatibleProvider
@@ -14,8 +15,6 @@ from importtrail.rag.retrieval import RetrievalReport, retrieve
 from importtrail.rag.storage import default_index_path
 
 ProviderName = Literal["ollama", "gemini", "openai", "groq", "openrouter"]
-KEY_VARIABLES = {"gemini": "GEMINI_API_KEY", "openai": "OPENAI_API_KEY",
-                 "groq": "GROQ_API_KEY", "openrouter": "OPENROUTER_API_KEY"}
 
 
 def embedding_model(model: str | None = None, revision: str | None = None) -> EmbeddingProvider:
@@ -28,6 +27,7 @@ def embedding_model(model: str | None = None, revision: str | None = None) -> Em
 
 def chat_provider(name: ProviderName, model: str) -> LLMProvider:
     """Construct a configured chat adapter without contacting the service."""
+    load_local_env()
     if name == "ollama":
         return OllamaProvider(model)
     if name == "gemini":
@@ -39,6 +39,7 @@ def chat_provider(name: ProviderName, model: str) -> LLMProvider:
 
 def provider_status() -> dict[str, bool]:
     """Report key presence only; never return key values."""
+    load_local_env()
     return {"ollama": True, **{name: bool(os.environ.get(variable))
                                  for name, variable in KEY_VARIABLES.items()}}
 

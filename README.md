@@ -177,3 +177,6 @@ No API keys are returned to the browser. See [CLI reference](docs/cli.md) and
 
 Milestone 7 records a reproducible offline retrieval comparison with the
 cached real embedding model. See the [measured results and limitations](docs/evaluation-milestone7.md).
+
+For local Gemini and Groq keys, use the ignored `.env` file with
+`GEMINI_API_KEY` and `GROQ_API_KEY`. See the [provider setup and live test procedure](docs/provider-env.md).

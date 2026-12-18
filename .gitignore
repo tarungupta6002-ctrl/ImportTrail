@@ -10,3 +10,6 @@ frontend/dist/
 frontend/coverage/
 frontend/.vite/
 frontend/*.tsbuildinfo
+.env
+.env.*
+!.env.example

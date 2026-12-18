@@ -8,6 +8,8 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urlparse
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
+from importtrail.rag.config import load_local_env
+
 
 @dataclass(frozen=True, slots=True)
 class LLMMessage:
@@ -147,6 +149,7 @@ class GeminiProvider:
 
     def generate(self, messages: tuple[LLMMessage, ...]) -> str:
         """Convert shared chat turns to Gemini roles and text parts."""
+        load_local_env()
         key = os.environ.get(self.api_key_env)
         if not key:
             raise LLMProviderError(f"Set {self.api_key_env} to use Gemini")
@@ -195,6 +198,7 @@ class OpenAICompatibleProvider:
 
     def generate(self, messages: tuple[LLMMessage, ...]) -> str:
         """Call a nonstreaming OpenAI-compatible chat endpoint."""
+        load_local_env()
         key = os.environ.get(self.api_key_env)
         if not key:
             raise LLMProviderError(f"Set {self.api_key_env} to use {self.name}")
