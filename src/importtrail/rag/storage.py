@@ -303,3 +303,8 @@ class SQLiteIndex:
                      self._connection.execute("""SELECT chunk_id, bm25(chunks_fts) AS score
                          FROM chunks_fts WHERE chunks_fts MATCH ? ORDER BY score, chunk_id""",
                          (match_query,)))
+
+    def change_token(self) -> tuple[int, int]:
+        """Identify commits from other connections and writes on this connection."""
+        return (int(self._connection.execute("PRAGMA data_version").fetchone()[0]),
+                self._connection.total_changes)

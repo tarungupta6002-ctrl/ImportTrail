@@ -9,6 +9,7 @@ from typing import Any, Literal
 
 from importtrail.ml.embeddings import EmbeddingProvider, encode_vectors
 from importtrail.ml.models import Chunk
+from importtrail.rag.models import FileMetadata
 from importtrail.rag.storage import SQLiteIndex
 
 RetrievalMode = Literal["lexical", "semantic", "hybrid"]
@@ -70,6 +71,27 @@ def _cosine(left: list[float], right: tuple[float, ...]) -> float:
     return sum(a * b for a, b in zip(left, right)) / (left_norm * right_norm)
 
 
+def _fresh_paths(root: Path, files: tuple[FileMetadata, ...]) -> tuple[set[str], set[str]]:
+    """Compare current source bytes with the indexed hashes without following escapes."""
+    valid: set[str] = set()
+    stale: set[str] = set()
+    for file in files:
+        path = root / file.path
+        try:
+            if path.resolve(strict=True).relative_to(root) != Path(file.path):
+                stale.add(file.path)
+                continue
+            current_hash = sha256(path.read_bytes()).hexdigest()
+        except (OSError, ValueError, RuntimeError):
+            stale.add(file.path)
+            continue
+        if current_hash == file.content_hash:
+            valid.add(file.path)
+        else:
+            stale.add(file.path)
+    return valid, stale
+
+
 def retrieve(index: SQLiteIndex, query: str, *, mode: RetrievalMode = "hybrid",
              provider: EmbeddingProvider | None = None, limit: int = 10,
              rrf_k: int = 60) -> RetrievalReport:
@@ -94,22 +116,8 @@ def retrieve(index: SQLiteIndex, query: str, *, mode: RetrievalMode = "hybrid",
         if index.needs_rebuild:
             return RetrievalReport(query, mode, (), (), True, 0)
         root = Path(index.metadata.repository_root)
-        stale: list[str] = []
-        valid_paths: set[str] = set()
-        for file in index.list_files():
-            path = root / file.path
-            try:
-                if path.resolve(strict=True).relative_to(root) != Path(file.path):
-                    stale.append(file.path)
-                    continue
-                current_hash = sha256(path.read_bytes()).hexdigest()
-            except (OSError, ValueError, RuntimeError):
-                stale.append(file.path)
-                continue
-            if current_hash == file.content_hash:
-                valid_paths.add(file.path)
-            else:
-                stale.append(file.path)
+        files = index.list_files()
+        valid_paths, stale = _fresh_paths(root, files)
         chunks = {chunk.id: chunk for chunk in index.list_chunks() if chunk.path in valid_paths}
         lexical: list[tuple[str, float]] = []
         if mode in ("lexical", "hybrid"):
@@ -119,9 +127,8 @@ def retrieve(index: SQLiteIndex, query: str, *, mode: RetrievalMode = "hybrid",
                            if chunk_id in chunks]
         semantic: list[tuple[str, float]] = []
         missing = 0
+        vectors: dict[str, tuple[float, ...]] = {}
         if mode in ("semantic", "hybrid") and chunks:
-            assert provider is not None
-            query_vector = encode_vectors(provider, [query])[0]
             for chunk_id in chunks:
                 stored = index.get_embedding(chunk_id)
                 if stored is None:
@@ -131,8 +138,23 @@ def retrieve(index: SQLiteIndex, query: str, *, mode: RetrievalMode = "hybrid",
                                                          index.metadata.embedding_revision):
                     missing += 1
                     continue
-                semantic.append((chunk_id, _cosine(query_vector, stored.vector)))
-            semantic.sort(key=lambda item: (-item[1], item[0]))
+                vectors[chunk_id] = stored.vector
+
+    if mode in ("semantic", "hybrid") and chunks:
+        assert provider is not None
+        query_vector = encode_vectors(provider, [query])[0]
+        semantic = [(chunk_id, _cosine(query_vector, vector))
+                    for chunk_id, vector in vectors.items()]
+        semantic.sort(key=lambda item: (-item[1], item[0]))
+        # Model loading can take time. Do not return a source file that changed
+        # while the query was being encoded.
+        fresh_after_inference, newly_stale = _fresh_paths(root, files)
+        stale.update(newly_stale)
+        valid_paths.intersection_update(fresh_after_inference)
+        lexical = [(chunk_id, score) for chunk_id, score in lexical
+                   if chunks[chunk_id].path in valid_paths]
+        semantic = [(chunk_id, score) for chunk_id, score in semantic
+                    if chunks[chunk_id].path in valid_paths]
 
     lexical_ranks = {chunk_id: rank for rank, (chunk_id, _) in enumerate(lexical, 1)}
     semantic_ranks = {chunk_id: rank for rank, (chunk_id, _) in enumerate(semantic, 1)}

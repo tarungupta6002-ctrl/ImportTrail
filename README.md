@@ -137,7 +137,7 @@ revision are recorded in every model report. Similarity suggests candidates
 for review; it does not prove functional equivalence. ML results remain separate
 from dependency edges. See [ML usage and evaluation](docs/ml.md).
 
-## Local RAG indexing and retrieval (Phase 7, Milestones 1–3)
+## Local RAG indexing and retrieval (Phase 7, Milestones 1–4)
 
 `importtrail.rag` provides a transactional SQLite store and incremental
 repository indexing. It uses the existing JavaScript/TypeScript scanner and
@@ -159,4 +159,7 @@ paths, line ranges, component scores, and ranks. Missing or changed source
 files are reported as stale and excluded from results. See the
 [RAG indexing and retrieval guide](docs/rag.md) for API use and evaluation.
 
-Question answering and GraphRAG are not part of these milestones.
+Milestone 4 adds bounded graph context around hybrid hits. It traverses
+resolved local dependencies and dependents from the existing NetworkX graph,
+preserving source import lines and paths. Question answering is not part of
+these milestones.

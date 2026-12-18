@@ -1,0 +1,13 @@
+{
+  "files": {
+    "src/entry.ts": "import { verifyKey } from './auth';\nimport React from 'react';\nimport './missing';\nexport const handleRequest = (request: string) => request;\n",
+    "src/auth.ts": "import { deepPermission } from './deep';\nexport const verifyKey = (key: string) => key.length > 0;\n",
+    "src/deep.ts": "import { handleRequest } from './entry';\nexport const deepPermission = (key: string) => !!key;\n",
+    "src/other.js": "export const requestCache = (request) => request.trim();\n",
+    "src/consumer.js": "import { verifyKey } from './auth';\nexport const consumer = (value) => verifyKey(value);\n"
+  },
+  "queries": [
+    {"query": "handleRequest", "target_path": "src/auth.ts"},
+    {"query": "authOnly", "target_path": "src/consumer.js"}
+  ]
+}

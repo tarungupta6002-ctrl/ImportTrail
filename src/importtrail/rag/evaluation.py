@@ -50,6 +50,9 @@ def evaluate_hybrid(index: SQLiteIndex, examples: tuple[RetrievalExample, ...],
         raise ValueError("Evaluation requires labeled queries and a positive k")
     with index.snapshot():
         ids = {chunk.id for chunk in index.list_chunks()}
+        token = index.change_token()
+    if index.change_token() != token:
+        raise RuntimeError("Index changed during evaluation; retry with a stable index")
     if any(example.target_chunk_id not in ids for example in examples):
         raise ValueError("Evaluation target is absent from the index")
     metrics: dict[RetrievalMode, RetrievalMetrics] = {}
@@ -59,11 +62,15 @@ def evaluate_hybrid(index: SQLiteIndex, examples: tuple[RetrievalExample, ...],
         for example in examples:
             report = retrieve(index, example.query, mode=mode, provider=provider,
                               limit=max(1, len(ids)))
+            if index.change_token() != token:
+                raise RuntimeError("Index changed during evaluation; retry with a stable index")
             position = next((hit.rank for hit in report.hits
                              if hit.chunk.id == example.target_chunk_id), None)
             if position is not None:
                 found += position <= k
                 reciprocal += 1 / position
         metrics[mode] = RetrievalMetrics(found / len(examples), reciprocal / len(examples))
+    if index.change_token() != token:
+        raise RuntimeError("Index changed during evaluation; retry with a stable index")
     return HybridEvaluation(len(examples), k, metrics["lexical"], metrics["semantic"],
                             metrics["hybrid"])

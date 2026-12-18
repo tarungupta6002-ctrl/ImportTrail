@@ -1,7 +1,9 @@
 """Offline lexical, semantic, hybrid, and labeled retrieval evaluation tests."""
 
 import json
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from threading import Event
 
 import pytest
 
@@ -141,3 +143,68 @@ def test_missing_embedding_is_reported_without_losing_lexical_hit(tmp_path: Path
         assert report.missing_embeddings == 1
         assert report.hits[0].chunk.id == auth.id
         assert report.hits[0].semantic_rank is None
+
+
+def test_writer_can_commit_while_query_inference_waits(tmp_path: Path) -> None:
+    root, database, _provider, _data = fixture_index(tmp_path)
+    started = Event()
+    release = Event()
+
+    class BlockingProvider(MeaningProvider):
+        def encode(self, texts: list[str]) -> list[list[float]]:
+            started.set()
+            if not release.wait(10):
+                raise TimeoutError("Query inference timed out")
+            return super().encode(texts)
+
+    def search() -> object:
+        provider = BlockingProvider()
+        with SQLiteIndex(_metadata(root.resolve(), (), provider), database) as index:
+            return retrieve(index, "tokenValid", provider=provider)
+
+    def write() -> None:
+        with SQLiteIndex(_metadata(root.resolve(), (), MeaningProvider()), database) as index:
+            with index.transaction():
+                index.put_imports("src/math.js", ())
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        result = pool.submit(search)
+        assert started.wait(10)
+        writer = pool.submit(write)
+        try:
+            writer.result(timeout=3)
+        finally:
+            release.set()
+        assert result.result(timeout=10).hits[0].chunk.path == "src/auth.ts"
+
+
+def test_source_deleted_during_query_inference_is_stale(tmp_path: Path) -> None:
+    root, database, _provider, _data = fixture_index(tmp_path)
+
+    class DeletingProvider(MeaningProvider):
+        def encode(self, texts: list[str]) -> list[list[float]]:
+            (root / "src" / "auth.ts").unlink()
+            return super().encode(texts)
+
+    provider = DeletingProvider()
+    with SQLiteIndex(_metadata(root.resolve(), (), provider), database) as index:
+        report = retrieve(index, "tokenValid", provider=provider)
+    assert "src/auth.ts" in report.stale_files
+    assert all(hit.chunk.path != "src/auth.ts" for hit in report.hits)
+
+
+def test_evaluation_rejects_concurrent_index_change(tmp_path: Path) -> None:
+    root, database, _provider, _data = fixture_index(tmp_path)
+
+    class UpdatingProvider(MeaningProvider):
+        def encode(self, texts: list[str]) -> list[list[float]]:
+            if texts == ["tokenValid"]:
+                (root / "src" / "extra.ts").write_text("export const tokenValidExtra = true;")
+                index_repository(root, MeaningProvider(), database_path=database)
+            return super().encode(texts)
+
+    provider = UpdatingProvider()
+    with SQLiteIndex(_metadata(root.resolve(), (), provider), database) as index:
+        auth = next(chunk for chunk in index.list_chunks() if chunk.path == "src/auth.ts")
+        with pytest.raises(RuntimeError, match="Index changed during evaluation"):
+            evaluate_hybrid(index, (RetrievalExample("tokenValid", auth.id),), provider, k=1)
