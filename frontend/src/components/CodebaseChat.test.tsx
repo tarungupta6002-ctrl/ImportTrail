@@ -79,3 +79,37 @@ it('shows stale index and provider failure without inventing an answer', async (
   expect(await screen.findByText('LLM service is unavailable')).toBeInTheDocument();
   expect(screen.getByText('Stale files: a.ts')).toBeInTheDocument();
 });
+
+it('keeps oversized answers out of follow-up history', async () => {
+  api.ragAsk.mockResolvedValue({ question: 'first', status: 'answered',
+    answer: 'A'.repeat(4097), citations: [], provider: 'ollama', model: 'local',
+    retrieval: 'graph', evidence_count: 1, stale_files: [], message: null });
+  const user = userEvent.setup();
+  render(<CodebaseChat root={ROOT} sourceFiles={['a.ts']} onSelectFile={vi.fn()} />);
+  await screen.findByText(/1 indexed files/);
+  await user.type(screen.getByLabelText('Chat model'), 'local');
+  await user.type(screen.getByLabelText('Codebase question'), 'first');
+  await user.click(screen.getByRole('button', { name: 'Ask' }));
+  await screen.findByText('A'.repeat(4097));
+  await user.type(screen.getByLabelText('Codebase question'), 'follow-up');
+  await user.click(screen.getByRole('button', { name: 'Ask' }));
+  expect(api.ragAsk).toHaveBeenLastCalledWith(ROOT, 'follow-up', 'ollama', 'local', [], false);
+});
+
+it('blocks reset and question edits while a request is pending', async () => {
+  let resolve!: (value: object) => void;
+  api.ragAsk.mockReturnValue(new Promise((done) => { resolve = done; }));
+  const user = userEvent.setup();
+  render(<CodebaseChat root={ROOT} sourceFiles={['a.ts']} onSelectFile={vi.fn()} />);
+  await screen.findByText(/1 indexed files/);
+  await user.type(screen.getByLabelText('Chat model'), 'local');
+  await user.type(screen.getByLabelText('Codebase question'), 'first');
+  await user.click(screen.getByRole('button', { name: 'Ask' }));
+  expect(screen.getByRole('button', { name: 'Reset conversation' })).toBeDisabled();
+  expect(screen.getByLabelText('Codebase question')).toBeDisabled();
+  resolve({ question: 'first', status: 'answered', answer: 'Found [a.ts:L1-L2]',
+    citations: [], provider: 'ollama', model: 'local', retrieval: 'graph',
+    evidence_count: 1, stale_files: [], message: null });
+  expect(await screen.findByText('Found [a.ts:L1-L2]')).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Reset conversation' })).toBeEnabled();
+});

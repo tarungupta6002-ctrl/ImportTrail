@@ -59,7 +59,7 @@ export function CodebaseChat({ root, sourceFiles, onSelectFile }: Props) {
       } else {
         const result = await ragAsk(root, query, provider, model.trim(), history, consent);
         setAnswers((previous) => [...previous, result]);
-        if (result.status === 'answered') {
+        if (result.status === 'answered' && result.answer.length <= 4096) {
           setHistory((previous) => [...previous, { role: 'user' as const, content: query },
             { role: 'assistant' as const, content: result.answer }].slice(-20));
         }
@@ -111,13 +111,15 @@ export function CodebaseChat({ root, sourceFiles, onSelectFile }: Props) {
       I consent to send retrieved source code to {provider} for this question.
     </label>}
     <form onSubmit={(event) => { event.preventDefault(); void submit('ask'); }} className="flex flex-wrap gap-2">
-      <input aria-label="Codebase question" value={question} onChange={(event) => setQuestion(event.target.value)}
+      <input aria-label="Codebase question" value={question} maxLength={4096} disabled={busy}
+        onChange={(event) => setQuestion(event.target.value)}
         placeholder="Ask about this codebase" className="min-w-0 flex-1 rounded border p-2" />
       <button type="button" onClick={() => void submit('search')}
         disabled={busy || !status?.indexed} className="rounded border px-4 py-2 disabled:opacity-50">Search</button>
       <button type="submit" disabled={busy || !status?.indexed}
         className="rounded bg-blue-700 px-4 py-2 text-white disabled:opacity-50">Ask</button>
-      <button type="button" onClick={() => { setAnswers([]); setHistory([]); setSearch(null); setQuestion(''); }}
+      <button type="button" disabled={busy}
+        onClick={() => { setAnswers([]); setHistory([]); setSearch(null); setQuestion(''); }}
         className="rounded border px-4 py-2">Reset conversation</button>
     </form>
     {busy && <p role="status">Working with the local index…</p>}
