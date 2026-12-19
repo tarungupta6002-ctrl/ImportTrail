@@ -1,5 +1,8 @@
 # ImportTrail
 
+Studio can also analyze a **public GitHub repository** at a selected branch or
+commit without running repository code. See [GitHub snapshot setup and limits](docs/github.md).
+
 ImportTrail finds JavaScript and TypeScript files, analyzes static dependencies, and reports potential change impact.
 The Phase 1 scanner still returns root-relative paths in stable order without reading source contents.
 

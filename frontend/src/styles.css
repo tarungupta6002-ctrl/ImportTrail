@@ -243,3 +243,14 @@ code, pre, .preview-path, .react-flow__node, .studio-main .font-mono { font-fami
   .graph-workspace > aside { min-height: 0; }
   .source-explorer, .inspector-shell { align-self: start; }
 }
+.repository-modes { display: flex; gap: .7rem; border-bottom: 1px solid #d9d9d3; }
+.repository-modes button { padding: .35rem .2rem .45rem; border: 0; border-bottom: 2px solid transparent; background: transparent; color: var(--muted); font-size: .78rem; font-weight: 600; }
+.repository-modes button[aria-pressed='true'] { color: var(--text); border-bottom-color: var(--accent); }
+.studio-ref-label { display: flex; align-items: center; gap: .5rem; color: var(--muted); font-size: .75rem; white-space: nowrap; }
+.studio-ref-label input { width: 140px; height: 35px; background: var(--surface); }
+.github-provenance { display: flex; justify-content: space-between; gap: .7rem; align-items: center; color: var(--muted); font: .72rem 'JetBrains Mono',monospace; }
+.github-provenance a, .github-source-link { color: var(--interactive); text-decoration: underline; text-underline-offset: 2px; }
+.github-provenance button { padding: .2rem .4rem; border: 1px solid #d9d9d3; background: var(--surface); color: var(--text); font-size: .72rem; }
+.github-source-link { display: inline-block; margin-top: .4rem; font-size: .75rem; }
+.hero-live-empty .text-link { margin-top: .9rem; color: var(--interactive) !important; font-size: .85rem; }
+@media (max-width: 760px) { .studio-repository-bar:has(.studio-ref-label) { flex-wrap: wrap; }.studio-repository-bar:has(.studio-ref-label) .studio-path-label { flex: 1 1 100%; }.studio-ref-label { flex: 1; }.studio-ref-label input { width: min(44vw, 160px); }.github-provenance { flex-wrap: wrap; } }

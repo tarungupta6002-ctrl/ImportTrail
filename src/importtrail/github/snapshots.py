@@ -1,0 +1,335 @@
+"""Fetch public GitHub blobs into isolated, immutable local snapshots.
+
+Only GitHub API URLs built here are requested. No repository command, script,
+archive extractor, redirect, or repository-supplied URL is used.
+"""
+
+from __future__ import annotations
+
+import base64
+from dataclasses import dataclass
+from hashlib import sha1, sha256
+import json
+import os
+from pathlib import Path, PurePosixPath
+import re
+import secrets
+import shutil
+import tempfile
+import time
+from urllib.error import HTTPError, URLError
+from urllib.parse import quote, urlsplit
+from urllib.request import ProxyHandler, Request, build_opener
+
+from importtrail.resolver import ASSET_EXTENSIONS
+from importtrail.scanner import DEFAULT_EXCLUDED_DIRS, SOURCE_EXTENSIONS
+
+_OWNER = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?")
+_REPO = re.compile(r"[A-Za-z0-9_.-]{1,100}")
+_SHA = re.compile(r"[0-9a-fA-F]{40}")
+_WINDOWS_FORBIDDEN = set('<>:"\\|?*')
+_DEVICE = re.compile(r"(?i)^(?:con|prn|aux|nul|conin\$|conout\$|clock\$|com[1-9¹²³]|lpt[1-9¹²³])(?:\.|$)")
+_MAX_TREE_BYTES = 8_000_000
+_MAX_FILE_BYTES = 256_000
+_MAX_TOTAL_BYTES = 8_000_000
+_MAX_FILES = 300
+_MAX_ENTRIES = 10000
+_MAX_CACHE_BYTES = 256_000_000
+_TTL_SECONDS = 7 * 24 * 3600
+
+
+class GitHubError(ValueError):
+    """A safe, user-facing GitHub import failure."""
+
+    def __init__(self, message: str, status: int = 422) -> None:
+        super().__init__(message)
+        self.status = status
+
+
+def parse_url(value: str) -> tuple[str, str]:
+    """Accept only a canonical public github.com owner/repository URL."""
+    try:
+        url = urlsplit(value.strip())
+        port = url.port
+    except ValueError:
+        raise GitHubError("Invalid GitHub URL") from None
+    if (url.scheme != "https" or url.netloc.lower() != "github.com"
+            or url.username or url.password or port or url.query or url.fragment):
+        raise GitHubError("Use a public https://github.com/owner/repository URL")
+    parts = url.path.strip("/").split("/")
+    if len(parts) != 2 or not _OWNER.fullmatch(parts[0]) or not _REPO.fullmatch(parts[1]):
+        raise GitHubError("GitHub URL must identify one owner and repository")
+    repo = parts[1][:-4] if parts[1].endswith(".git") else parts[1]
+    if repo in (".", "..") or not _REPO.fullmatch(repo):
+        raise GitHubError("Invalid GitHub repository name")
+    return parts[0], repo
+
+
+def safe_path(value: str) -> PurePosixPath:
+    """Reject traversal, Windows aliases, and case-insensitive collisions later."""
+    if not value or value.startswith("/") or "\\" in value or "\x00" in value:
+        raise GitHubError("Unsafe repository path")
+    parts = value.split("/")
+    if any(not part or part in (".", "..") or part.endswith((".", " "))
+           or any(char in _WINDOWS_FORBIDDEN or ord(char) < 32 for char in part)
+           or _DEVICE.match(part) for part in parts):
+        raise GitHubError("Unsafe repository filename")
+    return PurePosixPath(value)
+
+
+def source_url(owner: str, repo: str, sha: str, path: str, line: int | None = None) -> str:
+    """Build a GitHub source link pinned to the analyzed commit."""
+    if not _SHA.fullmatch(sha):
+        raise GitHubError("Invalid commit SHA")
+    safe_path(path)
+    suffix = f"#L{line}" if line is not None and line > 0 else ""
+    return f"https://github.com/{owner}/{repo}/blob/{sha}/{quote(path, safe='/')}{suffix}"
+
+
+class GitHubClient:
+    """Read bounded JSON responses from the fixed public GitHub REST API."""
+
+    def __init__(self) -> None:
+        # API traffic must not inherit user proxy or redirect settings.
+        from urllib.request import HTTPRedirectHandler
+
+        class RejectRedirect(HTTPRedirectHandler):
+            def redirect_request(self, *_args, **_kwargs):  # type: ignore[no-untyped-def]
+                return None
+
+        self._opener = build_opener(ProxyHandler({}), RejectRedirect())
+
+    def get(self, path: str, limit: int = _MAX_TREE_BYTES) -> dict[str, object]:
+        if not path.startswith("/repos/") or any(c in path for c in "\r\n\\"):
+            raise GitHubError("Invalid GitHub API path")
+        request = Request("https://api.github.com" + path, headers={
+            "Accept": "application/vnd.github+json",
+            "User-Agent": "ImportTrail-public-snapshot",
+            "X-GitHub-Api-Version": "2022-11-28",
+        })
+        try:
+            with self._opener.open(request, timeout=15) as response:
+                if response.geturl() != request.full_url:
+                    raise GitHubError("GitHub API redirect rejected")
+                data = response.read(limit + 1)
+                if len(data) > limit:
+                    raise GitHubError("GitHub response exceeds the download limit", 413)
+        except HTTPError as error:
+            if error.code in (403, 429) and error.headers.get("X-RateLimit-Remaining") == "0":
+                raise GitHubError("GitHub API rate limit reached; retry after reset", 429) from None
+            if error.code in (403, 429):
+                raise GitHubError("GitHub temporarily rejected the request; retry later", 429) from None
+            if error.code == 404:
+                raise GitHubError("Public GitHub repository or revision not found", 404) from None
+            raise GitHubError(f"GitHub API returned HTTP {error.code}", 502) from None
+        except (TimeoutError, URLError, OSError):
+            raise GitHubError("GitHub API is unavailable; retry later", 502) from None
+        try:
+            value = json.loads(data)
+        except (ValueError, UnicodeError):
+            raise GitHubError("GitHub returned invalid JSON", 502) from None
+        if not isinstance(value, dict):
+            raise GitHubError("GitHub returned an invalid response", 502)
+        return value
+
+
+@dataclass(frozen=True, slots=True)
+class Snapshot:
+    """A session-owned, commit-pinned cache entry."""
+
+    token: str
+    owner: str
+    repo: str
+    commit: str
+    requested_ref: str
+    root: Path
+    created_at: float
+    file_count: int
+
+    def to_dict(self) -> dict[str, object]:
+        return {"repository_id": self.token, "owner": self.owner, "repo": self.repo,
+                "commit": self.commit, "requested_ref": self.requested_ref,
+                "file_count": self.file_count, "source_url":
+                f"https://github.com/{self.owner}/{self.repo}/tree/{self.commit}"}
+
+
+class SnapshotStore:
+    """Own isolated snapshot directories and expire old entries."""
+
+    def __init__(self, base: Path | None = None, client: GitHubClient | None = None) -> None:
+        cache = os.environ.get("LOCALAPPDATA") if os.name == "nt" else os.environ.get("XDG_CACHE_HOME")
+        self.base = base or (Path(cache) if cache else Path.home() / ".cache") / "ImportTrail" / "github"
+        self.client = client or GitHubClient()
+        self.base.mkdir(parents=True, exist_ok=True)
+
+    def cleanup(self) -> None:
+        """Remove expired snapshots and enforce a bounded on-disk cache."""
+        now = time.time()
+        entries: list[tuple[float, int, Path]] = []
+        for folder in self.base.iterdir():
+            if not folder.is_dir():
+                continue
+            if folder.name.startswith(".incoming-"):
+                try:
+                    if now - folder.stat().st_mtime > 3600:
+                        shutil.rmtree(folder)
+                except OSError:
+                    pass
+                continue
+            manifest = folder / "manifest.json"
+            try:
+                data = json.loads(manifest.read_text(encoding="utf-8"))
+                age = float(data["created_at"])
+                size = sum(file.stat().st_size for file in folder.rglob("*") if file.is_file())
+            except (OSError, ValueError, KeyError, TypeError):
+                continue
+            if now - age > _TTL_SECONDS:
+                try:
+                    shutil.rmtree(folder)
+                except OSError:
+                    pass
+            else:
+                entries.append((age, size, folder))
+        total = sum(size for _, size, _ in entries)
+        for _, size, folder in sorted(entries):
+            if total <= _MAX_CACHE_BYTES:
+                break
+            try:
+                shutil.rmtree(folder)
+                total -= size
+            except OSError:
+                pass
+
+    def find(self, token: str, session: str) -> Snapshot:
+        """Resolve an opaque token only for the importing browser session."""
+        if not re.fullmatch(r"gh:[0-9a-f]{48}", token):
+            raise GitHubError("Unknown repository snapshot", 404)
+        for folder in self.base.iterdir():
+            manifest = folder / "manifest.json"
+            if not manifest.is_file():
+                continue
+            try:
+                value = json.loads(manifest.read_text(encoding="utf-8"))
+                if (secrets.compare_digest(value["token"], token)
+                        and secrets.compare_digest(value["session"], session)
+                        and time.time() - value["created_at"] <= _TTL_SECONDS
+                        and (folder / "source").is_dir()):
+                    return Snapshot(token, value["owner"], value["repo"], value["commit"],
+                                    value["requested_ref"], folder / "source",
+                                    value["created_at"], value["file_count"])
+            except (OSError, ValueError, KeyError, TypeError):
+                continue
+        raise GitHubError("Unknown or expired repository snapshot", 404)
+
+    def import_repository(self, url: str, ref: str | None, session: str,
+                          refresh: bool = False) -> Snapshot:
+        """Resolve a public ref and atomically publish verified source blobs."""
+        deadline = time.monotonic() + 60
+        owner, repo = parse_url(url)
+        if not re.fullmatch(r"[0-9a-f]{64}", session):
+            raise GitHubError("Invalid import session", 403)
+        self.cleanup()
+        repository = self.client.get(f"/repos/{owner}/{repo}", 100_000)
+        if repository.get("private") is not False or repository.get("visibility", "public") != "public":
+            raise GitHubError("Only public GitHub repositories are supported", 403)
+        requested = ref or repository.get("default_branch")
+        if not isinstance(requested, str) or not requested or len(requested) > 200 or any(
+            c in requested for c in "\r\n?&#\\") or requested.startswith(("/", "-")):
+            raise GitHubError("Invalid branch or commit")
+        encoded = quote(requested, safe="")
+        commit_data = self.client.get(f"/repos/{owner}/{repo}/commits/{encoded}", 500_000)
+        commit = commit_data.get("sha")
+        if not isinstance(commit, str) or not _SHA.fullmatch(commit):
+            raise GitHubError("GitHub returned an invalid commit", 502)
+        commit_body = commit_data.get("commit")
+        tree_body = commit_body.get("tree") if isinstance(commit_body, dict) else None
+        tree_sha = tree_body.get("sha") if isinstance(tree_body, dict) else None
+        if not isinstance(tree_sha, str) or not _SHA.fullmatch(tree_sha):
+            raise GitHubError("GitHub returned an invalid commit tree", 502)
+        tree = self.client.get(f"/repos/{owner}/{repo}/git/trees/{tree_sha}?recursive=1")
+        if tree.get("truncated") is not False:
+            raise GitHubError("Repository tree is incomplete or too large", 413)
+        entries = tree.get("tree")
+        if not isinstance(entries, list) or len(entries) > _MAX_ENTRIES:
+            raise GitHubError("Repository has too many entries", 413)
+        selected: list[tuple[str, str, int]] = []
+        seen: set[str] = set()
+        seen_components: dict[str, str] = {}
+        total = 0
+        for entry in entries:
+            if not isinstance(entry, dict) or not isinstance(entry.get("path"), str):
+                raise GitHubError("Invalid GitHub tree entry", 502)
+            path = entry["path"]
+            safe_path(path)
+            prefix = ""
+            for component in path.split("/"):
+                prefix = f"{prefix}/{component}" if prefix else component
+                old = seen_components.setdefault(prefix.casefold(), prefix)
+                if old != prefix:
+                    raise GitHubError("Repository has case-insensitive path collisions", 422)
+            folded = path.casefold()
+            if folded in seen:
+                raise GitHubError("Repository has case-insensitive path collisions", 422)
+            seen.add(folded)
+            if entry.get("type") != "blob" or entry.get("mode") not in ("100644", "100755"):
+                continue
+            if any(part in DEFAULT_EXCLUDED_DIRS for part in path.split("/")[:-1]):
+                continue
+            if (PurePosixPath(path).suffix.lower() not in SOURCE_EXTENSIONS | ASSET_EXTENSIONS
+                    and PurePosixPath(path).name.lower() not in {"license", "license.md", "license.txt"}):
+                continue
+            size, blob_sha = entry.get("size"), entry.get("sha")
+            if not isinstance(size, int) or size < 0 or size > _MAX_FILE_BYTES:
+                raise GitHubError("Repository file exceeds the size limit", 413)
+            if not isinstance(blob_sha, str) or not _SHA.fullmatch(blob_sha):
+                raise GitHubError("Invalid GitHub blob identity", 502)
+            total += size
+            if total > _MAX_TOTAL_BYTES or len(selected) >= _MAX_FILES:
+                raise GitHubError("Repository exceeds the import budget", 413)
+            selected.append((path, blob_sha.lower(), size))
+        identity = sha256(f"{session}\0{owner.lower()}\0{repo.lower()}\0{commit}\0{requested}".encode()).hexdigest()
+        destination = self.base / identity
+        if destination.exists():
+            for folder in (destination,):
+                manifest = folder / "manifest.json"
+                if manifest.is_file():
+                    value = json.loads(manifest.read_text(encoding="utf-8"))
+                    return self.find(value["token"], session)
+        staging = Path(tempfile.mkdtemp(prefix=".incoming-", dir=self.base))
+        try:
+            root = staging / "source"
+            for path, blob_sha, size in selected:
+                if time.monotonic() > deadline:
+                    raise GitHubError("GitHub import exceeded its time budget", 504)
+                blob = self.client.get(f"/repos/{owner}/{repo}/git/blobs/{blob_sha}",
+                                       2 * _MAX_FILE_BYTES + 4096)
+                if blob.get("encoding") != "base64" or blob.get("sha") != blob_sha:
+                    raise GitHubError("GitHub blob identity mismatch", 502)
+                try:
+                    content = base64.b64decode(blob["content"], validate=False)
+                except (ValueError, TypeError, KeyError):
+                    raise GitHubError("GitHub blob content is invalid", 502) from None
+                actual = sha1(b"blob " + str(len(content)).encode() + b"\0" + content).hexdigest()
+                if len(content) != size or actual != blob_sha:
+                    raise GitHubError("GitHub blob integrity check failed", 502)
+                target = root.joinpath(*path.split("/"))
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes(content)
+            token = "gh:" + secrets.token_hex(24)
+            now = time.time()
+            manifest = {"token": token, "session": session, "owner": owner, "repo": repo,
+                        "commit": commit.lower(), "requested_ref": requested,
+                        "created_at": now, "file_count": len(selected)}
+            (staging / "manifest.json").write_text(json.dumps(manifest, sort_keys=True),
+                                                   encoding="utf-8")
+            try:
+                staging.replace(destination)
+            except FileExistsError:
+                existing = json.loads((destination / "manifest.json").read_text(encoding="utf-8"))
+                return self.find(existing["token"], session)
+            self.cleanup()
+            return Snapshot(token, owner, repo, commit.lower(), requested,
+                            destination / "source", now, len(selected))
+        finally:
+            if staging.exists():
+                shutil.rmtree(staging)

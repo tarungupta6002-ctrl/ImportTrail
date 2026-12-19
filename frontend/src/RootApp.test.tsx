@@ -4,8 +4,8 @@ import { beforeEach, expect, it, vi } from 'vitest';
 import RootApp from './RootApp';
 import { report } from './test/fixture';
 
-const { analyzeRepository } = vi.hoisted(() => ({ analyzeRepository: vi.fn() }));
-vi.mock('./api/client', () => ({ analyzeRepository }));
+const { analyzeRepository, importGitHub } = vi.hoisted(() => ({ analyzeRepository: vi.fn(), importGitHub: vi.fn() }));
+vi.mock('./api/client', () => ({ analyzeRepository, importGitHub }));
 vi.mock('./components/CodebaseChat', () => ({ CodebaseChat: () => <div>Codebase chat</div> }));
 vi.mock('./components/GraphCanvas', () => ({ GraphCanvas: () => <div>Live dependency graph</div> }));
 
@@ -13,6 +13,20 @@ beforeEach(() => {
   window.location.hash = '/home';
   window.localStorage.clear();
   analyzeRepository.mockReset();
+  importGitHub.mockReset();
+});
+
+it('runs the public demo through GitHub import and real analysis APIs', async () => {
+  const snapshot = { repository_id: 'gh:demo', owner: 'sindresorhus', repo: 'js-types',
+    commit: 'b'.repeat(40), requested_ref: 'main', file_count: 3, source_url: 'https://github.com/example' };
+  importGitHub.mockResolvedValue(snapshot);
+  analyzeRepository.mockResolvedValue({ ...report, root: snapshot.repository_id });
+  const user = userEvent.setup();
+  render(<RootApp />);
+  await user.click(screen.getByRole('button', { name: /Try a small public GitHub demo/ }));
+  expect(await screen.findAllByText('Live dependency graph')).toHaveLength(2);
+  expect(importGitHub).toHaveBeenCalledWith('https://github.com/sindresorhus/js-types');
+  expect(analyzeRepository).toHaveBeenCalledWith('gh:demo');
 });
 
 it('separates landing, Studio, documentation, and ML guidance', async () => {

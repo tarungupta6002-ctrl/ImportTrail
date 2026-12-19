@@ -1,6 +1,6 @@
 /** Public pages and local analysis workspace. */
 import { useEffect, useState } from 'react';
-import type { AnalysisResponse } from './api/types';
+import type { AnalysisResponse, GitHubSnapshot } from './api/types';
 import { Brand } from './components/Brand';
 import { LandingPage } from './LandingPage';
 import { StudioPage } from './StudioPage';
@@ -22,6 +22,7 @@ export default function RootApp() {
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [studioPath, setStudioPath] = useState('');
   const [previewReport, setPreviewReport] = useState<AnalysisResponse | null>(null);
+  const [previewGitHub, setPreviewGitHub] = useState<GitHubSnapshot | null>(null);
   const [studioReady, setStudioReady] = useState(false);
   const [studioSession, setStudioSession] = useState(0);
 
@@ -39,8 +40,8 @@ export default function RootApp() {
     window.location.hash = `/${next}`;
     setPage(next);
   }
-  function openStudio(path = '', report: AnalysisResponse | null = null) {
-    setStudioPath(path); setPreviewReport(report); setStudioReady(Boolean(report));
+  function openStudio(path = '', report: AnalysisResponse | null = null, github: GitHubSnapshot | null = null) {
+    setStudioPath(path); setPreviewReport(report); setPreviewGitHub(github); setStudioReady(Boolean(report));
     setStudioSession((previous) => previous + 1); navigate('studio');
   }
   const nav = (['studio', 'docs', 'insights'] as const).map((item) =>
@@ -75,7 +76,7 @@ export default function RootApp() {
           <div className="sidebar-note">Local analysis. Source leaves your machine only with explicit remote AI consent.</div>
         </>}
       </aside>
-      <StudioPage key={studioSession} initialPath={studioPath} initialReport={previewReport}
+      <StudioPage key={studioSession} initialPath={studioPath} initialReport={previewReport} initialGitHub={previewGitHub}
         onReportChange={setStudioReady} />
     </div>}
     {page === 'docs' && <DocsPage onOpenStudio={() => openStudio()} />}

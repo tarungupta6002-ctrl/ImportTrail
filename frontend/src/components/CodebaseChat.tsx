@@ -1,9 +1,10 @@
 /** Repository-scoped search and cited codebase conversation. */
 import { useEffect, useRef, useState } from 'react';
 import { providerStatus, ragAsk, ragIndex, ragSearch, ragStatus } from '../api/client';
-import type { AnswerResponse, ChatProvider, ChatTurn, IndexStatus, SearchResponse } from '../api/types';
+import type { AnswerResponse, ChatProvider, ChatTurn, GitHubSnapshot, IndexStatus, SearchResponse } from '../api/types';
+import { githubSource } from '../api/client';
 
-interface Props { root: string; sourceFiles: string[]; onSelectFile: (path: string) => void }
+interface Props { root: string; sourceFiles: string[]; onSelectFile: (path: string) => void; github?: GitHubSnapshot | null }
 const REMOTE: ChatProvider[] = ['gemini', 'openai', 'groq', 'openrouter'];
 function uniqueCitations(citations: AnswerResponse['citations']) {
   const unique = new Map<string, AnswerResponse['citations'][number]>();
@@ -14,7 +15,7 @@ function uniqueCitations(citations: AnswerResponse['citations']) {
   return [...unique.values()];
 }
 
-export function CodebaseChat({ root, sourceFiles, onSelectFile }: Props) {
+export function CodebaseChat({ root, sourceFiles, onSelectFile, github }: Props) {
   const [status, setStatus] = useState<IndexStatus | null>(null);
   const [providers, setProviders] = useState<Record<ChatProvider, boolean> | null>(null);
   const [provider, setProvider] = useState<ChatProvider>('ollama');
@@ -99,7 +100,9 @@ export function CodebaseChat({ root, sourceFiles, onSelectFile }: Props) {
 
   function citation(path: string, start: number, end: number, label?: string) {
     const text = label ?? `${path}:L${start}${end === start ? '' : `-L${end}`}`;
-    return sourceFiles.includes(path) ?
+    return github && sourceFiles.includes(path) ?
+      <a className="citation-link" href={githubSource(github, path, start, end)} target="_blank" rel="noopener noreferrer">{text} ↗</a> :
+      sourceFiles.includes(path) ?
       <button type="button" className="citation-link" onClick={() => onSelectFile(path)}>{text}</button> :
       <span>{text}</span>;
   }

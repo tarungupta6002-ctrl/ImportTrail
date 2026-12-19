@@ -1,19 +1,24 @@
 /** Repository workspace backed by the existing analysis, impact, and RAG APIs. */
 import { useRef, useState } from 'react';
 import type { FormEvent } from 'react';
-import { analyzeImpact, analyzeRepository } from './api/client';
-import type { AnalysisResponse, ImpactResponse } from './api/types';
+import { analyzeImpact, analyzeRepository, importGitHub, refreshGitHub } from './api/client';
+import type { AnalysisResponse, GitHubSnapshot, ImpactResponse } from './api/types';
 import { DetailsPanel } from './components/DetailsPanel';
 import { DiagnosticsPanel } from './components/DiagnosticsPanel';
 import { GraphCanvas } from './components/GraphCanvas';
 import { ImpactPanel } from './components/ImpactPanel';
 import { CodebaseChat } from './components/CodebaseChat';
 
-export function StudioPage({ initialPath = '', initialReport = null, onReportChange }: {
+export function StudioPage({ initialPath = '', initialReport = null, initialGitHub = null, onReportChange }: {
   initialPath?: string; initialReport?: AnalysisResponse | null;
+  initialGitHub?: GitHubSnapshot | null;
   onReportChange?: (ready: boolean) => void;
 }) {
   const [path, setPath] = useState(initialPath);
+  const [mode, setMode] = useState<'local' | 'github'>(initialGitHub ? 'github' : 'local');
+  const [githubUrl, setGithubUrl] = useState(initialGitHub ? `https://github.com/${initialGitHub.owner}/${initialGitHub.repo}` : '');
+  const [githubRef, setGithubRef] = useState(initialGitHub?.requested_ref ?? '');
+  const [github, setGithub] = useState<GitHubSnapshot | null>(initialGitHub);
   const [report, setReport] = useState<AnalysisResponse | null>(initialReport);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
@@ -54,8 +59,8 @@ export function StudioPage({ initialPath = '', initialReport = null, onReportCha
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!path.trim()) {
-      setError('Enter an absolute repository path.');
+    if (!(mode === 'github' ? githubUrl.trim() : path.trim())) {
+      setError(mode === 'github' ? 'Enter a public GitHub repository URL.' : 'Enter an absolute repository path.');
       return;
     }
     setLoading(true);
@@ -68,7 +73,10 @@ export function StudioPage({ initialPath = '', initialReport = null, onReportCha
     setImpactError(null);
     setImpactLoading(false);
     try {
-      setReport(await analyzeRepository(path.trim()));
+      const snapshot = mode === 'github' ? await importGitHub(githubUrl.trim(), githubRef.trim()) : null;
+      const target = snapshot?.repository_id ?? path.trim();
+      setGithub(snapshot);
+      setReport(await analyzeRepository(target));
       onReportChange?.(true);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Analysis failed.');
@@ -78,10 +86,34 @@ export function StudioPage({ initialPath = '', initialReport = null, onReportCha
     }
   }
 
+  async function refresh() {
+    if (!github) return;
+    setLoading(true); setError(null);
+    try {
+      const snapshot = await refreshGitHub(github.repository_id);
+      setGithub(snapshot);
+      setReport(await analyzeRepository(snapshot.repository_id));
+      setSelectedId(null); setImpact(null);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'GitHub refresh failed.');
+    } finally { setLoading(false); }
+  }
+
+  function switchMode(next: 'local' | 'github') {
+    if (next === mode) return;
+    if (next === 'local' && path.startsWith('gh:')) setPath('');
+    setMode(next); setReport(null); setSelectedId(null); setImpact(null); setError(null);
+    onReportChange?.(false);
+  }
+
   return (
     <main className="studio-main">
+        <div className="repository-modes" role="group" aria-label="Repository source">
+          <button type="button" aria-pressed={mode === 'local'} onClick={() => switchMode('local')}>Local repository</button>
+          <button type="button" aria-pressed={mode === 'github'} onClick={() => switchMode('github')}>GitHub repository</button>
+        </div>
         <form onSubmit={submit} className="studio-repository-bar">
-          <label className="studio-path-label" htmlFor="repository-path">
+          {mode === 'local' ? <label className="studio-path-label" htmlFor="repository-path">
             <span>Repository</span>
             <input
               id="repository-path"
@@ -91,11 +123,23 @@ export function StudioPage({ initialPath = '', initialReport = null, onReportCha
               onChange={(event) => setPath(event.target.value)}
               placeholder="C:\\path\\to\\repository"
             />
-          </label>
+          </label> : <>
+            <label className="studio-path-label" htmlFor="github-url"><span>GitHub URL</span>
+              <input id="github-url" aria-label="Public GitHub repository URL" className="input w-full font-mono"
+                value={githubUrl} onChange={(event) => setGithubUrl(event.target.value)}
+                placeholder="https://github.com/owner/repo" /></label>
+            <label className="studio-ref-label" htmlFor="github-ref">Branch or commit
+              <input id="github-ref" className="input font-mono" value={githubRef}
+                onChange={(event) => setGithubRef(event.target.value)} placeholder="default" /></label>
+          </>}
           <button className="button button-primary" type="submit" disabled={loading}>
             {loading ? 'Analyzing…' : 'Analyze repository'}
           </button>
         </form>
+        {report && github && mode === 'github' && <div className="github-provenance">
+          <a href={github.source_url} target="_blank" rel="noopener noreferrer">{github.owner}/{github.repo} @ {github.commit.slice(0, 12)}</a>
+          <button type="button" onClick={() => void refresh()} disabled={loading}>Refresh branch</button>
+        </div>}
         {loading && <p role="status" className="panel p-5 text-sm">Scanning and analyzing repository…</p>}
         {error && <p role="alert" className="rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-800">{error}</p>}
         {!loading && !error && !report && <div className="panel p-10 text-center text-slate-500">Enter an absolute local path to see its dependency graph.</div>}
@@ -120,6 +164,7 @@ export function StudioPage({ initialPath = '', initialReport = null, onReportCha
                   onClick={() => setInspectorOpen(!inspectorOpen)}>{inspectorOpen ? '›' : '‹'}<span>{inspectorOpen ? 'Inspector' : 'Details'}</span></button>
                 {inspectorOpen && <DetailsPanel
                 report={report}
+                github={github}
                 selectedId={selectedId}
                 onAnalyzeImpact={selectedId && report.files.some((file) => file.path === selectedId) ? runImpact : undefined}
                 impactLoading={impactLoading}
@@ -128,7 +173,7 @@ export function StudioPage({ initialPath = '', initialReport = null, onReportCha
             </section>
           }
           <div id="studio-impact"><ImpactPanel report={impact} loading={impactLoading} error={impactError} /></div>
-          <div id="studio-chat"><CodebaseChat key={report.root} root={report.root}
+          <div id="studio-chat"><CodebaseChat key={report.root} root={report.root} github={github}
             sourceFiles={report.files.map((file) => file.path)} onSelectFile={selectNode} /></div>
           <div id="studio-diagnostics"><DiagnosticsPanel report={report} /></div>
         </>}

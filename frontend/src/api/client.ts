@@ -1,9 +1,22 @@
 /** Fetch real analysis data from the local FastAPI backend. */
-import type { AnalysisResponse, AnswerResponse, ChatProvider, ChatTurn,
+import type { AnalysisResponse, AnswerResponse, ChatProvider, ChatTurn, GitHubSnapshot,
   ImpactResponse, IndexStatus, SearchResponse } from './types';
 
 export async function analyzeRepository(path: string, signal?: AbortSignal): Promise<AnalysisResponse> {
   return postJson('/api/analyze', { path }, signal);
+}
+
+export function importGitHub(url: string, ref?: string): Promise<GitHubSnapshot> {
+  return postJson('/api/github/import', { url, ref: ref || null });
+}
+
+export function refreshGitHub(repositoryId: string): Promise<GitHubSnapshot> {
+  return postJson('/api/github/refresh', { repository_id: repositoryId });
+}
+
+export function githubSource(snapshot: GitHubSnapshot, path: string, line?: number, endLine?: number): string {
+  const encoded = path.split('/').map(encodeURIComponent).join('/');
+  return `https://github.com/${encodeURIComponent(snapshot.owner)}/${encodeURIComponent(snapshot.repo)}/blob/${snapshot.commit}/${encoded}${line ? `#L${line}${endLine && endLine > line ? `-L${endLine}` : ''}` : ''}`;
 }
 
 /** Request potential static impact for a root-relative source file. */

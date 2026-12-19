@@ -4,10 +4,11 @@ import { beforeEach, expect, it, vi } from 'vitest';
 import { StudioPage as App } from './StudioPage';
 import { impactReport, report } from './test/fixture';
 
-const { analyzeRepository, analyzeImpact } = vi.hoisted(() => ({
-  analyzeRepository: vi.fn(), analyzeImpact: vi.fn(),
+const { analyzeRepository, analyzeImpact, importGitHub, refreshGitHub } = vi.hoisted(() => ({
+  analyzeRepository: vi.fn(), analyzeImpact: vi.fn(), importGitHub: vi.fn(), refreshGitHub: vi.fn(),
 }));
-vi.mock('./api/client', () => ({ analyzeRepository, analyzeImpact }));
+vi.mock('./api/client', () => ({ analyzeRepository, analyzeImpact, importGitHub, refreshGitHub,
+  githubSource: (_snapshot: object, path: string) => `https://github.com/example/demo/blob/${'b'.repeat(40)}/${path}` }));
 vi.mock('./components/CodebaseChat', () => ({ CodebaseChat: () => <div>Codebase chat</div> }));
 vi.mock('./components/GraphCanvas', () => ({
   GraphCanvas: ({ onSelect }: { onSelect: (id: string) => void }) =>
@@ -15,7 +16,25 @@ vi.mock('./components/GraphCanvas', () => ({
       <button onClick={() => onSelect('package:react')}>Select package</button></>,
 }));
 
-beforeEach(() => { analyzeRepository.mockReset(); analyzeImpact.mockReset(); });
+beforeEach(() => { analyzeRepository.mockReset(); analyzeImpact.mockReset(); importGitHub.mockReset(); refreshGitHub.mockReset(); });
+
+it('imports a public GitHub snapshot and opens commit-pinned source details', async () => {
+  const snapshot = { repository_id: 'gh:test', owner: 'example', repo: 'demo',
+    commit: 'b'.repeat(40), requested_ref: 'main', file_count: 2,
+    source_url: `https://github.com/example/demo/tree/${'b'.repeat(40)}` };
+  importGitHub.mockResolvedValue(snapshot);
+  analyzeRepository.mockResolvedValue({ ...report, root: snapshot.repository_id });
+  const user = userEvent.setup();
+  render(<App />);
+  await user.click(screen.getByRole('button', { name: 'GitHub repository' }));
+  await user.type(screen.getByLabelText('Public GitHub repository URL'), 'https://github.com/example/demo');
+  await user.click(screen.getByRole('button', { name: 'Analyze repository' }));
+  expect(await screen.findByText('Select a.ts')).toBeInTheDocument();
+  expect(analyzeRepository).toHaveBeenCalledWith('gh:test');
+  await user.click(screen.getByText('Select a.ts'));
+  expect(screen.getByRole('link', { name: /View at analyzed commit/ })).toHaveAttribute('href',
+    `https://github.com/example/demo/blob/${'b'.repeat(40)}/a.ts`);
+});
 
 it('loads a repository, shows its findings, and selects a file', async () => {
   analyzeRepository.mockResolvedValue(report);

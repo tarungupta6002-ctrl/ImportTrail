@@ -3,25 +3,82 @@
 import os
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request, Response
 from starlette.concurrency import run_in_threadpool
 
 from importtrail.analysis import analyze_repository
 from importtrail.api.graph_view import graph_payload
-from importtrail.api.schemas import (AnalyzeRequest, AnalyzeResponse, ImpactRequest,
+from importtrail.api.schemas import (AnalyzeRequest, AnalyzeResponse, GitHubImportRequest,
+                                     GitHubRefreshRequest, ImpactRequest,
                                      ImpactResponse, RAGChatRequest, RAGRepositoryRequest,
                                      RAGSearchRequest)
 from importtrail.impact import UnscannedFileError, analyze_impact
+from importtrail.github import GitHubError, SnapshotStore
+import secrets
 from importtrail.rag.qa import ConversationTurn
 from importtrail.rag.service import (answer_codebase, chat_provider, embedding_model,
                                       index_codebase, index_status, provider_status,
                                       search_codebase)
 
 app = FastAPI(title="ImportTrail", version="0.4.0")
+_snapshots = SnapshotStore()
 
 
-def _validate_root(value: str) -> Path:
+def _hosted() -> bool:
+    return os.environ.get("IMPORTTRAIL_HOSTED") == "1"
+
+
+def _session(request: Request) -> str:
+    value = request.cookies.get("it_session", "")
+    return value if len(value) == 64 and all(c in "0123456789abcdef" for c in value) else ""
+
+
+@app.post("/api/github/import")
+async def github_import(payload: GitHubImportRequest, request: Request,
+                        response: Response) -> dict[str, object]:
+    """Import a public commit as a bounded, session-owned snapshot."""
+    session = _session(request) or secrets.token_hex(32)
+    try:
+        snapshot = await run_in_threadpool(_snapshots.import_repository,
+                                           payload.url, payload.ref, session, payload.refresh)
+    except GitHubError as error:
+        raise HTTPException(status_code=error.status, detail=str(error)) from error
+    response.set_cookie("it_session", session, httponly=True, samesite="strict",
+                        secure=_hosted(), max_age=7 * 24 * 3600)
+    return snapshot.to_dict()
+
+
+@app.post("/api/github/refresh")
+async def github_refresh(payload: GitHubRefreshRequest, request: Request) -> dict[str, object]:
+    """Resolve the original ref again without trusting a client cache path."""
+    try:
+        snapshot = _snapshots.find(payload.repository_id, _session(request))
+        return (await run_in_threadpool(
+            _snapshots.import_repository,
+            f"https://github.com/{snapshot.owner}/{snapshot.repo}",
+            snapshot.requested_ref, _session(request), True)).to_dict()
+    except GitHubError as error:
+        raise HTTPException(status_code=error.status, detail=str(error)) from error
+
+
+@app.get("/api/github/repositories/{repository_id}")
+async def github_repository(repository_id: str, request: Request) -> dict[str, object]:
+    """Return commit provenance to the session that imported it."""
+    try:
+        return _snapshots.find(repository_id, _session(request)).to_dict()
+    except GitHubError as error:
+        raise HTTPException(status_code=error.status, detail=str(error)) from error
+
+
+def _validate_root(value: str, request: Request) -> Path:
     """Resolve an absolute path and reject missing or inaccessible roots."""
+    if value.startswith("gh:"):
+        try:
+            return _snapshots.find(value, _session(request)).root
+        except GitHubError as error:
+            raise HTTPException(status_code=error.status, detail=str(error)) from error
+    if _hosted():
+        raise HTTPException(status_code=403, detail="Local repository paths are disabled in hosted mode")
     path = Path(value).expanduser()
     if not path.is_absolute():
         raise HTTPException(status_code=422, detail="Repository path must be absolute")
@@ -37,26 +94,29 @@ def _validate_root(value: str) -> Path:
 
 
 @app.post("/api/analyze", response_model=AnalyzeResponse)
-async def analyze(request: AnalyzeRequest) -> AnalyzeResponse:
+async def analyze(request: AnalyzeRequest, http_request: Request) -> AnalyzeResponse:
     """Analyze a local repository and return actual core graph data."""
-    root = _validate_root(request.path)
+    root = _validate_root(request.path, http_request)
     try:
         result = await run_in_threadpool(analyze_repository, root, request.exclude)
         payload = result.to_dict()
         payload.update(graph_payload(result))
-        payload["root"] = str(root)
+        payload["root"] = request.path if request.path.startswith("gh:") else str(root)
         return AnalyzeResponse.model_validate(payload)
     except (OSError, ValueError) as error:
         raise HTTPException(status_code=422, detail=f"Unable to analyze repository: {error}") from error
 
 
 @app.post("/api/impact", response_model=ImpactResponse)
-async def impact(request: ImpactRequest) -> ImpactResponse:
+async def impact(request: ImpactRequest, http_request: Request) -> ImpactResponse:
     """Return potential static dependents of a scanned source file."""
-    root = _validate_root(request.path)
+    root = _validate_root(request.path, http_request)
     try:
         result = await run_in_threadpool(analyze_impact, root, request.file, request.exclude)
-        return ImpactResponse.model_validate(result.to_dict())
+        payload = result.to_dict()
+        if request.path.startswith("gh:"):
+            payload["root"] = request.path
+        return ImpactResponse.model_validate(payload)
     except UnscannedFileError as error:
         raise HTTPException(status_code=404, detail=str(error)) from error
     except (OSError, ValueError) as error:
@@ -76,9 +136,9 @@ async def rag_providers() -> dict[str, bool]:
 
 
 @app.post("/api/rag/status")
-async def rag_status(request: RAGRepositoryRequest) -> dict[str, object]:
+async def rag_status(request: RAGRepositoryRequest, http_request: Request) -> dict[str, object]:
     """Check whether a repository has a compatible local index."""
-    root = _validate_root(request.path)
+    root = _validate_root(request.path, http_request)
     try:
         return await run_in_threadpool(index_status, root,
                                        embedding_model(request.embedding_model,
@@ -88,9 +148,9 @@ async def rag_status(request: RAGRepositoryRequest) -> dict[str, object]:
 
 
 @app.post("/api/rag/index")
-async def rag_index(request: RAGRepositoryRequest) -> dict[str, object]:
+async def rag_index(request: RAGRepositoryRequest, http_request: Request) -> dict[str, object]:
     """Index current repository files without downloading a model."""
-    root = _validate_root(request.path)
+    root = _validate_root(request.path, http_request)
     try:
         report = await run_in_threadpool(index_codebase, root,
                                          embedding_model(request.embedding_model,
@@ -101,9 +161,9 @@ async def rag_index(request: RAGRepositoryRequest) -> dict[str, object]:
 
 
 @app.post("/api/rag/search")
-async def rag_search(request: RAGSearchRequest) -> dict[str, object]:
+async def rag_search(request: RAGSearchRequest, http_request: Request) -> dict[str, object]:
     """Search actual stored chunks with optional dependency context."""
-    root = _validate_root(request.path)
+    root = _validate_root(request.path, http_request)
     try:
         provider = embedding_model(request.embedding_model, request.embedding_revision)
         status = await run_in_threadpool(index_status, root, provider)
@@ -119,9 +179,9 @@ async def rag_search(request: RAGSearchRequest) -> dict[str, object]:
 
 
 @app.post("/api/rag/chat")
-async def rag_chat(request: RAGChatRequest) -> dict[str, object]:
+async def rag_chat(request: RAGChatRequest, http_request: Request) -> dict[str, object]:
     """Ask over retrieved evidence; remote source sharing is opt-in."""
-    root = _validate_root(request.path)
+    root = _validate_root(request.path, http_request)
     try:
         provider = embedding_model(request.embedding_model, request.embedding_revision)
         status = await run_in_threadpool(index_status, root, provider)

@@ -12,6 +12,20 @@ class AnalyzeRequest(BaseModel):
     exclude: list[str] = Field(default_factory=list)
 
 
+class GitHubImportRequest(BaseModel):
+    """A public GitHub repository and an optional branch or full commit."""
+
+    url: str = Field(min_length=1, max_length=300)
+    ref: str | None = Field(default=None, max_length=200)
+    refresh: bool = False
+
+
+class GitHubRefreshRequest(BaseModel):
+    """Refresh the branch originally used for a snapshot."""
+
+    repository_id: str = Field(min_length=1)
+
+
 class ImportData(BaseModel):
     """A source import occurrence and its resolution."""
 

@@ -5,7 +5,7 @@ import { CodebaseChat } from './CodebaseChat';
 
 const api = vi.hoisted(() => ({
   ragStatus: vi.fn(), providerStatus: vi.fn(), ragIndex: vi.fn(),
-  ragSearch: vi.fn(), ragAsk: vi.fn(),
+  ragSearch: vi.fn(), ragAsk: vi.fn(), githubSource: vi.fn(),
 }));
 vi.mock('../api/client', () => api);
 const ROOT = String.raw`C:\repo`;
@@ -26,6 +26,21 @@ beforeEach(() => {
     citations: [{ id: 'E1', path: 'a.ts', start_line: 1, end_line: 2, chunk_id: 'one',
       reason: 'graph_context', graph_evidence: [] }], provider: 'ollama', model: 'local',
     retrieval: 'graph', evidence_count: 1, stale_files: [], message: null });
+  api.githubSource.mockImplementation((_snapshot, path, start, end) =>
+    `https://github.com/example/demo/blob/${'b'.repeat(40)}/${path}#L${start}-L${end}`);
+});
+
+it('links GitHub citations to the selected commit and line range', async () => {
+  const user = userEvent.setup();
+  render(<CodebaseChat root="gh:demo" sourceFiles={['a.ts']} onSelectFile={vi.fn()}
+    github={{ repository_id: 'gh:demo', owner: 'example', repo: 'demo', commit: 'b'.repeat(40),
+      requested_ref: 'main', file_count: 1, source_url: 'https://github.com/example/demo' }} />);
+  await screen.findByText(/1 indexed files/);
+  await user.type(screen.getByLabelText('Chat model'), 'local');
+  await user.type(screen.getByLabelText('Codebase question'), 'main');
+  await user.click(screen.getByRole('button', { name: 'Ask' }));
+  expect(await screen.findByRole('link', { name: 'E1 ↗' })).toHaveAttribute('href',
+    `https://github.com/example/demo/blob/${'b'.repeat(40)}/a.ts#L1-L2`);
 });
 
 it('searches real returned chunks and opens source details', async () => {

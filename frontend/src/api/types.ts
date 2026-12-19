@@ -67,6 +67,16 @@ export interface AnalysisResponse {
   cycles_truncated: boolean;
 }
 
+export interface GitHubSnapshot {
+  repository_id: string;
+  owner: string;
+  repo: string;
+  commit: string;
+  requested_ref: string;
+  file_count: number;
+  source_url: string;
+}
+
 /** One affected source file reached by reverse dependency traversal. */
 export interface AffectedFileData {
   path: string;

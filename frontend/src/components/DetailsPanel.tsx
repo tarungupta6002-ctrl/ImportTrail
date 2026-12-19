@@ -1,14 +1,16 @@
 /** Details for a selected file or external package. */
-import type { AnalysisResponse } from '../api/types';
+import type { AnalysisResponse, GitHubSnapshot } from '../api/types';
+import { githubSource } from '../api/client';
 
 interface Props {
   report: AnalysisResponse;
   selectedId: string | null;
   onAnalyzeImpact?: () => void;
   impactLoading?: boolean;
+  github?: GitHubSnapshot | null;
 }
 
-export function DetailsPanel({ report, selectedId, onAnalyzeImpact, impactLoading = false }: Props) {
+export function DetailsPanel({ report, selectedId, onAnalyzeImpact, impactLoading = false, github }: Props) {
   if (!selectedId) return <aside className="panel p-5 text-slate-500">Select a node to inspect its dependencies.</aside>;
   const node = report.nodes.find((item) => item.id === selectedId);
   if (!node) return null;
@@ -38,6 +40,7 @@ export function DetailsPanel({ report, selectedId, onAnalyzeImpact, impactLoadin
     <aside className="panel max-h-full overflow-auto p-5" aria-label="Node details">
       <p className="eyebrow">Source file</p>
       <h2 className="break-all text-lg font-semibold">{file.path}</h2>
+      {github && <a className="github-source-link" href={githubSource(github, file.path)} target="_blank" rel="noopener noreferrer">View at analyzed commit ↗</a>}
       {onAnalyzeImpact && <button
         type="button"
         onClick={onAnalyzeImpact}
