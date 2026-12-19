@@ -98,3 +98,19 @@ it('ignores a stale initial status response after a model operation completes', 
   expect(screen.getByLabelText('ML revision')).toHaveValue('rev-2');
   expect(screen.getByText(/5 indexed files/)).toBeInTheDocument();
 });
+
+it('still accepts initial status if an earlier manual status check fails', async () => {
+  let resolveInitial!: (value: typeof status) => void;
+  api.mlStatus
+    .mockReturnValueOnce(new Promise((resolve) => { resolveInitial = resolve; }))
+    .mockRejectedValueOnce(new Error('Check failed'));
+  const user = userEvent.setup();
+  render(<MLDashboard root={String.raw`C:\repo`} onSelectFile={vi.fn()} />);
+
+  await user.click(screen.getByRole('button', { name: 'Check model' }));
+  expect(await screen.findByRole('alert')).toHaveTextContent('Check failed');
+
+  resolveInitial(status);
+  expect(await screen.findByText(/2 indexed files/)).toBeInTheDocument();
+  expect(screen.getByLabelText('ML model')).toHaveValue('fixture-code');
+});

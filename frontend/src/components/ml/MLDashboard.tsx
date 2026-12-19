@@ -48,12 +48,15 @@ export function MLDashboard({ root, github, onSelectFile }: Props) {
 
   async function run(action: 'status' | 'index' | View) {
     setBusy(true); setError(null);
-    if (action === 'status' || action === 'index') statusVersion.current += 1;
     try {
       if (action === 'status') {
-        setStatus(await mlStatus(root, model, revision));
+        const nextStatus = await mlStatus(root, model, revision);
+        statusVersion.current += 1;
+        setStatus(nextStatus);
       } else if (action === 'index') {
-        setStatus(await mlIndex(root, model, revision));
+        const nextStatus = await mlIndex(root, model, revision);
+        statusVersion.current += 1;
+        setStatus(nextStatus);
         setSearch(null); setSimilar(null); setClusters(null);
       } else if (action === 'search') {
         setSearch(await mlSearch(root, query.trim(), model, revision));

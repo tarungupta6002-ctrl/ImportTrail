@@ -10,10 +10,12 @@ import { ImpactPanel } from './components/ImpactPanel';
 import { CodebaseChat } from './components/CodebaseChat';
 import { MLDashboard } from './components/ml/MLDashboard';
 
-export function StudioPage({ initialPath = '', initialReport = null, initialGitHub = null, onReportChange }: {
+export function StudioPage({ initialPath = '', initialReport = null, initialGitHub = null, onReportChange,
+  onWorkspaceChange }: {
   initialPath?: string; initialReport?: AnalysisResponse | null;
   initialGitHub?: GitHubSnapshot | null;
   onReportChange?: (ready: boolean) => void;
+  onWorkspaceChange?: (state: { path: string; report: AnalysisResponse | null; github: GitHubSnapshot | null }) => void;
 }) {
   const [path, setPath] = useState(initialPath);
   const [mode, setMode] = useState<'local' | 'github'>(initialGitHub ? 'github' : 'local');
@@ -68,6 +70,7 @@ export function StudioPage({ initialPath = '', initialReport = null, initialGitH
     setError(null);
     setReport(null);
     onReportChange?.(false);
+    onWorkspaceChange?.({ path, report: null, github: null });
     setSelectedId(null);
     impactRequestId.current += 1;
     setImpact(null);
@@ -76,9 +79,11 @@ export function StudioPage({ initialPath = '', initialReport = null, initialGitH
     try {
       const snapshot = mode === 'github' ? await importGitHub(githubUrl.trim(), githubRef.trim()) : null;
       const target = snapshot?.repository_id ?? path.trim();
+      const nextReport = await analyzeRepository(target);
       setGithub(snapshot);
-      setReport(await analyzeRepository(target));
+      setReport(nextReport);
       onReportChange?.(true);
+      onWorkspaceChange?.({ path: target, report: nextReport, github: snapshot });
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Analysis failed.');
       onReportChange?.(false);
@@ -101,6 +106,7 @@ export function StudioPage({ initialPath = '', initialReport = null, initialGitH
       setGithub(snapshot);
       setReport(nextReport);
       setSelectedId(null);
+      onWorkspaceChange?.({ path: snapshot.repository_id, report: nextReport, github: snapshot });
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'GitHub refresh failed.');
     } finally { setLoading(false); }
@@ -108,9 +114,11 @@ export function StudioPage({ initialPath = '', initialReport = null, initialGitH
 
   function switchMode(next: 'local' | 'github') {
     if (loading || next === mode) return;
-    if (next === 'local' && path.startsWith('gh:')) setPath('');
+    const nextPath = next === 'local' && path.startsWith('gh:') ? '' : path;
+    if (nextPath !== path) setPath(nextPath);
     setMode(next); setReport(null); setSelectedId(null); setImpact(null); setError(null);
     onReportChange?.(false);
+    onWorkspaceChange?.({ path: nextPath, report: null, github: null });
   }
 
   return (

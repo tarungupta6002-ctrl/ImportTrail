@@ -90,3 +90,36 @@ it('collapses Studio navigation without hiding the workspace', async () => {
   expect(screen.getByRole('button', { name: 'Expand sidebar' })).toBeInTheDocument();
   expect(screen.getByLabelText('Local repository path')).toBeInTheDocument();
 });
+
+it('preserves initial and re-analyzed Studio state across Documentation navigation', async () => {
+  const firstReport = { ...report, root: 'C:\\first', diagnostics: [] };
+  const secondReport = { ...report, root: 'C:\\second', files: [report.files[0]], edges: [], cycles: [] };
+  analyzeRepository
+    .mockResolvedValueOnce(firstReport)
+    .mockResolvedValueOnce(secondReport);
+  const user = userEvent.setup();
+  render(<RootApp />);
+
+  await user.click(screen.getByRole('button', { name: 'Open Studio ↗' }));
+  const input = screen.getByLabelText('Local repository path');
+  await user.type(input, 'C:\\first');
+  await user.click(screen.getByRole('button', { name: 'Analyze repository' }));
+  expect(await screen.findByText('Live dependency graph')).toBeInTheDocument();
+
+  await user.click(screen.getByRole('button', { name: 'Documentation' }));
+  await user.click(screen.getByRole('button', { name: 'Studio' }));
+  expect(screen.getByLabelText('Local repository path')).toHaveValue('C:\\first');
+  expect(screen.getByText('Live dependency graph')).toBeInTheDocument();
+
+  const reloadedInput = screen.getByLabelText('Local repository path');
+  await user.clear(reloadedInput);
+  await user.type(reloadedInput, 'C:\\second');
+  await user.click(screen.getByRole('button', { name: 'Analyze repository' }));
+  expect(await screen.findByText('Live dependency graph')).toBeInTheDocument();
+
+  await user.click(screen.getByRole('button', { name: 'Documentation' }));
+  await user.click(screen.getByRole('button', { name: 'Studio' }));
+  expect(screen.getByLabelText('Local repository path')).toHaveValue('C:\\second');
+  expect(screen.getByText('Live dependency graph')).toBeInTheDocument();
+  expect(screen.getByRole('link', { name: /Change impact/ })).toBeInTheDocument();
+});

@@ -234,7 +234,7 @@ class SnapshotStore:
                 except OSError:
                     pass
 
-    def find(self, token: str, session: str) -> Snapshot:
+    def _find_unlocked(self, token: str, session: str) -> Snapshot:
         """Resolve an opaque token only for the importing browser session."""
         if not re.fullmatch(r"gh:[0-9a-f]{48}", token):
             raise GitHubError("Unknown repository snapshot", 404)
@@ -254,6 +254,28 @@ class SnapshotStore:
             except (OSError, ValueError, KeyError, TypeError):
                 continue
         raise GitHubError("Unknown or expired repository snapshot", 404)
+
+    def find(self, token: str, session: str) -> Snapshot:
+        """Resolve an opaque token only for the importing browser session."""
+        with self._lock:
+            return self._find_unlocked(token, session)
+
+    @contextmanager
+    def hold_snapshot(self, token: str, session: str) -> Iterator[Snapshot]:
+        """Atomically resolve a snapshot token and pin it against cleanup."""
+        with self._lock:
+            snapshot = self._find_unlocked(token, session)
+            folder = snapshot.root.parent.resolve()
+            self._active[folder] = self._active.get(folder, 0) + 1
+        try:
+            yield snapshot
+        finally:
+            with self._lock:
+                remaining = self._active.get(folder, 1) - 1
+                if remaining <= 0:
+                    self._active.pop(folder, None)
+                else:
+                    self._active[folder] = remaining
 
     def import_repository(self, url: str, ref: str | None, session: str,
                           refresh: bool = False) -> Snapshot:

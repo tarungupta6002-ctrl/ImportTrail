@@ -46,6 +46,12 @@ export default function RootApp() {
     setStudioPath(path); setPreviewReport(report); setPreviewGitHub(github); setStudioReady(Boolean(report));
     setStudioSession((previous) => previous + 1); navigate('studio');
   }
+  function updateStudioWorkspace(state: {
+    path: string; report: AnalysisResponse | null; github: GitHubSnapshot | null;
+  }) {
+    setStudioPath(state.path); setPreviewReport(state.report); setPreviewGitHub(state.github);
+    setStudioReady(Boolean(state.report));
+  }
   const nav = (['studio', 'docs', 'insights'] as const).map((item) =>
     <button key={item} type="button" className={page === item ? 'nav-link active' : 'nav-link'}
       aria-current={page === item ? 'page' : undefined}
@@ -80,7 +86,7 @@ export default function RootApp() {
         </>}
       </aside>
       <StudioPage key={studioSession} initialPath={studioPath} initialReport={previewReport} initialGitHub={previewGitHub}
-        onReportChange={setStudioReady} />
+        onReportChange={setStudioReady} onWorkspaceChange={updateStudioWorkspace} />
     </div>}
     {page === 'docs' && <DocsPage onOpenStudio={() => openStudio()} />}
     {page === 'insights' && <InsightsPage onOpenStudio={() => openStudio()} />}

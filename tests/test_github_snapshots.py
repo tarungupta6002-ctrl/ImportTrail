@@ -149,6 +149,23 @@ def test_import_conflict_handles_enotempty_and_cleans_staging(
     assert not any(tmp_path.glob(".incoming-*"))
 
 
+def test_hold_snapshot_pins_resolved_snapshot_against_cleanup(tmp_path: Path) -> None:
+    import json
+    client = FixtureClient({"src/a.ts": b"export const value = 1;\n"})
+    store = SnapshotStore(tmp_path, client)  # type: ignore[arg-type]
+    snapshot = store.import_repository("https://github.com/example/demo", None, SESSION)
+    with store.hold_snapshot(snapshot.token, SESSION) as held:
+        assert held.root == snapshot.root
+        manifest = snapshot.root.parent / "manifest.json"
+        data = json.loads(manifest.read_text(encoding="utf-8"))
+        data["created_at"] = time.time() - 8 * 86400
+        manifest.write_text(json.dumps(data), encoding="utf-8")
+        store.cleanup()
+        assert snapshot.root.is_dir()
+    store.cleanup()
+    assert not snapshot.root.exists()
+
+
 def test_api_session_isolation_and_hosted_local_path_block(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     import importlib
     api = importlib.import_module("importtrail.api.app")

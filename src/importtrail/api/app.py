@@ -100,12 +100,14 @@ def _validate_root(value: str, request: Request) -> Path:
 @contextmanager
 def _hold_root(value: str, request: Request) -> Iterator[Path]:
     """Validate a root and protect GitHub snapshots from eviction while in use."""
-    root = _validate_root(value, request)
     if value.startswith("gh:"):
-        with _snapshots.hold(root):
-            yield root
+        try:
+            with _snapshots.hold_snapshot(value, _session(request)) as snapshot:
+                yield snapshot.root
+        except GitHubError as error:
+            raise HTTPException(status_code=error.status, detail=str(error)) from error
     else:
-        yield root
+        yield _validate_root(value, request)
 
 
 @app.post("/api/analyze", response_model=AnalyzeResponse)
