@@ -52,4 +52,37 @@ describe('API graph mapping', () => {
     expect(disconnected.nodes.find((node) => node.id === 'orphan.ts')?.className).toContain('muted-node');
     expect(disconnected.edges.every((edge) => edge.type === 'smoothstep')).toBe(true);
   });
+
+  it('keeps transitive impact nodes and edges unmuted when source file is selected', () => {
+    const chainReport = {
+      ...report,
+      nodes: [
+        { id: 'a.ts', label: 'a.ts', kind: 'file' as const },
+        { id: 'b.ts', label: 'b.ts', kind: 'file' as const },
+        { id: 'c.ts', label: 'c.ts', kind: 'file' as const },
+        { id: 'd.ts', label: 'd.ts', kind: 'file' as const },
+      ],
+      edges: [
+        { source: 'b.ts', target: 'a.ts', occurrences: [] },
+        { source: 'c.ts', target: 'b.ts', occurrences: [] },
+        { source: 'd.ts', target: 'c.ts', occurrences: [] },
+      ],
+      cycles: [],
+    };
+    const chainImpact = {
+      ...impactReport,
+      changed_file: 'a.ts',
+      affected_files: [
+        { path: 'b.ts', distance: 1, chain: ['a.ts', 'b.ts'] },
+        { path: 'c.ts', distance: 2, chain: ['a.ts', 'b.ts', 'c.ts'] },
+      ],
+    };
+    const flow = toFlow(chainReport, { selectedId: 'a.ts', impact: chainImpact });
+    expect(flow.nodes.find((node) => node.id === 'c.ts')?.className).toContain('impact-node');
+    expect(flow.nodes.find((node) => node.id === 'c.ts')?.className).not.toContain('muted-node');
+    expect(flow.nodes.find((node) => node.id === 'd.ts')?.className).toContain('muted-node');
+    expect(flow.edges.find((edge) => edge.source === 'c.ts' && edge.target === 'b.ts')?.className).toBe('impact-edge');
+    expect(flow.edges.find((edge) => edge.source === 'c.ts' && edge.target === 'b.ts')?.style?.opacity).toBe(1);
+    expect(flow.edges.find((edge) => edge.source === 'd.ts' && edge.target === 'c.ts')?.style?.opacity).toBe(0.22);
+  });
 });

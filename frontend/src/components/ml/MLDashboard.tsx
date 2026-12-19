@@ -1,5 +1,5 @@
 /** Four repository-scoped ML views over real indexed chunks and measured metrics. */
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { githubSource, mlAnomalies, mlClusters, mlIndex, mlSearch, mlSimilar, mlStatus } from '../../api/client';
 import type { GitHubSnapshot, MLAnomalyResult, MLChunk, MLClusterResult, MLSearchResult,
@@ -29,19 +29,26 @@ export function MLDashboard({ root, github, onSelectFile }: Props) {
   const [anomalies, setAnomalies] = useState<MLAnomalyResult | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const statusVersion = useRef(0);
 
   useEffect(() => {
     let active = true;
+    const version = statusVersion.current;
     void mlStatus(root).then((result) => {
-      if (active) { setStatus(result); setModel(result.model); setRevision(result.revision); }
+      if (active && version === statusVersion.current) {
+        setStatus(result); setModel(result.model); setRevision(result.revision);
+      }
     }).catch((cause: unknown) => {
-      if (active) setError(cause instanceof Error ? cause.message : 'ML status unavailable.');
+      if (active && version === statusVersion.current) {
+        setError(cause instanceof Error ? cause.message : 'ML status unavailable.');
+      }
     });
     return () => { active = false; };
   }, [root]);
 
   async function run(action: 'status' | 'index' | View) {
     setBusy(true); setError(null);
+    if (action === 'status' || action === 'index') statusVersion.current += 1;
     try {
       if (action === 'status') {
         setStatus(await mlStatus(root, model, revision));

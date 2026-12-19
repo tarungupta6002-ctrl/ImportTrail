@@ -66,8 +66,10 @@ it('shows loading while analysis is in progress', async () => {
   await user.type(screen.getByLabelText('Local repository path'), 'C:\\bad');
   await user.click(screen.getByRole('button', { name: 'Analyze repository' }));
   expect(screen.getByRole('status')).toHaveTextContent('Scanning and analyzing');
+  expect(screen.getByRole('button', { name: 'GitHub repository' })).toBeDisabled();
   resolve(report);
   expect(await screen.findByText('Select a.ts')).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'GitHub repository' })).toBeEnabled();
 });
 
 it('asks for a path before contacting the backend', async () => {
@@ -93,4 +95,58 @@ it('analyzes impact only for a selected source file', async () => {
 
   expect(analyzeImpact).toHaveBeenCalledWith('C:\\sample', 'a.ts');
   expect(await screen.findByText('a.ts → b.ts')).toBeInTheDocument();
+});
+
+it('invalidates pending impact requests when refreshing a GitHub snapshot', async () => {
+  const snapshot = { repository_id: 'gh:test', owner: 'example', repo: 'demo',
+    commit: 'b'.repeat(40), requested_ref: 'main', file_count: 2,
+    source_url: `https://github.com/example/demo/tree/${'b'.repeat(40)}` };
+  const refreshedSnapshot = { ...snapshot, commit: 'c'.repeat(40) };
+  let resolveImpact!: (value: typeof impactReport) => void;
+  importGitHub.mockResolvedValue(snapshot);
+  refreshGitHub.mockResolvedValue(refreshedSnapshot);
+  analyzeRepository.mockResolvedValue({ ...report, root: snapshot.repository_id });
+  analyzeImpact.mockReturnValue(new Promise((resolve) => { resolveImpact = resolve; }));
+  const user = userEvent.setup();
+  render(<App />);
+
+  await user.click(screen.getByRole('button', { name: 'GitHub repository' }));
+  await user.type(screen.getByLabelText('Public GitHub repository URL'), 'https://github.com/example/demo');
+  await user.click(screen.getByRole('button', { name: 'Analyze repository' }));
+  await user.click(await screen.findByText('Select a.ts'));
+  await user.click(screen.getByRole('button', { name: 'Analyze Impact' }));
+  expect(screen.getByText('Analyzing impact…')).toBeInTheDocument();
+
+  await user.click(screen.getByRole('button', { name: 'Refresh branch' }));
+  expect(await screen.findByText(`example/demo @ ${'c'.repeat(12)}`)).toBeInTheDocument();
+  expect(screen.queryByText('Analyzing impact…')).not.toBeInTheDocument();
+
+  resolveImpact(impactReport);
+  await Promise.resolve();
+  expect(screen.queryByText('a.ts → b.ts')).not.toBeInTheDocument();
+});
+
+it('keeps previous snapshot and report if analysis fails during GitHub refresh', async () => {
+  const snapshot = { repository_id: 'gh:test', owner: 'example', repo: 'demo',
+    commit: 'b'.repeat(40), requested_ref: 'main', file_count: 2,
+    source_url: `https://github.com/example/demo/tree/${'b'.repeat(40)}` };
+  const refreshedSnapshot = { ...snapshot, commit: 'c'.repeat(40) };
+  importGitHub.mockResolvedValue(snapshot);
+  refreshGitHub.mockResolvedValue(refreshedSnapshot);
+  analyzeRepository
+    .mockResolvedValueOnce({ ...report, root: snapshot.repository_id })
+    .mockRejectedValueOnce(new Error('Re-analysis failed'));
+  const user = userEvent.setup();
+  render(<App />);
+
+  await user.click(screen.getByRole('button', { name: 'GitHub repository' }));
+  await user.type(screen.getByLabelText('Public GitHub repository URL'), 'https://github.com/example/demo');
+  await user.click(screen.getByRole('button', { name: 'Analyze repository' }));
+  expect(await screen.findByText(`example/demo @ ${'b'.repeat(12)}`)).toBeInTheDocument();
+
+  await user.click(screen.getByRole('button', { name: 'Refresh branch' }));
+  expect(await screen.findByRole('alert')).toHaveTextContent('Re-analysis failed');
+  expect(screen.getByText(`example/demo @ ${'b'.repeat(12)}`)).toBeInTheDocument();
+  expect(screen.queryByText(`example/demo @ ${'c'.repeat(12)}`)).not.toBeInTheDocument();
+  expect(screen.getByText('Select a.ts')).toBeInTheDocument();
 });

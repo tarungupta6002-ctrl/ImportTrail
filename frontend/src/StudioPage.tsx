@@ -41,7 +41,7 @@ export function StudioPage({ initialPath = '', initialReport = null, initialGitH
   }
 
   async function runImpact() {
-    if (!report || !selectedId || !report.files.some((file) => file.path === selectedId)) return;
+    if (loading || !report || !selectedId || !report.files.some((file) => file.path === selectedId)) return;
     const requestId = ++impactRequestId.current;
     setImpactLoading(true);
     setImpactError(null);
@@ -89,19 +89,25 @@ export function StudioPage({ initialPath = '', initialReport = null, initialGitH
 
   async function refresh() {
     if (!github) return;
-    setLoading(true); setError(null);
+    setLoading(true);
+    setError(null);
+    impactRequestId.current += 1;
+    setImpact(null);
+    setImpactError(null);
+    setImpactLoading(false);
     try {
       const snapshot = await refreshGitHub(github.repository_id);
+      const nextReport = await analyzeRepository(snapshot.repository_id);
       setGithub(snapshot);
-      setReport(await analyzeRepository(snapshot.repository_id));
-      setSelectedId(null); setImpact(null);
+      setReport(nextReport);
+      setSelectedId(null);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'GitHub refresh failed.');
     } finally { setLoading(false); }
   }
 
   function switchMode(next: 'local' | 'github') {
-    if (next === mode) return;
+    if (loading || next === mode) return;
     if (next === 'local' && path.startsWith('gh:')) setPath('');
     setMode(next); setReport(null); setSelectedId(null); setImpact(null); setError(null);
     onReportChange?.(false);
@@ -110,8 +116,8 @@ export function StudioPage({ initialPath = '', initialReport = null, initialGitH
   return (
     <main className="studio-main">
         <div className="repository-modes" role="group" aria-label="Repository source">
-          <button type="button" aria-pressed={mode === 'local'} onClick={() => switchMode('local')}>Local repository</button>
-          <button type="button" aria-pressed={mode === 'github'} onClick={() => switchMode('github')}>GitHub repository</button>
+          <button type="button" aria-pressed={mode === 'local'} disabled={loading} onClick={() => switchMode('local')}>Local repository</button>
+          <button type="button" aria-pressed={mode === 'github'} disabled={loading} onClick={() => switchMode('github')}>GitHub repository</button>
         </div>
         <form onSubmit={submit} className="studio-repository-bar">
           {mode === 'local' ? <label className="studio-path-label" htmlFor="repository-path">

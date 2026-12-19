@@ -122,6 +122,8 @@ code, pre, .preview-path, .react-flow__node, .studio-main .font-mono { font-fami
 .button, .input, .preview-form input, .icon-button, .sidebar-toggle, .nav-link, .local-badge, .detail-row, .stat { border-radius: 3px !important; }
 .button-primary { background: var(--interactive); color: #fff; border-color: var(--line); box-shadow: 2px 2px 0 var(--line); }
 .button-primary:hover { background: #194d9e; filter: none; }
+[data-theme='dark'] .button-primary { background: #265fbb; color: #fff; }
+[data-theme='dark'] .button-primary:hover { background: #194d9e; }
 .button-secondary { border-color: var(--line); background: var(--surface); box-shadow: 2px 2px 0 #20232620; }
 .button:not(:disabled):hover { transform: translate(-1px,-1px); }
 .brand-mark, .brand-name span, .eyebrow, .feature-number, .doc-card > span, .text-link { color: var(--accent) !important; }
@@ -194,7 +196,7 @@ code, pre, .preview-path, .react-flow__node, .studio-main .font-mono { font-fami
 .studio-metrics strong { color: var(--text); font: 600 .92rem 'Space Grotesk',sans-serif; }
 .studio-metrics a { color: var(--muted); text-decoration: none; }
 .studio-metrics a:hover { color: var(--interactive); text-decoration: underline; }
-.graph-workspace { display: grid; grid-template-columns: 36px minmax(0,1fr) 36px; gap: 0; min-height: max(690px, calc(100vh - 180px)); border: 1px solid #c7c9c9; background: var(--surface); }
+.graph-workspace { display: grid; grid-template-columns: 36px minmax(0,1fr) 36px; gap: 0; height: max(690px, calc(100vh - 180px)); min-height: max(690px, calc(100vh - 180px)); border: 1px solid #c7c9c9; background: var(--surface); }
 .graph-workspace.explorer-open { grid-template-columns: 185px minmax(0,1fr) 36px; }
 .graph-workspace.inspector-open { grid-template-columns: 36px minmax(0,1fr) 285px; }
 .graph-workspace.explorer-open.inspector-open { grid-template-columns: 185px minmax(0,1fr) 285px; }
@@ -229,7 +231,7 @@ code, pre, .preview-path, .react-flow__node, .studio-main .font-mono { font-fami
   .studio-path-label > span { display: none; }
   .studio-repository-bar .button { font-size: .72rem; white-space: nowrap; }
   .studio-metrics { gap: .2rem .6rem; font-size: .68rem; }
-  .graph-workspace, .graph-workspace.explorer-open, .graph-workspace.inspector-open, .graph-workspace.explorer-open.inspector-open { display: grid; grid-template-columns: minmax(0,1fr); min-height: 0; }
+  .graph-workspace, .graph-workspace.explorer-open, .graph-workspace.inspector-open, .graph-workspace.explorer-open.inspector-open { display: grid; grid-template-columns: minmax(0,1fr); height: auto; min-height: 0; }
   .source-explorer, .inspector-shell { border: 0; border-bottom: 1px solid #d9d9d3; }
   .source-list { display: flex; gap: .2rem; overflow-x: auto; }
   .source-list button { flex: none; width: auto; max-width: 180px; }

@@ -11,7 +11,9 @@ type Page = 'home' | 'studio' | 'docs' | 'insights';
 type Theme = 'dark' | 'light';
 const PAGES: Page[] = ['home', 'studio', 'docs', 'insights'];
 function pageFromHash(): Page {
-  const value = window.location.hash.slice(2);
+  const hash = window.location.hash;
+  if (hash.startsWith('#studio-')) return 'studio';
+  const value = hash.slice(2);
   return PAGES.includes(value as Page) ? value as Page : 'home';
 }
 
@@ -47,7 +49,7 @@ export default function RootApp() {
   const nav = (['studio', 'docs', 'insights'] as const).map((item) =>
     <button key={item} type="button" className={page === item ? 'nav-link active' : 'nav-link'}
       aria-current={page === item ? 'page' : undefined}
-      onClick={() => item === 'studio' ? openStudio() : navigate(item)}>
+      onClick={() => navigate(item)}>
       {item === 'insights' ? 'ML insights' : item === 'docs' ? 'Documentation' : 'Studio'}
     </button>);
 

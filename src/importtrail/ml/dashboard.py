@@ -49,6 +49,8 @@ def _budget(root: Path) -> None:
         total += size
         if total > MAX_BYTES:
             raise MLLimitError("Repository source exceeds the 8 MB ML limit")
+    if len(chunk_repository(root).chunks) > MAX_CHUNKS:
+        raise MLLimitError(f"ML dashboard supports at most {MAX_CHUNKS} chunks")
 
 
 @contextmanager

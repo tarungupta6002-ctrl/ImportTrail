@@ -63,6 +63,13 @@ it('previews real analysis and opens that result in Studio', async () => {
   await user.click(screen.getByRole('button', { name: /Explore this graph in Studio/ }));
   expect(screen.getByText('Live dependency graph')).toBeInTheDocument();
   expect(screen.getByRole('link', { name: /Change impact/ })).toBeInTheDocument();
+  await user.click(screen.getByRole('button', { name: 'Documentation' }));
+  await user.click(screen.getByRole('button', { name: 'Studio' }));
+  expect(screen.getByText('Live dependency graph')).toBeInTheDocument();
+  expect(screen.getByRole('link', { name: /Change impact/ })).toBeInTheDocument();
+  await user.click(screen.getByRole('link', { name: /Change impact/ }));
+  expect(screen.getByText('Live dependency graph')).toBeInTheDocument();
+  expect(screen.getByLabelText('Local repository path')).toBeInTheDocument();
 });
 
 it('uses live analysis in the hero repository preview', async () => {

@@ -7,7 +7,10 @@ archive extractor, redirect, or repository-supplied URL is used.
 from __future__ import annotations
 
 import base64
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
+import errno
 from hashlib import sha1, sha256
 import json
 import os
@@ -16,6 +19,7 @@ import re
 import secrets
 import shutil
 import tempfile
+import threading
 import time
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urlsplit
@@ -160,7 +164,29 @@ class SnapshotStore:
         cache = os.environ.get("LOCALAPPDATA") if os.name == "nt" else os.environ.get("XDG_CACHE_HOME")
         self.base = base or (Path(cache) if cache else Path.home() / ".cache") / "ImportTrail" / "github"
         self.client = client or GitHubClient()
+        self._lock = threading.Lock()
+        self._active: dict[Path, int] = {}
         self.base.mkdir(parents=True, exist_ok=True)
+
+    @contextmanager
+    def hold(self, path: Path) -> Iterator[None]:
+        """Prevent cleanup from evicting a snapshot directory while it is being read."""
+        folder = (path.parent if path.name == "source" else path).resolve()
+        with self._lock:
+            self._active[folder] = self._active.get(folder, 0) + 1
+        try:
+            yield
+        finally:
+            with self._lock:
+                remaining = self._active.get(folder, 1) - 1
+                if remaining <= 0:
+                    self._active.pop(folder, None)
+                else:
+                    self._active[folder] = remaining
+
+    def _is_active(self, folder: Path) -> bool:
+        with self._lock:
+            return folder.resolve() in self._active
 
     def cleanup(self) -> None:
         """Remove expired snapshots and enforce a bounded on-disk cache."""
@@ -176,6 +202,8 @@ class SnapshotStore:
                 except OSError:
                     pass
                 continue
+            if self._is_active(folder):
+                continue
             manifest = folder / "manifest.json"
             try:
                 data = json.loads(manifest.read_text(encoding="utf-8"))
@@ -184,21 +212,27 @@ class SnapshotStore:
             except (OSError, ValueError, KeyError, TypeError):
                 continue
             if now - age > _TTL_SECONDS:
-                try:
-                    shutil.rmtree(folder)
-                except OSError:
-                    pass
+                with self._lock:
+                    if folder.resolve() in self._active:
+                        continue
+                    try:
+                        shutil.rmtree(folder)
+                    except OSError:
+                        pass
             else:
                 entries.append((age, size, folder))
         total = sum(size for _, size, _ in entries)
         for _, size, folder in sorted(entries):
             if total <= _MAX_CACHE_BYTES:
                 break
-            try:
-                shutil.rmtree(folder)
-                total -= size
-            except OSError:
-                pass
+            with self._lock:
+                if folder.resolve() in self._active:
+                    continue
+                try:
+                    shutil.rmtree(folder)
+                    total -= size
+                except OSError:
+                    pass
 
     def find(self, token: str, session: str) -> Snapshot:
         """Resolve an opaque token only for the importing browser session."""
@@ -298,6 +332,7 @@ class SnapshotStore:
         staging = Path(tempfile.mkdtemp(prefix=".incoming-", dir=self.base))
         try:
             root = staging / "source"
+            root.mkdir()
             for path, blob_sha, size in selected:
                 if time.monotonic() > deadline:
                     raise GitHubError("GitHub import exceeded its time budget", 504)
@@ -324,7 +359,9 @@ class SnapshotStore:
                                                    encoding="utf-8")
             try:
                 staging.replace(destination)
-            except FileExistsError:
+            except OSError as error:
+                if error.errno not in (errno.EEXIST, errno.ENOTEMPTY):
+                    raise
                 existing = json.loads((destination / "manifest.json").read_text(encoding="utf-8"))
                 return self.find(existing["token"], session)
             self.cleanup()

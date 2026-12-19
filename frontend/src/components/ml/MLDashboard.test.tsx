@@ -77,3 +77,24 @@ it('shows pinned GitHub source references and a missing-model error', async () =
   await user.click(screen.getByRole('button', { name: 'Refresh index' }));
   expect(await screen.findByRole('alert')).toHaveTextContent('local cache');
 });
+
+it('ignores a stale initial status response after a model operation completes', async () => {
+  let resolveInitial!: (value: typeof status) => void;
+  const customStatus = { ...status, model: 'custom-code', revision: 'rev-2', file_count: 5 };
+  api.mlStatus
+    .mockReturnValueOnce(new Promise((resolve) => { resolveInitial = resolve; }))
+    .mockResolvedValueOnce(customStatus);
+  const user = userEvent.setup();
+  render(<MLDashboard root={String.raw`C:\repo`} onSelectFile={vi.fn()} />);
+
+  await user.type(screen.getByLabelText('ML model'), 'custom-code');
+  await user.type(screen.getByLabelText('ML revision'), 'rev-2');
+  await user.click(screen.getByRole('button', { name: 'Check model' }));
+  expect(await screen.findByText(/5 indexed files/)).toBeInTheDocument();
+
+  resolveInitial(status);
+  await Promise.resolve();
+  expect(screen.getByLabelText('ML model')).toHaveValue('custom-code');
+  expect(screen.getByLabelText('ML revision')).toHaveValue('rev-2');
+  expect(screen.getByText(/5 indexed files/)).toBeInTheDocument();
+});

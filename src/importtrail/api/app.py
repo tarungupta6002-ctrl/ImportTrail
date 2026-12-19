@@ -1,5 +1,7 @@
 """FastAPI application backed by the shared ImportTrail analyzer."""
 
+from collections.abc import Iterator
+from contextlib import contextmanager
 import os
 from pathlib import Path
 
@@ -95,16 +97,29 @@ def _validate_root(value: str, request: Request) -> Path:
     return resolved
 
 
+@contextmanager
+def _hold_root(value: str, request: Request) -> Iterator[Path]:
+    """Validate a root and protect GitHub snapshots from eviction while in use."""
+    root = _validate_root(value, request)
+    if value.startswith("gh:"):
+        with _snapshots.hold(root):
+            yield root
+    else:
+        yield root
+
+
 @app.post("/api/analyze", response_model=AnalyzeResponse)
 async def analyze(request: AnalyzeRequest, http_request: Request) -> AnalyzeResponse:
     """Analyze a local repository and return actual core graph data."""
-    root = _validate_root(request.path, http_request)
     try:
-        result = await run_in_threadpool(analyze_repository, root, request.exclude)
-        payload = result.to_dict()
-        payload.update(graph_payload(result))
-        payload["root"] = request.path if request.path.startswith("gh:") else str(root)
-        return AnalyzeResponse.model_validate(payload)
+        def _run() -> AnalyzeResponse:
+            with _hold_root(request.path, http_request) as root:
+                result = analyze_repository(root, request.exclude)
+                payload = result.to_dict()
+                payload.update(graph_payload(result))
+                payload["root"] = request.path if request.path.startswith("gh:") else str(root)
+                return AnalyzeResponse.model_validate(payload)
+        return await run_in_threadpool(_run)
     except (OSError, ValueError) as error:
         raise HTTPException(status_code=422, detail=f"Unable to analyze repository: {error}") from error
 
@@ -112,13 +127,15 @@ async def analyze(request: AnalyzeRequest, http_request: Request) -> AnalyzeResp
 @app.post("/api/impact", response_model=ImpactResponse)
 async def impact(request: ImpactRequest, http_request: Request) -> ImpactResponse:
     """Return potential static dependents of a scanned source file."""
-    root = _validate_root(request.path, http_request)
     try:
-        result = await run_in_threadpool(analyze_impact, root, request.file, request.exclude)
-        payload = result.to_dict()
-        if request.path.startswith("gh:"):
-            payload["root"] = request.path
-        return ImpactResponse.model_validate(payload)
+        def _run() -> ImpactResponse:
+            with _hold_root(request.path, http_request) as root:
+                result = analyze_impact(root, request.file, request.exclude)
+                payload = result.to_dict()
+                if request.path.startswith("gh:"):
+                    payload["root"] = request.path
+                return ImpactResponse.model_validate(payload)
+        return await run_in_threadpool(_run)
     except UnscannedFileError as error:
         raise HTTPException(status_code=404, detail=str(error)) from error
     except (OSError, ValueError) as error:

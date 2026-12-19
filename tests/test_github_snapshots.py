@@ -103,8 +103,50 @@ def test_collision_integrity_and_expiration(tmp_path: Path) -> None:
     value = json.loads(manifest.read_text())
     value["created_at"] = time.time() - 8 * 86400
     manifest.write_text(json.dumps(value))
+    with store.hold(snapshot.root):
+        store.cleanup()
+        assert snapshot.root.exists()
     store.cleanup()
     assert not snapshot.root.exists()
+
+
+def test_empty_repo_import_creates_source_directory(tmp_path: Path) -> None:
+    store = SnapshotStore(tmp_path, FixtureClient({"README.md": b"# Empty\n"}))  # type: ignore[arg-type]
+    snapshot = store.import_repository("https://github.com/example/demo", None, SESSION)
+    assert snapshot.file_count == 0
+    assert snapshot.root.is_dir()
+    assert store.find(snapshot.token, SESSION).root == snapshot.root
+
+
+def test_import_conflict_handles_enotempty_and_cleans_staging(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import errno
+    client = FixtureClient({"src/a.ts": b"export const value = 1;\n"})
+    store = SnapshotStore(tmp_path, client)  # type: ignore[arg-type]
+    published = store.import_repository("https://github.com/example/demo", None, SESSION)
+    original_replace = Path.replace
+
+    def race_replace(self: Path, target: Path) -> Path:
+        if self.name.startswith(".incoming-"):
+            raise OSError(errno.ENOTEMPTY, "Directory not empty")
+        return original_replace(self, target)
+
+    monkeypatch.setattr(Path, "replace", race_replace)
+    # Force past destination.exists() check once by calling replace path with a pre-existing dir.
+    original_exists = Path.exists
+
+    def fake_exists(self: Path) -> bool:
+        if self == published.root.parent:
+            monkeypatch.setattr(Path, "exists", original_exists)
+            return False
+        return original_exists(self)
+
+    monkeypatch.setattr(Path, "exists", fake_exists)
+    reused = store.import_repository("https://github.com/example/demo", None, SESSION)
+    assert reused.token == published.token
+    assert published.root.is_dir()
+    assert not any(tmp_path.glob(".incoming-*"))
 
 
 def test_api_session_isolation_and_hosted_local_path_block(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

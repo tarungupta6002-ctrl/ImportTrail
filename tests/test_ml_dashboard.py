@@ -120,3 +120,22 @@ def test_ml_routes_use_the_existing_path_gate_and_validators(
                     "threshold": 2}).status_code == 422
         monkeypatch.setenv("IMPORTTRAIL_HOSTED", "1")
         assert client.post("/api/ml/anomalies", json={"path": str(tmp_path)}).status_code == 403
+
+
+def test_dashboard_index_rejects_over_limit_chunks_before_embedding(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from importtrail.ml import dashboard as module
+    _repository(tmp_path)
+    provider = FakeProvider()
+    calls: list[list[str]] = []
+
+    def record(texts: list[str]) -> list[list[float]]:
+        calls.append(texts)
+        return FakeProvider().encode(texts)
+
+    monkeypatch.setattr(provider, "encode", record)
+    monkeypatch.setattr(module, "MAX_CHUNKS", 2)
+    with pytest.raises(module.MLLimitError, match="2 chunks"):
+        dashboard_index(tmp_path, provider)
+    assert calls == []

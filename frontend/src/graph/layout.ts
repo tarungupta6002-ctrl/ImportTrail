@@ -61,7 +61,7 @@ export function toFlow(report: AnalysisResponse, options: FlowOptions = {}): { n
           kind: node.kind, inCycle: cycleNodes.has(node.id), highlighted: Boolean(highlighted) },
         className: [node.kind === 'external' ? 'external-node' : cycleNodes.has(node.id) ? 'cycle-node' : 'file-node',
           options.selectedId === node.id ? 'selected' : '', highlighted ? 'impact-node' : '',
-          options.impact && !highlighted || options.selectedId && !connected.has(node.id) && node.id !== options.selectedId ? 'muted-node' : ''].filter(Boolean).join(' '),
+          (options.impact ? !highlighted : options.selectedId && !connected.has(node.id) && node.id !== options.selectedId) ? 'muted-node' : ''].filter(Boolean).join(' '),
       };
     }),
     edges: edges.map((edge) => {
@@ -80,7 +80,7 @@ export function toFlow(report: AnalysisResponse, options: FlowOptions = {}): { n
           cyclic ? '#bd7518' : '#87939d',
           strokeWidth: affected || (options.selectedId &&
             (edge.source === options.selectedId || edge.target === options.selectedId)) ? 2.7 : 1.5,
-          opacity: (options.impact && !affected) || (options.selectedId &&
+          opacity: (options.impact ? !affected : options.selectedId &&
             edge.source !== options.selectedId && edge.target !== options.selectedId) ? 0.22 : 1 },
       };
     }),
