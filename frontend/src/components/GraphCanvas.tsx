@@ -19,11 +19,12 @@ const miniMapNodeColor = (node: Node<FlowNodeData>) => node.data.kind === 'exter
 interface Props {
   report: AnalysisResponse;
   onSelect: (id: string) => void;
+  onClearSelection?: () => void;
   selectedId?: string | null;
   impact?: ImpactResponse | null;
 }
 
-export function GraphCanvas({ report, onSelect, selectedId, impact }: Props) {
+export function GraphCanvas({ report, onSelect, onClearSelection, selectedId, impact }: Props) {
   const [query, setQuery] = useState('');
   const [showExternal, setShowExternal] = useState(true);
   const [onlyCycles, setOnlyCycles] = useState(false);
@@ -58,6 +59,12 @@ export function GraphCanvas({ report, onSelect, selectedId, impact }: Props) {
           <input id="graph-search" className="input" placeholder="Search files or packages" value={query} onChange={(event) => setQuery(event.target.value)} />
           <label className="filter-toggle"><input type="checkbox" checked={showExternal} onChange={(event) => setShowExternal(event.target.checked)} /> Packages</label>
           <label className="filter-toggle"><input type="checkbox" checked={onlyCycles} onChange={(event) => setOnlyCycles(event.target.checked)} /> Cycles only</label>
+          {onClearSelection && (selectedId || impact) && <button
+            type="button"
+            className="graph-reset-button"
+            onClick={onClearSelection}
+            aria-label={impact ? 'Reset impact and clear selection' : 'Clear selection'}
+          >{impact ? 'Reset impact' : 'Clear selection'}</button>}
         </div>
       </div>
       <div className="graph-stage">

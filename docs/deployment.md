@@ -30,7 +30,7 @@ Only use `IMPORTTRAIL_HOSTED=0` on a trusted local machine.
 |----------|---------|---------|
 | `IMPORTTRAIL_HOST` | `127.0.0.1` (`0.0.0.0` in Docker) | Bind interface for `importtrail-serve` |
 | `IMPORTTRAIL_PORT` | `8000` | Listening port (1–65535) |
-| `IMPORTTRAIL_WORKERS` | `1` | Uvicorn worker count (1–16) |
+| `IMPORTTRAIL_WORKERS` | `1` | Must remain `1` (rate limiter and snapshot locks are in-memory per process) |
 | `IMPORTTRAIL_HOSTED` | unset (`1` in Docker) | Set to `1` to disable local paths and mark session cookies `Secure` |
 | `IMPORTTRAIL_STATIC_DIR` | unset (`/app/static` in Docker) | Optional directory containing built `frontend/dist` assets |
 | `IMPORTTRAIL_CORS_ORIGINS` | empty (same-origin only) | Comma-separated explicit `http(s)` origins (wildcards ignored) |
@@ -50,6 +50,12 @@ curl http://127.0.0.1:8000/api/health
 ```
 
 Returns `{"status":"ok","version":"0.6.0","hosted":true}` without exposing secrets, environment variables, or host filesystem paths.
+
+## Security Notes
+
+- In-memory rate limiting and snapshot active-reader holds are **per-process**, so `importtrail-serve` enforces `IMPORTTRAIL_WORKERS=1`. To scale horizontally across multiple workers or replicas, place a shared store/lock (e.g., Redis) in front of the service.
+- Prompt-injection framing in `qa.py` is **defense-in-depth**, not a guarantee against adversarial code comments or model misbehavior. Strict citation verification and per-question remote consent remain the primary guardrails.
+- Hosted mode (`IMPORTTRAIL_HOSTED=1`) is verified in Docker to reject local filesystem analysis (`POST /api/analyze` with `{"path":"/tmp"}`) with `HTTP 403`.
 
 ## Reproducible Graph Layout Benchmark
 

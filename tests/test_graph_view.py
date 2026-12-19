@@ -40,3 +40,10 @@ def test_server_binds_only_to_loopback(monkeypatch) -> None:
     main()
 
     assert calls == [("importtrail.api.app:app", "127.0.0.1", 8000)]
+
+
+def test_server_rejects_multiple_workers_for_in_memory_state(monkeypatch) -> None:
+    import pytest
+    monkeypatch.setenv("IMPORTTRAIL_WORKERS", "2")
+    with pytest.raises(ValueError, match="in-memory"):
+        main()

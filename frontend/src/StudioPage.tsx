@@ -1,5 +1,5 @@
 /** Repository workspace backed by the existing analysis, impact, and RAG APIs. */
-import { lazy, Suspense, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { analyzeImpact, analyzeRepository, importGitHub, refreshGitHub } from './api/client';
 import type { AnalysisResponse, GitHubSnapshot, ImpactResponse } from './api/types';
@@ -33,6 +33,29 @@ export function StudioPage({ initialPath = '', initialReport = null, initialGitH
   const [explorerOpen, setExplorerOpen] = useState(true);
   const [inspectorOpen, setInspectorOpen] = useState(false);
   const impactRequestId = useRef(0);
+
+  const clearSelection = useCallback(() => {
+    impactRequestId.current += 1;
+    setSelectedId(null);
+    setInspectorOpen(false);
+    setImpact(null);
+    setImpactError(null);
+    setImpactLoading(false);
+  }, []);
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      const target = event.target as HTMLElement | null;
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA'
+        || target.tagName === 'SELECT' || target.isContentEditable)) {
+        return;
+      }
+      if (selectedId || impact) clearSelection();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [clearSelection, selectedId, impact]);
 
   function selectNode(id: string) {
     impactRequestId.current += 1;
@@ -174,7 +197,7 @@ export function StudioPage({ initialPath = '', initialReport = null, initialGitH
                   <button key={file.path} type="button" title={file.path} className={selectedId === file.path ? 'active' : ''}
                     onClick={() => selectNode(file.path)}>{file.path.split(/[\\/]/).pop()}</button>)}</div>}
               </aside>
-              <div className="graph-panel"><GraphCanvas report={report} selectedId={selectedId} impact={impact} onSelect={selectNode} /></div>
+              <div className="graph-panel"><GraphCanvas report={report} selectedId={selectedId} impact={impact} onSelect={selectNode} onClearSelection={clearSelection} /></div>
               <aside className="inspector-shell" aria-label="Node inspector">
                 <button type="button" className="workspace-toggle" aria-expanded={inspectorOpen}
                   onClick={() => setInspectorOpen(!inspectorOpen)}>{inspectorOpen ? '›' : '‹'}<span>{inspectorOpen ? 'Inspector' : 'Details'}</span></button>

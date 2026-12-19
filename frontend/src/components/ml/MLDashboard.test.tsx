@@ -48,13 +48,13 @@ it('runs all four interactive views with actual API result shapes', async () => 
   await user.click(screen.getByRole('tab', { name: 'Similar code' }));
   await user.click(screen.getByRole('button', { name: 'Find pairs' }));
   expect(await screen.findByText(/does not prove functional equivalence/)).toBeInTheDocument();
-  expect(screen.getByText('function beta() { return 2; }')).toBeInTheDocument();
+  expect(screen.getAllByText((_, el) => el?.tagName === 'CODE' && el.textContent === 'function beta() { return 2; }')[0]).toBeInTheDocument();
 
   await user.click(screen.getByRole('tab', { name: 'Clusters' }));
   await user.click(screen.getByRole('button', { name: 'Group code' }));
   expect(await screen.findByText(/Group 1/)).toBeInTheDocument();
   await user.click(screen.getByRole('button', { name: /beta/ }));
-  expect(screen.getByText('function beta() { return 2; }')).toBeInTheDocument();
+  expect(screen.getAllByText((_, el) => el?.tagName === 'CODE' && el.textContent === 'function beta() { return 2; }')[0]).toBeInTheDocument();
 
   await user.click(screen.getByRole('tab', { name: 'Anomalies' }));
   await user.click(screen.getByRole('button', { name: 'Measure code' }));

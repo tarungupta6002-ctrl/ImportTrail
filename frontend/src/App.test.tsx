@@ -150,3 +150,23 @@ it('keeps previous snapshot and report if analysis fails during GitHub refresh',
   expect(screen.queryByText(`example/demo @ ${'c'.repeat(12)}`)).not.toBeInTheDocument();
   expect(screen.getByText('Select a.ts')).toBeInTheDocument();
 });
+
+it('clears selection via Escape except when typing in a text input', async () => {
+  analyzeRepository.mockResolvedValue(report);
+  const user = userEvent.setup();
+  render(<App />);
+
+  const input = screen.getByLabelText('Local repository path');
+  await user.type(input, 'C:\\sample');
+  await user.click(screen.getByRole('button', { name: 'Analyze repository' }));
+  await user.click(await screen.findByText('Select a.ts'));
+  expect(screen.getByRole('complementary', { name: 'Node details' })).toBeInTheDocument();
+
+  await user.click(input);
+  await user.keyboard('{Escape}');
+  expect(screen.getByRole('complementary', { name: 'Node details' })).toBeInTheDocument();
+
+  input.blur();
+  await user.keyboard('{Escape}');
+  expect(screen.queryByRole('complementary', { name: 'Node details' })).not.toBeInTheDocument();
+});

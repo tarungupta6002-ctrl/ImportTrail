@@ -114,7 +114,8 @@ def test_citations_insufficient_evidence_followup_isolation_and_injection(tmp_pa
         second = ask_codebase(index, "what does it return?", provider, model,
                               history=history, retrieval="hybrid")
         assert second.status == "answered"
-        assert model.messages[1].content == "entry"
+        assert "[UNTRUSTED PRIOR CONVERSATION TURN" in model.messages[1].content
+        assert model.messages[1].content.endswith("entry")
         model.response = '{"answer":"Made up [E99].","citations":["E99"]}'
         rejected = ask_codebase(index, "entry", provider, model, retrieval="hybrid")
         assert rejected.status == "insufficient_evidence" and not rejected.citations

@@ -2,6 +2,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { githubSource, mlAnomalies, mlClusters, mlIndex, mlSearch, mlSimilar, mlStatus } from '../../api/client';
+import { CodeSnippet } from '../CodeSnippet';
 import type { GitHubSnapshot, MLAnomalyResult, MLChunk, MLClusterResult, MLSearchResult,
   MLSimilarResult, MLStatus } from '../../api/types';
 
@@ -145,7 +146,7 @@ export function MLDashboard({ root, github, onSelectFile }: Props) {
         <div><strong>{hit.chunk.name || hit.chunk.kind}</strong> <span>cosine {hit.score.toFixed(3)}</span></div>
         {reference(hit.chunk)}
         <p>{hit.graph_context.imports.length} imports · {hit.graph_context.dependents.length} dependents</p>
-        <pre><code>{hit.chunk.text.slice(0, 1600)}</code></pre>
+        <CodeSnippet code={hit.chunk.text.slice(0, 1600)} />
       </li>)}</ol>
     </div>}
 
@@ -159,7 +160,7 @@ export function MLDashboard({ root, github, onSelectFile }: Props) {
           <strong>{pair.score.toFixed(3)}</strong></button>)}</div>
         <div className="ml-compare">{([currentPair.left, currentPair.right] as const).map((chunk) =>
           <article key={chunk.id}><h3>{chunk.name || chunk.kind}</h3>{reference(chunk)}
-            <pre><code>{chunk.text.slice(0, 4000)}</code></pre></article>)}</div>
+            <CodeSnippet code={chunk.text.slice(0, 4000)} /></article>)}</div>
         <p className="ml-notice">{currentPair.exact_text ? 'Exact text match.' : 'Different source text.'}</p></>}
     </div>}
 

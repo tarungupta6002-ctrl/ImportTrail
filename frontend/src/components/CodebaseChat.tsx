@@ -15,6 +15,48 @@ function uniqueCitations(citations: AnswerResponse['citations']) {
   return [...unique.values()];
 }
 
+interface GroupedHit {
+  key: string;
+  path: string;
+  start_line: number;
+  end_line: number;
+  count: number;
+  reasons: string[];
+  evidence: NonNullable<SearchResponse['hits'][number]['evidence']>;
+}
+
+function groupSearchHits(hits: SearchResponse['hits']): GroupedHit[] {
+  const sorted = [...hits].sort((left, right) =>
+    left.chunk.path.localeCompare(right.chunk.path) || left.chunk.start_line - right.chunk.start_line);
+  const groups: GroupedHit[] = [];
+  for (const hit of sorted) {
+    const last = groups[groups.length - 1];
+    if (last && last.path === hit.chunk.path && hit.chunk.start_line <= last.end_line) {
+      last.end_line = Math.max(last.end_line, hit.chunk.end_line);
+      last.count += 1;
+      if (hit.reason && !last.reasons.includes(hit.reason)) last.reasons.push(hit.reason);
+      for (const step of hit.evidence ?? []) {
+        const exists = last.evidence.some((item) =>
+          item.dependency_source === step.dependency_source &&
+          item.dependency_target === step.dependency_target &&
+          item.line === step.line);
+        if (!exists) last.evidence.push(step);
+      }
+    } else {
+      groups.push({
+        key: hit.chunk.id,
+        path: hit.chunk.path,
+        start_line: hit.chunk.start_line,
+        end_line: hit.chunk.end_line,
+        count: 1,
+        reasons: hit.reason ? [hit.reason] : [],
+        evidence: [...(hit.evidence ?? [])],
+      });
+    }
+  }
+  return groups;
+}
+
 export function CodebaseChat({ root, sourceFiles, onSelectFile, github }: Props) {
   const [status, setStatus] = useState<IndexStatus | null>(null);
   const [providers, setProviders] = useState<Record<ChatProvider, boolean> | null>(null);
@@ -155,10 +197,11 @@ export function CodebaseChat({ root, sourceFiles, onSelectFile, github }: Props)
       {search.configuration_stale && <p className="text-amber-700">Index configuration changed. Refresh index.</p>}
       {search.stale_files.length > 0 && <p className="text-amber-700">Stale files: {search.stale_files.join(', ')}</p>}
       {search.hits.length === 0 && <p>No matching indexed chunks.</p>}
-      <ul>{search.hits.map((hit) => <li key={hit.chunk.id} className="border-t py-2 text-sm">
-        {citation(hit.chunk.path, hit.chunk.start_line, hit.chunk.end_line)}
-        {hit.reason && <span> · {hit.reason}</span>}
-        {hit.evidence?.map((step, index) => <p key={index} className="text-slate-600">
+      <ul>{groupSearchHits(search.hits).map((group) => <li key={group.key} className="border-t py-2 text-sm">
+        {citation(group.path, group.start_line, group.end_line)}
+        {group.reasons.length > 0 && <span> · {group.reasons.join(', ')}</span>}
+        {group.count > 1 && <span className="text-slate-600"> · {group.count} overlapping spans</span>}
+        {group.evidence.map((step, index) => <p key={index} className="text-slate-600">
           {step.dependency_source}:{step.line} → {step.dependency_target} ({step.specifier})</p>)}
       </li>)}</ul></div>}
     {answers.map((answer, index) => <article key={index} className="chat-answer text-sm">

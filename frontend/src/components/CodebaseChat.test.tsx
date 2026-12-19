@@ -56,6 +56,25 @@ it('searches real returned chunks and opens source details', async () => {
   expect(screen.getByText(/b.ts:1 → a.ts/)).toBeInTheDocument();
 });
 
+it('groups overlapping search result spans from the same file', async () => {
+  api.ragSearch.mockResolvedValue({
+    query: 'main', stale_files: [], configuration_stale: false,
+    hits: [
+      { chunk: { id: 'one', path: 'a.ts', start_line: 1, end_line: 5, text: 'one' },
+        rank: 1, score: 1, reason: 'hybrid_seed', evidence: [] },
+      { chunk: { id: 'two', path: 'a.ts', start_line: 3, end_line: 8, text: 'two' },
+        rank: 2, score: 0.9, reason: 'graph_context', evidence: [] },
+    ],
+  });
+  const user = userEvent.setup();
+  render(<CodebaseChat root={ROOT} sourceFiles={['a.ts']} onSelectFile={vi.fn()} />);
+  await screen.findByText(/1 indexed files/);
+  await user.type(screen.getByLabelText('Codebase question'), 'main');
+  await user.click(screen.getByRole('button', { name: 'Search' }));
+  expect(await screen.findByRole('button', { name: 'a.ts:L1-L8' })).toBeInTheDocument();
+  expect(screen.getByText(/2 overlapping spans/)).toBeInTheDocument();
+});
+
 it('keeps indexed search available when provider discovery fails', async () => {
   api.providerStatus.mockRejectedValue(new Error('Provider status unavailable.'));
   const user = userEvent.setup();

@@ -23,10 +23,12 @@ def main() -> None:
     host = os.environ.get("IMPORTTRAIL_HOST", "127.0.0.1").strip() or "127.0.0.1"
     port = _int_env("IMPORTTRAIL_PORT", 8000, minimum=1, maximum=65535)
     workers = _int_env("IMPORTTRAIL_WORKERS", 1, minimum=1, maximum=16)
-    if workers == 1:
-        uvicorn.run("importtrail.api.app:app", host=host, port=port)
-    else:
-        uvicorn.run("importtrail.api.app:app", host=host, port=port, workers=workers)
+    if workers > 1:
+        raise ValueError(
+            "IMPORTTRAIL_WORKERS > 1 is unsupported because rate limiting and "
+            "snapshot active-reader locks are in-memory per process; use 1 worker"
+        )
+    uvicorn.run("importtrail.api.app:app", host=host, port=port)
 
 
 if __name__ == "__main__":

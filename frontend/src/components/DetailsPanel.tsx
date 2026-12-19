@@ -45,7 +45,7 @@ export function DetailsPanel({ report, selectedId, onAnalyzeImpact, impactLoadin
         type="button"
         onClick={onAnalyzeImpact}
         disabled={impactLoading}
-        className="mt-4 w-full rounded-lg bg-blue-700 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-800 disabled:opacity-60"
+        className="button button-primary mt-4 w-full"
       >{impactLoading ? 'Analyzing impact…' : 'Analyze Impact'}</button>}
       <h3 className="section-heading">Imports and re-exports ({file.imports.length})</h3>
       {file.imports.length === 0 && <p className="text-sm text-slate-500">None</p>}
