@@ -28,7 +28,9 @@ export function GraphCanvas({ report, onSelect, onClearSelection, selectedId, im
   const [query, setQuery] = useState('');
   const [showExternal, setShowExternal] = useState(true);
   const [onlyCycles, setOnlyCycles] = useState(false);
+  const [showMiniMap, setShowMiniMap] = useState(false);
   const trimmedQuery = query.trim();
+  const compactViewport = window.innerWidth <= 760;
 
   const baseLayout = useMemo(
     () => computeFlowLayout(report, { query: trimmedQuery, showExternal, onlyCycles }),
@@ -46,11 +48,11 @@ export function GraphCanvas({ report, onSelect, onClearSelection, selectedId, im
       if (node.position.x < minX) minX = node.position.x;
       if (node.position.y < minY) minY = node.position.y;
     }
-    return { x: 40 - minX * 0.72, y: 35 - minY * 0.72, zoom: 0.72 };
-  }, [baseLayout]);
+    const zoom = compactViewport ? 0.62 : 0.72;
+    return { x: (compactViewport ? 18 : 40) - minX * zoom, y: (compactViewport ? 20 : 35) - minY * zoom, zoom };
+  }, [baseLayout, compactViewport]);
 
   const handleNodeClick = useCallback((_: unknown, node: Node<FlowNodeData>) => onSelect(node.id), [onSelect]);
-  const compactViewport = window.innerWidth <= 760;
 
   return (
     <div className="graph-container" aria-label="Dependency graph">
@@ -59,6 +61,7 @@ export function GraphCanvas({ report, onSelect, onClearSelection, selectedId, im
           <input id="graph-search" className="input" placeholder="Search files or packages" value={query} onChange={(event) => setQuery(event.target.value)} />
           <label className="filter-toggle"><input type="checkbox" checked={showExternal} onChange={(event) => setShowExternal(event.target.checked)} /> Packages</label>
           <label className="filter-toggle"><input type="checkbox" checked={onlyCycles} onChange={(event) => setOnlyCycles(event.target.checked)} /> Cycles only</label>
+          <label className="filter-toggle"><input type="checkbox" checked={showMiniMap} onChange={(event) => setShowMiniMap(event.target.checked)} /> MiniMap</label>
           {onClearSelection && (selectedId || impact) && <button
             type="button"
             className="graph-reset-button"
@@ -74,7 +77,7 @@ export function GraphCanvas({ report, onSelect, onClearSelection, selectedId, im
         edges={styled.edges}
         nodeTypes={nodeTypes}
         onNodeClick={handleNodeClick}
-        fitView={compactViewport || styled.nodes.length <= 18}
+        fitView={styled.nodes.length <= (compactViewport ? 10 : 18)}
         fitViewOptions={{ padding: 0.12, maxZoom: 1.15 }}
         defaultViewport={initialViewport}
         minZoom={0.08}
@@ -84,7 +87,7 @@ export function GraphCanvas({ report, onSelect, onClearSelection, selectedId, im
       >
         <Background color="var(--graph-grid)" gap={24} />
         <Controls showInteractive={false} />
-        <MiniMap pannable zoomable nodeColor={miniMapNodeColor} />
+        {showMiniMap && <MiniMap pannable zoomable nodeColor={miniMapNodeColor} />}
       </ReactFlow>
       {styled.nodes.length === 0 && <p className="graph-empty">No graph nodes match these filters.</p>}
       </div>

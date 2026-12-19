@@ -42,6 +42,7 @@ export default function RootApp() {
   function navigate(next: Page) {
     window.location.hash = `/${next}`;
     setPage(next);
+    window.scrollTo(0, 0);
   }
   function openStudio(path = '', report: AnalysisResponse | null = null, github: GitHubSnapshot | null = null) {
     setStudioPath(path); setPreviewReport(report); setPreviewGitHub(github); setStudioReady(Boolean(report));

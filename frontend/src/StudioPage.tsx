@@ -160,7 +160,7 @@ export function StudioPage({ initialPath = '', initialReport = null, initialGitH
               className="input w-full font-mono"
               value={path}
               onChange={(event) => setPath(event.target.value)}
-              placeholder="C:\\path\\to\\repository"
+              placeholder="C:\path\to\repository"
             />
           </label> : <>
             <label className="studio-path-label" htmlFor="github-url"><span>GitHub URL</span>
@@ -192,7 +192,12 @@ export function StudioPage({ initialPath = '', initialReport = null, initialGitH
             <section id="studio-graph" className={`graph-workspace${explorerOpen ? ' explorer-open' : ''}${inspectorOpen ? ' inspector-open' : ''}`}>
               <aside className="source-explorer" aria-label="Source-file explorer">
                 <button type="button" className="workspace-toggle" aria-expanded={explorerOpen}
-                  onClick={() => setExplorerOpen(!explorerOpen)}>{explorerOpen ? '‹' : '›'}<span>{explorerOpen ? 'Source files' : 'Files'}</span></button>
+                  aria-label={explorerOpen ? 'Collapse Source files' : 'Expand Files panel'}
+                  title={explorerOpen ? 'Collapse source files' : 'Expand source files'}
+                  onClick={() => setExplorerOpen(!explorerOpen)}>
+                  <span aria-hidden="true">{explorerOpen ? '‹' : '›'}</span>
+                  {explorerOpen && <span>Source files</span>}
+                </button>
                 {explorerOpen && <div className="source-list">{report.files.map((file) =>
                   <button key={file.path} type="button" title={file.path} className={selectedId === file.path ? 'active' : ''}
                     onClick={() => selectNode(file.path)}>{file.path.split(/[\\/]/).pop()}</button>)}</div>}
@@ -200,7 +205,12 @@ export function StudioPage({ initialPath = '', initialReport = null, initialGitH
               <div className="graph-panel"><GraphCanvas report={report} selectedId={selectedId} impact={impact} onSelect={selectNode} onClearSelection={clearSelection} /></div>
               <aside className="inspector-shell" aria-label="Node inspector">
                 <button type="button" className="workspace-toggle" aria-expanded={inspectorOpen}
-                  onClick={() => setInspectorOpen(!inspectorOpen)}>{inspectorOpen ? '›' : '‹'}<span>{inspectorOpen ? 'Inspector' : 'Details'}</span></button>
+                  aria-label={inspectorOpen ? 'Collapse Inspector' : 'Expand Inspector'}
+                  title={inspectorOpen ? 'Collapse inspector' : 'Expand inspector'}
+                  onClick={() => setInspectorOpen(!inspectorOpen)}>
+                  <span aria-hidden="true">{inspectorOpen ? '›' : '‹'}</span>
+                  {inspectorOpen && <span>Inspector</span>}
+                </button>
                 {inspectorOpen && <DetailsPanel
                 report={report}
                 github={github}
