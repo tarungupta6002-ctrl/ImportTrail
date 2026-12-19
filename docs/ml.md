@@ -1,5 +1,30 @@
 # Optional ML code intelligence
 
+## Studio ML dashboard (Phase 8, Milestone 3)
+
+Analyze a local or public GitHub repository in Studio, then open **ML insights**.
+Choose a model and revision already present in the local cache and select
+**Index code**. This uses the existing incremental SQLite index: unchanged
+chunks reuse their stored embeddings. Model downloads are disabled in the web
+API. A missing ML extra or uncached model produces a visible error; metric-based
+anomalies remain available without a model or index.
+
+The four views are semantic search, side-by-side similar-code candidates,
+interactive cluster groups, and experimental AST metric findings. Search
+encodes only the question and ranks stored vectors. Similarity and clustering
+read stored vectors without re-embedding source code. Results include the
+model identity, root-relative source paths, one-based line ranges, and links
+back to the dependency graph. GitHub source links use the analyzed commit SHA.
+ML results never create dependency graph edges.
+
+Web limits: at most 300 source files, 256 KB per source file, 8 MB total source,
+1,200 indexed chunks, 300 chunks for pair comparison or clustering, 30 search
+hits, 50 similar pairs, and 20 clusters. A second index request for the same
+repository and model receives HTTP 409 while one is running. The website uses
+the same local/GitHub path authorization as analysis and RAG; hosted mode
+rejects arbitrary local paths. Similarity is a ranking signal, not proof of
+equivalent behavior. Clusters are groupings, not dependency relationships.
+
 Phase 6 adds local code search, similarity candidates, clustering, and
 experimental metric review hints for the scanner's eight JS/TS extensions.
 Normal installation remains lightweight. For ML features, install

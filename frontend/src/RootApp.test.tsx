@@ -7,6 +7,7 @@ import { report } from './test/fixture';
 const { analyzeRepository, importGitHub } = vi.hoisted(() => ({ analyzeRepository: vi.fn(), importGitHub: vi.fn() }));
 vi.mock('./api/client', () => ({ analyzeRepository, importGitHub }));
 vi.mock('./components/CodebaseChat', () => ({ CodebaseChat: () => <div>Codebase chat</div> }));
+vi.mock('./components/ml/MLDashboard', () => ({ MLDashboard: () => <div>ML dashboard</div> }));
 vi.mock('./components/GraphCanvas', () => ({ GraphCanvas: () => <div>Live dependency graph</div> }));
 
 beforeEach(() => {
@@ -39,7 +40,7 @@ it('separates landing, Studio, documentation, and ML guidance', async () => {
   await user.click(screen.getByRole('button', { name: 'Documentation' }));
   expect(screen.getByRole('heading', { name: 'Build with a clear map.' })).toBeInTheDocument();
   await user.click(screen.getByRole('button', { name: 'ML insights' }));
-  expect(screen.getByText('Studio does not currently provide an ML dashboard.')).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Open Studio' })).toBeInTheDocument();
 });
 
 it('switches theme and persists the selected theme', async () => {

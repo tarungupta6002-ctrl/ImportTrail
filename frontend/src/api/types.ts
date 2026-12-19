@@ -77,6 +77,59 @@ export interface GitHubSnapshot {
   source_url: string;
 }
 
+export interface MLChunk {
+  id: string;
+  path: string;
+  kind: 'module' | 'function' | 'class' | 'method';
+  name: string | null;
+  start_line: number;
+  end_line: number;
+  text: string;
+}
+
+export interface MLStatus {
+  indexed: boolean;
+  file_count: number;
+  chunk_count: number;
+  configuration_stale: boolean;
+  model: string;
+  revision: string;
+  ml_extra_installed: boolean;
+}
+
+export interface MLSearchResult {
+  query: string;
+  model: string;
+  revision: string;
+  hits: { chunk: MLChunk; score: number;
+    graph_context: { imports: string[]; dependents: string[] } }[];
+  stale_files: string[];
+}
+
+export interface MLSimilarResult {
+  model: string;
+  revision: string;
+  threshold: number;
+  pairs: { left: MLChunk; right: MLChunk; score: number; exact_text: boolean }[];
+  warning: string;
+  stale_files: string[];
+}
+
+export interface MLClusterResult {
+  model: string;
+  revision: string;
+  clusters: { id: number; chunk_ids: string[]; representative_id: string }[];
+  chunks: Record<string, MLChunk>;
+  silhouette: number | null;
+  stale_files: string[];
+}
+
+export interface MLAnomalyResult {
+  experimental: true;
+  anomalies: { chunk_id: string; path: string; metric: string; value: number; threshold: number }[];
+  chunks: Record<string, MLChunk>;
+}
+
 /** One affected source file reached by reverse dependency traversal. */
 export interface AffectedFileData {
   path: string;

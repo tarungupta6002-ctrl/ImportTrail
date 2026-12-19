@@ -1,5 +1,6 @@
 /** Fetch real analysis data from the local FastAPI backend. */
 import type { AnalysisResponse, AnswerResponse, ChatProvider, ChatTurn, GitHubSnapshot,
+  MLAnomalyResult, MLClusterResult, MLSearchResult, MLSimilarResult, MLStatus,
   ImpactResponse, IndexStatus, SearchResponse } from './types';
 
 export async function analyzeRepository(path: string, signal?: AbortSignal): Promise<AnalysisResponse> {
@@ -12,6 +13,30 @@ export function importGitHub(url: string, ref?: string): Promise<GitHubSnapshot>
 
 export function refreshGitHub(repositoryId: string): Promise<GitHubSnapshot> {
   return postJson('/api/github/refresh', { repository_id: repositoryId });
+}
+
+export function mlStatus(path: string, model?: string, revision?: string): Promise<MLStatus> {
+  return postJson('/api/ml/status', { path, model: model || null, revision: revision || null });
+}
+
+export function mlIndex(path: string, model?: string, revision?: string): Promise<MLStatus> {
+  return postJson('/api/ml/index', { path, model: model || null, revision: revision || null });
+}
+
+export function mlSearch(path: string, query: string, model?: string, revision?: string): Promise<MLSearchResult> {
+  return postJson('/api/ml/search', { path, query, model: model || null, revision: revision || null });
+}
+
+export function mlSimilar(path: string, threshold: number, model?: string, revision?: string): Promise<MLSimilarResult> {
+  return postJson('/api/ml/similar', { path, threshold, model: model || null, revision: revision || null });
+}
+
+export function mlClusters(path: string, count: number, model?: string, revision?: string): Promise<MLClusterResult> {
+  return postJson('/api/ml/clusters', { path, count, model: model || null, revision: revision || null });
+}
+
+export function mlAnomalies(path: string): Promise<MLAnomalyResult> {
+  return postJson('/api/ml/anomalies', { path });
 }
 
 export function githubSource(snapshot: GitHubSnapshot, path: string, line?: number, endLine?: number): string {

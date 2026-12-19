@@ -8,16 +8,18 @@ from starlette.concurrency import run_in_threadpool
 
 from importtrail.analysis import analyze_repository
 from importtrail.api.graph_view import graph_payload
+from importtrail.api.ml import create_ml_router
 from importtrail.api.schemas import (AnalyzeRequest, AnalyzeResponse, GitHubImportRequest,
                                      GitHubRefreshRequest, ImpactRequest,
                                      ImpactResponse, RAGChatRequest, RAGRepositoryRequest,
                                      RAGSearchRequest)
 from importtrail.impact import UnscannedFileError, analyze_impact
 from importtrail.github import GitHubError, SnapshotStore
+from importtrail.ml.dashboard import MLBusyError, index_codebase_once
 import secrets
 from importtrail.rag.qa import ConversationTurn
 from importtrail.rag.service import (answer_codebase, chat_provider, embedding_model,
-                                      index_codebase, index_status, provider_status,
+                                      index_status, provider_status,
                                       search_codebase)
 
 app = FastAPI(title="ImportTrail", version="0.4.0")
@@ -152,10 +154,12 @@ async def rag_index(request: RAGRepositoryRequest, http_request: Request) -> dic
     """Index current repository files without downloading a model."""
     root = _validate_root(request.path, http_request)
     try:
-        report = await run_in_threadpool(index_codebase, root,
+        report = await run_in_threadpool(index_codebase_once, root,
                                          embedding_model(request.embedding_model,
                                                          request.embedding_revision))
         return report.to_dict()
+    except MLBusyError as error:
+        raise HTTPException(status_code=409, detail=str(error)) from error
     except (OSError, ValueError, RuntimeError) as error:
         raise _rag_error(error) from error
 
@@ -201,3 +205,6 @@ async def rag_chat(request: RAGChatRequest, http_request: Request) -> dict[str, 
         raise
     except (OSError, ValueError, RuntimeError, PermissionError) as error:
         raise _rag_error(error) from error
+
+
+app.include_router(create_ml_router(_validate_root))

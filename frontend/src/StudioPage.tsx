@@ -8,6 +8,7 @@ import { DiagnosticsPanel } from './components/DiagnosticsPanel';
 import { GraphCanvas } from './components/GraphCanvas';
 import { ImpactPanel } from './components/ImpactPanel';
 import { CodebaseChat } from './components/CodebaseChat';
+import { MLDashboard } from './components/ml/MLDashboard';
 
 export function StudioPage({ initialPath = '', initialReport = null, initialGitHub = null, onReportChange }: {
   initialPath?: string; initialReport?: AnalysisResponse | null;
@@ -173,6 +174,8 @@ export function StudioPage({ initialPath = '', initialReport = null, initialGitH
             </section>
           }
           <div id="studio-impact"><ImpactPanel report={impact} loading={impactLoading} error={impactError} /></div>
+          <div id="studio-ml"><MLDashboard key={report.root} root={report.root} github={github}
+            onSelectFile={selectNode} /></div>
           <div id="studio-chat"><CodebaseChat key={report.root} root={report.root} github={github}
             sourceFiles={report.files.map((file) => file.path)} onSelectFile={selectNode} /></div>
           <div id="studio-diagnostics"><DiagnosticsPanel report={report} /></div>

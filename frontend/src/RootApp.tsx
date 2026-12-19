@@ -69,7 +69,8 @@ export default function RootApp() {
           {sidebarOpen ? '‹' : '›'}</button>
         {sidebarOpen && <><p className="sidebar-label">WORKSPACE</p>
           {([['#studio-graph', '⌘', 'Dependency graph'], ['#studio-impact', '◇', 'Change impact'],
-            ['#studio-chat', '✧', 'AI chat'], ['#studio-diagnostics', '⚑', 'Diagnostics']] as const)
+            ['#studio-ml', '◈', 'ML insights'], ['#studio-chat', '✧', 'AI chat'],
+            ['#studio-diagnostics', '⚑', 'Diagnostics']] as const)
             .map(([href, icon, label]) => studioReady ?
               <a href={href} key={href}>{icon} <span>{label}</span></a> :
               <span className="sidebar-disabled" aria-disabled="true" key={href}>{icon} <span>{label}</span></span>)}
@@ -80,7 +81,7 @@ export default function RootApp() {
         onReportChange={setStudioReady} />
     </div>}
     {page === 'docs' && <DocsPage onOpenStudio={() => openStudio()} />}
-    {page === 'insights' && <InsightsPage />}
+    {page === 'insights' && <InsightsPage onOpenStudio={() => openStudio()} />}
     <footer className="site-footer"><Brand compact /><span>Understand what your code depends on.</span><span>Local-first · JavaScript &amp; TypeScript</span></footer>
   </div>;
 }

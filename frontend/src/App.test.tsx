@@ -10,6 +10,7 @@ const { analyzeRepository, analyzeImpact, importGitHub, refreshGitHub } = vi.hoi
 vi.mock('./api/client', () => ({ analyzeRepository, analyzeImpact, importGitHub, refreshGitHub,
   githubSource: (_snapshot: object, path: string) => `https://github.com/example/demo/blob/${'b'.repeat(40)}/${path}` }));
 vi.mock('./components/CodebaseChat', () => ({ CodebaseChat: () => <div>Codebase chat</div> }));
+vi.mock('./components/ml/MLDashboard', () => ({ MLDashboard: () => <div>ML dashboard</div> }));
 vi.mock('./components/GraphCanvas', () => ({
   GraphCanvas: ({ onSelect }: { onSelect: (id: string) => void }) =>
     <><button onClick={() => onSelect('a.ts')}>Select a.ts</button>

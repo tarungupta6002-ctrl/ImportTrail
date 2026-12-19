@@ -114,6 +114,15 @@ def test_api_session_isolation_and_hosted_local_path_block(tmp_path: Path, monke
         "src/main.ts": b"import './lib';", "src/lib.ts": b"export const value = 1;",
     }))  # type: ignore[arg-type]
     monkeypatch.setattr(api, "_snapshots", store)
+    routes = importlib.import_module("importtrail.api.ml")
+    from importtrail.ml.models import ModelIdentity
+    class Provider:
+        identity = ModelIdentity("fixture", "r1")
+        def encode(self, texts: list[str]) -> list[list[float]]:
+            return [[1.0, 0.0] for _ in texts]
+    monkeypatch.setattr(routes, "embedding_model", lambda *_args: Provider())
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "indexes"))
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "indexes"))
     monkeypatch.setenv("IMPORTTRAIL_HOSTED", "1")
     with TestClient(api.app, base_url="https://testserver") as owner, TestClient(
         api.app, base_url="https://testserver"
@@ -130,6 +139,11 @@ def test_api_session_isolation_and_hosted_local_path_block(tmp_path: Path, monke
         impact = owner.post("/api/impact", json={"path": token, "file": "src/lib.ts"})
         assert impact.status_code == 200
         assert impact.json()["root"] == token
+        assert owner.post("/api/ml/anomalies", json={"path": token}).status_code == 200
+        assert owner.post("/api/ml/index", json={"path": token}).status_code == 200
+        assert owner.post("/api/ml/search", json={"path": token,
+                    "query": "main"}).status_code == 200
+        assert stranger.post("/api/ml/status", json={"path": token}).status_code == 404
 
 
 def test_rejects_truncated_and_oversized_trees(tmp_path: Path) -> None:
