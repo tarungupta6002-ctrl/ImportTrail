@@ -46,11 +46,13 @@ class SQLiteIndex:
                                       SCHEMA_VERSION)
         self.path = Path(path) if path is not None else default_index_path(self.metadata)
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        self._connection = sqlite3.connect(self.path, isolation_level=None)
+        self._connection = sqlite3.connect(self.path, isolation_level=None, timeout=5.0)
         self._connection.row_factory = sqlite3.Row
         self.needs_rebuild = False
         try:
             self._connection.execute("PRAGMA foreign_keys = ON")
+            self._connection.execute("PRAGMA busy_timeout = 5000")
+            self._connection.execute("PRAGMA journal_mode = WAL")
             self._initialize()
         except BaseException:
             self._connection.close()

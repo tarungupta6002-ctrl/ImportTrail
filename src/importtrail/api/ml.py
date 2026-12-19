@@ -1,6 +1,7 @@
 """Bounded ML dashboard routes that reuse the repository-scoped core index."""
 
 from collections.abc import Callable
+from contextlib import AbstractContextManager, nullcontext
 from pathlib import Path
 
 from fastapi import APIRouter, HTTPException, Request
@@ -49,63 +50,81 @@ def _error(error: Exception) -> HTTPException:
     return HTTPException(status_code=422, detail=str(error))
 
 
-def create_ml_router(validate_root: Callable[[str, Request], Path]) -> APIRouter:
+def create_ml_router(
+    validate_root: Callable[[str, Request], Path],
+    hold_root: Callable[[str, Request], AbstractContextManager[Path]] | None = None,
+) -> APIRouter:
     """Bind routes to the same local/GitHub path gate used by analysis and RAG."""
     router = APIRouter(prefix="/api/ml")
 
+    def _root_ctx(path: str, request: Request) -> AbstractContextManager[Path]:
+        if hold_root is not None:
+            return hold_root(path, request)
+        return nullcontext(validate_root(path, request))
+
     @router.post("/status")
     async def status(payload: MLRepositoryRequest, request: Request) -> dict[str, object]:
-        root = validate_root(payload.path, request)
         try:
-            return await run_in_threadpool(dashboard_status, root,
-                                           embedding_model(payload.model, payload.revision))
+            def _run() -> dict[str, object]:
+                with _root_ctx(payload.path, request) as root:
+                    return dashboard_status(root, embedding_model(payload.model, payload.revision))
+            return await run_in_threadpool(_run)
         except (OSError, ValueError, RuntimeError, RecursionError) as error:
             raise _error(error) from error
 
     @router.post("/index")
     async def index(payload: MLRepositoryRequest, request: Request) -> dict[str, object]:
-        root = validate_root(payload.path, request)
         try:
-            return await run_in_threadpool(dashboard_index, root,
-                                           embedding_model(payload.model, payload.revision))
+            def _run() -> dict[str, object]:
+                with _root_ctx(payload.path, request) as root:
+                    return dashboard_index(root, embedding_model(payload.model, payload.revision))
+            return await run_in_threadpool(_run)
         except (OSError, ValueError, RuntimeError, RecursionError) as error:
             raise _error(error) from error
 
     @router.post("/search")
     async def search(payload: MLSearchRequest, request: Request) -> dict[str, object]:
-        root = validate_root(payload.path, request)
         try:
-            return await run_in_threadpool(dashboard_search, root, payload.query,
-                                           embedding_model(payload.model, payload.revision),
-                                           payload.limit)
+            def _run() -> dict[str, object]:
+                with _root_ctx(payload.path, request) as root:
+                    return dashboard_search(root, payload.query,
+                                            embedding_model(payload.model, payload.revision),
+                                            payload.limit)
+            return await run_in_threadpool(_run)
         except (OSError, ValueError, RuntimeError, RecursionError) as error:
             raise _error(error) from error
 
     @router.post("/similar")
     async def similar(payload: MLSimilarRequest, request: Request) -> dict[str, object]:
-        root = validate_root(payload.path, request)
         try:
-            return await run_in_threadpool(dashboard_similar, root,
-                                           embedding_model(payload.model, payload.revision),
-                                           payload.threshold, payload.limit)
+            def _run() -> dict[str, object]:
+                with _root_ctx(payload.path, request) as root:
+                    return dashboard_similar(root,
+                                             embedding_model(payload.model, payload.revision),
+                                             payload.threshold, payload.limit)
+            return await run_in_threadpool(_run)
         except (OSError, ValueError, RuntimeError, RecursionError) as error:
             raise _error(error) from error
 
     @router.post("/clusters")
     async def clusters(payload: MLClusterRequest, request: Request) -> dict[str, object]:
-        root = validate_root(payload.path, request)
         try:
-            return await run_in_threadpool(dashboard_clusters, root,
-                                           embedding_model(payload.model, payload.revision),
-                                           payload.count)
+            def _run() -> dict[str, object]:
+                with _root_ctx(payload.path, request) as root:
+                    return dashboard_clusters(root,
+                                              embedding_model(payload.model, payload.revision),
+                                              payload.count)
+            return await run_in_threadpool(_run)
         except (OSError, ValueError, RuntimeError, RecursionError) as error:
             raise _error(error) from error
 
     @router.post("/anomalies")
     async def anomalies(payload: MLRepositoryRequest, request: Request) -> dict[str, object]:
-        root = validate_root(payload.path, request)
         try:
-            return await run_in_threadpool(dashboard_anomalies, root)
+            def _run() -> dict[str, object]:
+                with _root_ctx(payload.path, request) as root:
+                    return dashboard_anomalies(root)
+            return await run_in_threadpool(_run)
         except (OSError, ValueError, RuntimeError, RecursionError) as error:
             raise _error(error) from error
 

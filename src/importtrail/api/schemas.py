@@ -2,14 +2,27 @@
 
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
+
+MAX_EXCLUDE_PATTERNS = 64
+MAX_EXCLUDE_PATTERN_LENGTH = 200
+
+
+def _validate_exclude(patterns: list[str]) -> list[str]:
+    for pattern in patterns:
+        if (not pattern or len(pattern) > MAX_EXCLUDE_PATTERN_LENGTH
+                or any(char in pattern for char in "\x00\r\n")):
+            raise ValueError("Invalid exclusion pattern")
+    return patterns
 
 
 class AnalyzeRequest(BaseModel):
     """An absolute local repository path and optional scanner exclusions."""
 
     path: str = Field(min_length=1)
-    exclude: list[str] = Field(default_factory=list)
+    exclude: list[str] = Field(default_factory=list, max_length=MAX_EXCLUDE_PATTERNS)
+
+    _check_exclude = field_validator("exclude")(_validate_exclude)
 
 
 class GitHubImportRequest(BaseModel):
@@ -112,7 +125,9 @@ class ImpactRequest(BaseModel):
 
     path: str = Field(min_length=1)
     file: str = Field(min_length=1)
-    exclude: list[str] = Field(default_factory=list)
+    exclude: list[str] = Field(default_factory=list, max_length=MAX_EXCLUDE_PATTERNS)
+
+    _check_exclude = field_validator("exclude")(_validate_exclude)
 
 
 class AffectedFileData(BaseModel):
