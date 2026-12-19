@@ -33,4 +33,12 @@ describe('API graph mapping', () => {
     expect(highlighted.nodes.find((node) => node.id === 'a.ts')?.className).toContain('selected');
     expect(highlighted.edges.find((edge) => edge.source === 'b.ts' && edge.target === 'a.ts')?.className).toBe('impact-edge');
   });
+
+  it('uses short visible labels while retaining the full source path', () => {
+    const flow = toFlow({ ...report, nodes: [
+      { id: 'src/nested/component.tsx', label: 'src/nested/component.tsx', kind: 'file' },
+    ], edges: [], cycles: [] });
+    expect(flow.nodes[0].data.label).toBe('component.tsx');
+    expect(flow.nodes[0].data.fullPath).toBe('src/nested/component.tsx');
+  });
 });

@@ -1,8 +1,19 @@
 /** Pan, zoom, and select real dependency nodes. */
 import { useMemo, useState } from 'react';
-import { Background, Controls, MiniMap, ReactFlow } from '@xyflow/react';
+import { Background, Controls, Handle, MiniMap, Position, ReactFlow } from '@xyflow/react';
+import type { Node, NodeProps } from '@xyflow/react';
 import type { AnalysisResponse, ImpactResponse } from '../api/types';
 import { toFlow } from '../graph/layout';
+import type { FlowNodeData } from '../graph/layout';
+
+function FileNode({ data }: NodeProps<Node<FlowNodeData>>) {
+  return <div className="graph-node-label" title={data.fullPath}>
+    <Handle type="target" position={Position.Left} />
+    <span>{data.label}</span>
+    <Handle type="source" position={Position.Right} />
+  </div>;
+}
+const nodeTypes = { file: FileNode };
 
 interface Props {
   report: AnalysisResponse;
@@ -37,6 +48,7 @@ export function GraphCanvas({ report, onSelect, selectedId, impact }: Props) {
         key={`${query}\0${showExternal}\0${onlyCycles}`}
         nodes={layout.nodes}
         edges={layout.edges}
+        nodeTypes={nodeTypes}
         onNodeClick={(_, node) => onSelect(node.id)}
         fitView={layout.nodes.length <= 12}
         fitViewOptions={{ padding: 0.2, maxZoom: 1 }}

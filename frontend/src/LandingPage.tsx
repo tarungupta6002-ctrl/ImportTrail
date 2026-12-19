@@ -36,11 +36,9 @@ export function LandingPage({ onOpenStudio, onNavigate }: Props) {
         <div className="hero-actions"><button className="button button-primary" onClick={() => onOpenStudio()}>Open ImportTrail Studio ↗</button><button className="button button-secondary" onClick={() => onNavigate('docs')}>Explore documentation</button></div>
         <p className="hero-footnote">Analyze locally · No account required · AI source sharing is opt-in</p>
       </div>
-      <div className="hero-art" aria-hidden="true"><div className="art-orbit orbit-one" /><div className="art-orbit orbit-two" />
-        <div className="art-node art-main" /><div className="art-node art-small art-a" />
-        <div className="art-node art-small art-b" /><div className="art-node art-small art-c" />
-        <svg viewBox="0 0 480 360" preserveAspectRatio="none"><path d="M244 158C170 148 144 110 104 88M244 158C302 124 340 148 384 94M244 158C284 200 330 235 366 274" /></svg>
-        <div className="art-caption">Visual motif · live graphs use your repository data</div>
+      <div className="hero-live panel"><div className="hero-live-header"><strong>Repository preview</strong><span>Live local analysis</span></div>
+        {report ? <div className="hero-live-graph"><GraphCanvas report={report} onSelect={() => onOpenStudio(report.root, report)} /></div> :
+          <div className="hero-live-empty"><p>See actual dependency paths from your repository.</p><form onSubmit={(event) => void preview(event)}><label htmlFor="hero-path">Repository path</label><input id="hero-path" className="input" value={path} onChange={(event) => setPath(event.target.value)} placeholder="D:\\my-project" /><button className="button button-primary" disabled={loading}>{loading ? 'Analyzing…' : 'Analyze locally'}</button></form>{error && <p role="alert">{error}</p>}</div>}
       </div>
     </section>
     <section className="landing-section"><div className="section-intro"><p className="eyebrow">THE WORKFLOW</p><h2>From imports to insight.</h2><p>A single local workflow for understanding connections and consequences.</p></div><div className="feature-grid">{features.map(([number, title, body]) => <article className="feature-card" key={number}><span className="feature-number">{number}</span><h3>{title}</h3><p>{body}</p></article>)}</div></section>

@@ -31,9 +31,9 @@ it('separates landing, Studio, documentation, and ML guidance', async () => {
 it('switches theme and persists the selected theme', async () => {
   const user = userEvent.setup();
   render(<RootApp />);
-  await user.click(screen.getByRole('button', { name: 'Switch to light theme' }));
-  expect(document.documentElement.dataset.theme).toBe('light');
-  expect(window.localStorage.getItem('importtrail-theme')).toBe('light');
+  await user.click(screen.getByRole('button', { name: 'Switch to dark theme' }));
+  expect(document.documentElement.dataset.theme).toBe('dark');
+  expect(window.localStorage.getItem('importtrail-theme')).toBe('dark');
 });
 
 it('previews real analysis and opens that result in Studio', async () => {
@@ -48,6 +48,16 @@ it('previews real analysis and opens that result in Studio', async () => {
   await user.click(screen.getByRole('button', { name: /Explore this graph in Studio/ }));
   expect(screen.getByText('Live dependency graph')).toBeInTheDocument();
   expect(screen.getByRole('link', { name: /Change impact/ })).toBeInTheDocument();
+});
+
+it('uses live analysis in the hero repository preview', async () => {
+  analyzeRepository.mockResolvedValue(report);
+  const user = userEvent.setup();
+  render(<RootApp />);
+  await user.type(screen.getByLabelText('Repository path'), 'C:\\sample');
+  await user.click(screen.getByRole('button', { name: 'Analyze locally' }));
+  expect(await screen.findAllByText('Live dependency graph')).toHaveLength(2);
+  expect(analyzeRepository).toHaveBeenCalledWith('C:\\sample');
 });
 
 it('collapses Studio navigation without hiding the workspace', async () => {

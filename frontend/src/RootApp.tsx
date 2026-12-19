@@ -18,7 +18,7 @@ function pageFromHash(): Page {
 export default function RootApp() {
   const [page, setPage] = useState<Page>(pageFromHash);
   const [theme, setTheme] = useState<Theme>(() =>
-    window.localStorage.getItem('importtrail-theme') === 'light' ? 'light' : 'dark');
+    window.localStorage.getItem('importtrail-theme') === 'dark' ? 'dark' : 'light');
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [studioPath, setStudioPath] = useState('');
   const [previewReport, setPreviewReport] = useState<AnalysisResponse | null>(null);

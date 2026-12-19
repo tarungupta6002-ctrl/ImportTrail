@@ -5,6 +5,7 @@ import type { AnalysisResponse, ImpactResponse } from '../api/types';
 
 export interface FlowNodeData extends Record<string, unknown> {
   label: string;
+  fullPath: string;
   kind: 'file' | 'external';
   inCycle: boolean;
   highlighted: boolean;
@@ -50,9 +51,10 @@ export function toFlow(report: AnalysisResponse, options: FlowOptions = {}): { n
       const highlighted = impacted.has(node.id) || options.impact?.changed_file === node.id;
       return {
         id: node.id,
-        type: 'default',
+        type: 'file',
         position: { x: position.x - 119, y: position.y - 38 },
-        data: { label: node.label, kind: node.kind, inCycle: cycleNodes.has(node.id), highlighted: Boolean(highlighted) },
+        data: { label: node.label.split(/[\\/]/).pop() ?? node.label, fullPath: node.id,
+          kind: node.kind, inCycle: cycleNodes.has(node.id), highlighted: Boolean(highlighted) },
         className: [node.kind === 'external' ? 'external-node' : cycleNodes.has(node.id) ? 'cycle-node' : 'file-node',
           options.selectedId === node.id ? 'selected' : '', highlighted ? 'impact-node' : '',
           options.impact && !highlighted ? 'muted-node' : ''].filter(Boolean).join(' '),
@@ -68,9 +70,13 @@ export function toFlow(report: AnalysisResponse, options: FlowOptions = {}): { n
         label: edge.occurrences.length > 1 ? `${edge.occurrences.length} imports` : undefined,
         animated: cyclic && !options.impact,
         className: affected ? 'impact-edge' : undefined,
-        style: { stroke: affected ? '#21d5bd' : cyclic ? '#f6ad55' : '#7591a4',
-          strokeWidth: affected ? 3 : cyclic ? 2.5 : 1.7,
-          opacity: options.impact && !affected ? 0.32 : 1 },
+        style: { stroke: affected ? '#2668bd' : options.selectedId &&
+          (edge.source === options.selectedId || edge.target === options.selectedId) ? '#2668bd' :
+          cyclic ? '#bd7518' : '#87939d',
+          strokeWidth: affected || (options.selectedId &&
+            (edge.source === options.selectedId || edge.target === options.selectedId)) ? 2.7 : 1.5,
+          opacity: (options.impact && !affected) || (options.selectedId &&
+            edge.source !== options.selectedId && edge.target !== options.selectedId) ? 0.22 : 1 },
       };
     }),
   };
