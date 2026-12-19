@@ -12,14 +12,17 @@ const CodebaseChat = lazy(() => import('./components/CodebaseChat').then((module
 const MLDashboard = lazy(() => import('./components/ml/MLDashboard').then((module) => ({ default: module.MLDashboard })));
 
 export function StudioPage({ initialPath = '', initialReport = null, initialGitHub = null, onReportChange,
-  onWorkspaceChange }: {
+  onWorkspaceChange, serverMode = 'local', onRetryHealth }: {
   initialPath?: string; initialReport?: AnalysisResponse | null;
   initialGitHub?: GitHubSnapshot | null;
   onReportChange?: (ready: boolean) => void;
   onWorkspaceChange?: (state: { path: string; report: AnalysisResponse | null; github: GitHubSnapshot | null }) => void;
+  serverMode?: 'loading' | 'local' | 'hosted' | 'unavailable';
+  onRetryHealth?: () => void;
 }) {
+  const hosted = serverMode === 'hosted';
   const [path, setPath] = useState(initialPath);
-  const [mode, setMode] = useState<'local' | 'github'>(initialGitHub ? 'github' : 'local');
+  const [mode, setMode] = useState<'local' | 'github'>(hosted || initialGitHub ? 'github' : 'local');
   const [githubUrl, setGithubUrl] = useState(initialGitHub ? `https://github.com/${initialGitHub.owner}/${initialGitHub.repo}` : '');
   const [githubRef, setGithubRef] = useState(initialGitHub?.requested_ref ?? '');
   const [github, setGithub] = useState<GitHubSnapshot | null>(initialGitHub);
@@ -30,9 +33,34 @@ export function StudioPage({ initialPath = '', initialReport = null, initialGitH
   const [impact, setImpact] = useState<ImpactResponse | null>(null);
   const [impactLoading, setImpactLoading] = useState(false);
   const [impactError, setImpactError] = useState<string | null>(null);
-  const [explorerOpen, setExplorerOpen] = useState(true);
+  const [explorerOpen, setExplorerOpen] = useState(() => window.innerWidth > 900);
   const [inspectorOpen, setInspectorOpen] = useState(false);
   const impactRequestId = useRef(0);
+
+  useEffect(() => {
+    if (hosted && mode === 'local') {
+      setMode('github');
+      setReport(null);
+      setSelectedId(null);
+      setImpact(null);
+      onReportChange?.(false);
+    }
+  }, [hosted, mode, onReportChange]);
+
+  useEffect(() => {
+    let wasNarrow = window.innerWidth <= 900;
+    const onResize = () => {
+      const narrow = window.innerWidth <= 900;
+      if (narrow && !wasNarrow) setExplorerOpen(false);
+      wasNarrow = narrow;
+    };
+    window.addEventListener('resize', onResize);
+    window.addEventListener('orientationchange', onResize);
+    return () => {
+      window.removeEventListener('resize', onResize);
+      window.removeEventListener('orientationchange', onResize);
+    };
+  }, []);
 
   const clearSelection = useCallback(() => {
     impactRequestId.current += 1;
@@ -137,6 +165,7 @@ export function StudioPage({ initialPath = '', initialReport = null, initialGitH
   }
 
   function switchMode(next: 'local' | 'github') {
+    if (hosted && next === 'local') return;
     if (loading || next === mode) return;
     const nextPath = next === 'local' && path.startsWith('gh:') ? '' : path;
     if (nextPath !== path) setPath(nextPath);
@@ -147,10 +176,16 @@ export function StudioPage({ initialPath = '', initialReport = null, initialGitH
 
   return (
     <main className="studio-main">
-        <div className="repository-modes" role="group" aria-label="Repository source">
+        {serverMode === 'unavailable' ? (
+          <div className="panel p-6 text-sm" role="alert">
+            <p>Backend unavailable. Start the ImportTrail server and retry.</p>
+            {onRetryHealth && <button type="button" className="button button-secondary mt-3" onClick={onRetryHealth}>Retry connection</button>}
+          </div>
+        ) : <>
+        {!hosted && <div className="repository-modes" role="group" aria-label="Repository source">
           <button type="button" aria-pressed={mode === 'local'} disabled={loading} onClick={() => switchMode('local')}>Local repository</button>
           <button type="button" aria-pressed={mode === 'github'} disabled={loading} onClick={() => switchMode('github')}>GitHub repository</button>
-        </div>
+        </div>}
         <form onSubmit={submit} className="studio-repository-bar">
           {mode === 'local' ? <label className="studio-path-label" htmlFor="repository-path">
             <span>Repository</span>
@@ -181,7 +216,7 @@ export function StudioPage({ initialPath = '', initialReport = null, initialGitH
         </div>}
         {loading && <p role="status" className="panel p-5 text-sm">Scanning and analyzing repository…</p>}
         {error && <p role="alert" className="rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-800">{error}</p>}
-        {!loading && !error && !report && <div className="panel p-10 text-center text-slate-500">Enter an absolute local path to see its dependency graph.</div>}
+        {!loading && !error && !report && <div className="panel p-10 text-center text-slate-500">{hosted || mode === 'github' ? 'Enter a public GitHub repository URL to see its dependency graph.' : 'Enter an absolute local path to see its dependency graph.'}</div>}
         {report && <>
           <div className="studio-metrics" aria-label="Analysis summary">
             <span><strong>{report.files.length}</strong> files</span><span><strong>{report.edges.length}</strong> connections</span>
@@ -227,6 +262,7 @@ export function StudioPage({ initialPath = '', initialReport = null, initialGitH
           <div id="studio-chat"><Suspense fallback={<p role="status" className="panel p-4 text-sm">Loading codebase chat…</p>}><CodebaseChat key={report.root} root={report.root} github={github}
             sourceFiles={report.files.map((file) => file.path)} onSelectFile={selectNode} /></Suspense></div>
           <div id="studio-diagnostics"><DiagnosticsPanel report={report} /></div>
+        </>}
         </>}
     </main>
   );

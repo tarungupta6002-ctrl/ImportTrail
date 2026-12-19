@@ -1,7 +1,13 @@
 /** Fetch real analysis data from the local FastAPI backend. */
 import type { AnalysisResponse, AnswerResponse, ChatProvider, ChatTurn, GitHubSnapshot,
   MLAnomalyResult, MLClusterResult, MLSearchResult, MLSimilarResult, MLStatus,
-  ImpactResponse, IndexStatus, SearchResponse } from './types';
+  ImpactResponse, IndexStatus, SearchResponse, ServerHealth } from './types';
+
+export async function serverHealth(signal?: AbortSignal): Promise<ServerHealth> {
+  const response = await fetch('/api/health', { signal });
+  if (!response.ok) throw new Error('Backend health check unavailable.');
+  return (await response.json()) as ServerHealth;
+}
 
 export async function analyzeRepository(path: string, signal?: AbortSignal): Promise<AnalysisResponse> {
   return postJson('/api/analyze', { path }, signal);

@@ -4,8 +4,10 @@ import { beforeEach, expect, it, vi } from 'vitest';
 import RootApp from './RootApp';
 import { report } from './test/fixture';
 
-const { analyzeRepository, importGitHub } = vi.hoisted(() => ({ analyzeRepository: vi.fn(), importGitHub: vi.fn() }));
-vi.mock('./api/client', () => ({ analyzeRepository, importGitHub }));
+const { analyzeRepository, importGitHub, serverHealth } = vi.hoisted(() => ({
+  analyzeRepository: vi.fn(), importGitHub: vi.fn(), serverHealth: vi.fn(),
+}));
+vi.mock('./api/client', () => ({ analyzeRepository, importGitHub, serverHealth }));
 vi.mock('./components/CodebaseChat', () => ({ CodebaseChat: () => <div>Codebase chat</div> }));
 vi.mock('./components/ml/MLDashboard', () => ({ MLDashboard: () => <div>ML dashboard</div> }));
 vi.mock('./components/GraphCanvas', () => ({ GraphCanvas: () => <div>Live dependency graph</div> }));
@@ -13,8 +15,11 @@ vi.mock('./components/GraphCanvas', () => ({ GraphCanvas: () => <div>Live depend
 beforeEach(() => {
   window.location.hash = '/home';
   window.localStorage.clear();
+  Object.defineProperty(window, 'innerWidth', { writable: true, configurable: true, value: 1440 });
   analyzeRepository.mockReset();
   importGitHub.mockReset();
+  serverHealth.mockReset();
+  serverHealth.mockResolvedValue({ status: 'ok', version: '0.6.0', hosted: false });
 });
 
 it('runs the public demo through GitHub import and real analysis APIs', async () => {
@@ -55,7 +60,7 @@ it('previews real analysis and opens that result in Studio', async () => {
   analyzeRepository.mockResolvedValue(report);
   const user = userEvent.setup();
   render(<RootApp />);
-  await user.type(screen.getByLabelText('Local repository path'), 'C:\\sample');
+  await user.type(await screen.findByLabelText('Local repository path'), 'C:\\sample');
   await user.click(screen.getByRole('button', { name: 'Preview graph' }));
   expect(await screen.findByRole('button', { name: /Explore this graph in Studio/ })).toBeInTheDocument();
   expect(screen.getByText('3')).toBeInTheDocument();
@@ -72,14 +77,37 @@ it('previews real analysis and opens that result in Studio', async () => {
   expect(screen.getByLabelText('Local repository path')).toBeInTheDocument();
 });
 
-it('uses live analysis in the hero repository preview', async () => {
-  analyzeRepository.mockResolvedValue(report);
+it('shows an interactive GitHub demo in the hero without a duplicate local path form', async () => {
   const user = userEvent.setup();
   render(<RootApp />);
-  await user.type(screen.getByLabelText('Repository path'), 'C:\\sample');
-  await user.click(screen.getByRole('button', { name: 'Analyze locally' }));
-  expect(await screen.findAllByText('Live dependency graph')).toHaveLength(2);
-  expect(analyzeRepository).toHaveBeenCalledWith('C:\\sample');
+  expect(screen.queryByLabelText('Repository path')).not.toBeInTheDocument();
+  expect(await screen.findByLabelText('Local repository path')).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: /Try a small public GitHub demo/ })).toBeInTheDocument();
+  await user.click(screen.getByRole('button', { name: 'Explore documentation' }));
+  expect(await screen.findByRole('heading', { name: 'Build with a clear map.' })).toBeInTheDocument();
+});
+
+it('hides local path actions in hosted mode across landing and Studio', async () => {
+  serverHealth.mockResolvedValue({ status: 'ok', version: '0.6.0', hosted: true });
+  const user = userEvent.setup();
+  render(<RootApp />);
+  expect(await screen.findByLabelText('Public GitHub repository URL')).toBeInTheDocument();
+  expect(screen.queryByLabelText('Local repository path')).not.toBeInTheDocument();
+  await user.click(screen.getByRole('button', { name: 'Open Studio ↗' }));
+  expect(await screen.findByLabelText('Public GitHub repository URL')).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Local repository' })).not.toBeInTheDocument();
+});
+
+it('shows unavailable retry state instead of assuming local mode when health check fails', async () => {
+  serverHealth
+    .mockRejectedValueOnce(new Error('offline'))
+    .mockResolvedValueOnce({ status: 'ok', version: '0.6.0', hosted: false });
+  const user = userEvent.setup();
+  render(<RootApp />);
+  expect(await screen.findByText(/Backend status unavailable/)).toBeInTheDocument();
+  expect(screen.queryByLabelText('Local repository path')).not.toBeInTheDocument();
+  await user.click(screen.getAllByRole('button', { name: 'Retry connection' })[0]);
+  expect(await screen.findByLabelText('Local repository path')).toBeInTheDocument();
 });
 
 it('collapses Studio navigation without hiding the workspace', async () => {

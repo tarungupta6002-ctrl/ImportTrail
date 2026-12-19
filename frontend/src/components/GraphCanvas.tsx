@@ -6,10 +6,21 @@ import type { AnalysisResponse, ImpactResponse } from '../api/types';
 import { computeFlowLayout, styleFlowLayout } from '../graph/layout';
 import type { FlowNodeData } from '../graph/layout';
 
+function nodeBadge(data: FlowNodeData): { text: string; className: string } {
+  if (data.kind === 'external') return { text: 'PKG', className: 'node-badge badge-pkg' };
+  const lower = data.fullPath.toLowerCase();
+  if (lower.endsWith('.tsx')) return { text: 'TSX', className: 'node-badge badge-tsx' };
+  if (lower.endsWith('.jsx')) return { text: 'JSX', className: 'node-badge badge-jsx' };
+  if (lower.endsWith('.ts') || lower.endsWith('.mts') || lower.endsWith('.cts')) return { text: 'TS', className: 'node-badge badge-ts' };
+  return { text: 'JS', className: 'node-badge badge-js' };
+}
+
 const FileNode = memo(function FileNode({ data }: NodeProps<Node<FlowNodeData>>) {
+  const badge = nodeBadge(data);
   return <div className="graph-node-label" title={data.fullPath}>
     <Handle type="target" position={Position.Left} />
-    <span>{data.label}</span>
+    <span className={badge.className} aria-hidden="true">{badge.text}</span>
+    <span className="node-text">{data.label}</span>
     <Handle type="source" position={Position.Right} />
   </div>;
 });

@@ -88,6 +88,15 @@ export function computeFlowLayout(report: AnalysisResponse, options: FlowFilterO
   };
 }
 
+function nodeTypeClass(raw: GraphNode): string {
+  if (raw.kind === 'external') return 'node-type-pkg';
+  const lower = raw.id.toLowerCase();
+  if (lower.endsWith('.tsx')) return 'node-type-tsx';
+  if (lower.endsWith('.jsx')) return 'node-type-jsx';
+  if (lower.endsWith('.ts') || lower.endsWith('.mts') || lower.endsWith('.cts')) return 'node-type-ts';
+  return 'node-type-js';
+}
+
 /** Apply selection and impact styling without re-running Dagre layout. */
 export function styleFlowLayout(
   layout: FlowLayout,
@@ -110,6 +119,7 @@ export function styleFlowLayout(
         position,
         data: { label, fullPath: raw.id, kind: raw.kind, inCycle, highlighted: Boolean(highlighted) },
         className: [raw.kind === 'external' ? 'external-node' : inCycle ? 'cycle-node' : 'file-node',
+          nodeTypeClass(raw),
           options.selectedId === raw.id ? 'selected' : '', highlighted ? 'impact-node' : '',
           (options.impact ? !highlighted : options.selectedId && !connected?.has(raw.id) && raw.id !== options.selectedId) ? 'muted-node' : ''].filter(Boolean).join(' '),
       };

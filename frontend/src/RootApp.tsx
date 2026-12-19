@@ -1,5 +1,6 @@
 /** Public pages and local analysis workspace. */
-import { lazy, Suspense, useEffect, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
+import { serverHealth } from './api/client';
 import type { AnalysisResponse, GitHubSnapshot } from './api/types';
 import { Brand } from './components/Brand';
 import { LandingPage } from './LandingPage';
@@ -10,6 +11,7 @@ const InsightsPage = lazy(() => import('./InsightsPage').then((module) => ({ def
 
 type Page = 'home' | 'studio' | 'docs' | 'insights';
 type Theme = 'dark' | 'light';
+export type ServerMode = 'loading' | 'local' | 'hosted' | 'unavailable';
 const PAGES: Page[] = ['home', 'studio', 'docs', 'insights'];
 function pageFromHash(): Page {
   const hash = window.location.hash;
@@ -22,17 +24,49 @@ export default function RootApp() {
   const [page, setPage] = useState<Page>(pageFromHash);
   const [theme, setTheme] = useState<Theme>(() =>
     window.localStorage.getItem('importtrail-theme') === 'dark' ? 'dark' : 'light');
-  const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [sidebarOpen, setSidebarOpen] = useState(() => window.innerWidth > 1024);
   const [studioPath, setStudioPath] = useState('');
   const [previewReport, setPreviewReport] = useState<AnalysisResponse | null>(null);
   const [previewGitHub, setPreviewGitHub] = useState<GitHubSnapshot | null>(null);
   const [studioReady, setStudioReady] = useState(false);
   const [studioSession, setStudioSession] = useState(0);
+  const [serverMode, setServerMode] = useState<ServerMode>('loading');
+  const [healthAttempt, setHealthAttempt] = useState(0);
+
+  const retryHealth = useCallback(() => {
+    setServerMode('loading');
+    setHealthAttempt((previous) => previous + 1);
+  }, []);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    let active = true;
+    void serverHealth(controller.signal).then((health) => {
+      if (active) setServerMode(health.hosted ? 'hosted' : 'local');
+    }).catch(() => {
+      if (active) setServerMode('unavailable');
+    });
+    return () => { active = false; controller.abort(); };
+  }, [healthAttempt]);
 
   useEffect(() => {
     const sync = () => setPage(pageFromHash());
     window.addEventListener('hashchange', sync);
     return () => window.removeEventListener('hashchange', sync);
+  }, []);
+  useEffect(() => {
+    let wasCompact = window.innerWidth <= 1024;
+    const onResize = () => {
+      const compact = window.innerWidth <= 1024;
+      if (compact && !wasCompact) setSidebarOpen(false);
+      wasCompact = compact;
+    };
+    window.addEventListener('resize', onResize);
+    window.addEventListener('orientationchange', onResize);
+    return () => {
+      window.removeEventListener('resize', onResize);
+      window.removeEventListener('orientationchange', onResize);
+    };
   }, []);
   useEffect(() => {
     window.localStorage.setItem('importtrail-theme', theme);
@@ -71,7 +105,12 @@ export default function RootApp() {
         <button type="button" className="button button-primary top-studio" onClick={() => openStudio()}>Open Studio ↗</button>
       </div>
     </header>
-    {page === 'home' && <LandingPage onOpenStudio={openStudio} onNavigate={navigate} />}
+    {serverMode === 'unavailable' && <div className="health-banner" role="alert">
+      <span>Backend status unavailable. Start the ImportTrail server and retry.</span>
+      <button type="button" className="button button-secondary" onClick={retryHealth}>Retry connection</button>
+    </div>}
+    {page === 'home' && <LandingPage onOpenStudio={openStudio} onNavigate={navigate}
+      serverMode={serverMode} onRetryHealth={retryHealth} />}
     {page === 'studio' && <div className="studio-shell">
       <aside className={sidebarOpen ? 'studio-sidebar' : 'studio-sidebar collapsed'} aria-label="Studio navigation">
         <button type="button" className="sidebar-toggle" onClick={() => setSidebarOpen(!sidebarOpen)}
@@ -89,6 +128,7 @@ export default function RootApp() {
       </aside>
       <Suspense fallback={<p role="status" className="panel p-6 text-sm">Loading Studio…</p>}>
         <StudioPage key={studioSession} initialPath={studioPath} initialReport={previewReport} initialGitHub={previewGitHub}
+          serverMode={serverMode} onRetryHealth={retryHealth}
           onReportChange={setStudioReady} onWorkspaceChange={updateStudioWorkspace} />
       </Suspense>
     </div>}
@@ -98,6 +138,6 @@ export default function RootApp() {
     {page === 'insights' && <Suspense fallback={<p role="status" className="panel p-6 text-sm">Loading ML insights…</p>}>
       <InsightsPage onOpenStudio={() => openStudio()} />
     </Suspense>}
-    <footer className="site-footer"><Brand compact /><span>Understand what your code depends on.</span><span>Local-first · JavaScript &amp; TypeScript</span></footer>
+    <footer className="site-footer"><Brand compact /><span>Understand what your code depends on.</span><span>{serverMode === 'hosted' ? 'Hosted mode · Public GitHub snapshots' : 'Local-first · JavaScript & TypeScript'}</span></footer>
   </div>;
 }

@@ -56,6 +56,12 @@ export interface GraphEdgeData {
   occurrences: DependencyData[];
 }
 
+export interface ServerHealth {
+  status: string;
+  version: string;
+  hosted: boolean;
+}
+
 export interface AnalysisResponse {
   root: string;
   files: FileData[];
