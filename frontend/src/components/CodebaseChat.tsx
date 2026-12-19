@@ -5,6 +5,14 @@ import type { AnswerResponse, ChatProvider, ChatTurn, IndexStatus, SearchRespons
 
 interface Props { root: string; sourceFiles: string[]; onSelectFile: (path: string) => void }
 const REMOTE: ChatProvider[] = ['gemini', 'openai', 'groq', 'openrouter'];
+function uniqueCitations(citations: AnswerResponse['citations']) {
+  const unique = new Map<string, AnswerResponse['citations'][number]>();
+  for (const item of citations) {
+    const key = `${item.path}\0${item.start_line}\0${item.end_line}`;
+    if (!unique.has(key)) unique.set(key, item);
+  }
+  return [...unique.values()];
+}
 
 export function CodebaseChat({ root, sourceFiles, onSelectFile }: Props) {
   const [status, setStatus] = useState<IndexStatus | null>(null);
@@ -92,16 +100,16 @@ export function CodebaseChat({ root, sourceFiles, onSelectFile }: Props) {
   function citation(path: string, start: number, end: number, label?: string) {
     const text = label ?? `${path}:L${start}${end === start ? '' : `-L${end}`}`;
     return sourceFiles.includes(path) ?
-      <button type="button" className="text-blue-700 underline" onClick={() => onSelectFile(path)}>{text}</button> :
+      <button type="button" className="citation-link" onClick={() => onSelectFile(path)}>{text}</button> :
       <span>{text}</span>;
   }
 
-  return <section className="panel space-y-4 p-5" aria-label="Codebase chat">
+  return <section className="panel chat-panel space-y-4 p-5" aria-label="Codebase chat">
     <div className="flex flex-wrap items-center justify-between gap-3">
-      <div><h2 className="text-lg font-semibold">Codebase search and chat</h2>
+      <div><p className="eyebrow">EVIDENCE WORKSPACE</p><h2 className="text-lg font-semibold">Codebase search and chat</h2>
         <p className="text-sm text-slate-600">Answers use indexed source evidence from this repository.</p></div>
       <button type="button" onClick={() => void refreshIndex()} disabled={busy}
-        className="rounded-lg bg-blue-700 px-4 py-2 text-sm font-semibold text-white disabled:opacity-60">
+        className="button button-secondary">
         {status?.indexed ? 'Refresh index' : 'Index repository'}</button>
     </div>
     {!status && !error && <p role="status">Checking index…</p>}
@@ -113,14 +121,14 @@ export function CodebaseChat({ root, sourceFiles, onSelectFile }: Props) {
       <label className="text-sm">Provider
         <select aria-label="Provider" value={provider} onChange={(event) => {
           setProvider(event.target.value as ChatProvider); setConsent(false);
-        }} className="mt-1 w-full rounded border p-2">
+        }} className="input mt-1 w-full">
           {(['ollama', ...REMOTE] as ChatProvider[]).map((item) =>
             <option key={item} value={item}>{item} {item === 'ollama' ? '· local' :
               providers && (providers[item] ? '· configured' : '· key missing')}</option>)}</select>
       </label>
       <label className="text-sm sm:col-span-2">Chat model
         <input aria-label="Chat model" value={model} onChange={(event) => setModel(event.target.value)}
-          placeholder="Model available in the selected service" className="mt-1 w-full rounded border p-2" /></label>
+          placeholder="Model available in the selected service" className="input mt-1 w-full" /></label>
     </div>
     {REMOTE.includes(provider) && <label className="flex gap-2 text-sm">
       <input type="checkbox" checked={consent} onChange={(event) => setConsent(event.target.checked)} />
@@ -129,18 +137,18 @@ export function CodebaseChat({ root, sourceFiles, onSelectFile }: Props) {
     <form onSubmit={(event) => { event.preventDefault(); void submit('ask'); }} className="flex flex-wrap gap-2">
       <input aria-label="Codebase question" value={question} maxLength={4096} disabled={busy}
         onChange={(event) => setQuestion(event.target.value)}
-        placeholder="Ask about this codebase" className="min-w-0 flex-1 rounded border p-2" />
+        placeholder="Ask about this codebase" className="input min-w-0 flex-1" />
       <button type="button" onClick={() => void submit('search')}
-        disabled={busy || !status?.indexed} className="rounded border px-4 py-2 disabled:opacity-50">Search</button>
+        disabled={busy || !status?.indexed} className="button button-secondary">Search</button>
       <button type="submit" disabled={busy || !status?.indexed}
-        className="rounded bg-blue-700 px-4 py-2 text-white disabled:opacity-50">Ask</button>
+        className="button button-primary">Ask</button>
       <button type="button" disabled={busy}
         onClick={() => { setAnswers([]); setHistory([]); setSearch(null); setQuestion(''); }}
-        className="rounded border px-4 py-2">Reset conversation</button>
+        className="button button-ghost">Reset conversation</button>
     </form>
     {busy && <p role="status">Working with the local index…</p>}
     {error && <p role="alert" className="text-red-700">{error}</p>}
-    {search && <div><h3 className="font-semibold">Search results</h3>
+    {search && <div className="chat-results"><h3 className="font-semibold">Search results</h3>
       {search.configuration_stale && <p className="text-amber-700">Index configuration changed. Refresh index.</p>}
       {search.stale_files.length > 0 && <p className="text-amber-700">Stale files: {search.stale_files.join(', ')}</p>}
       {search.hits.length === 0 && <p>No matching indexed chunks.</p>}
@@ -150,11 +158,11 @@ export function CodebaseChat({ root, sourceFiles, onSelectFile }: Props) {
         {hit.evidence?.map((step, index) => <p key={index} className="text-slate-600">
           {step.dependency_source}:{step.line} → {step.dependency_target} ({step.specifier})</p>)}
       </li>)}</ul></div>}
-    {answers.map((answer, index) => <article key={index} className="border-t pt-3 text-sm">
-      <p className="font-medium">{answer.question}</p><p className="whitespace-pre-wrap">{answer.answer}</p>
+    {answers.map((answer, index) => <article key={index} className="chat-answer text-sm">
+      <p className="chat-question">{answer.question}</p><p className="chat-response whitespace-pre-wrap">{answer.answer}</p>
       {answer.message && <p className="text-amber-700">{answer.message}</p>}
       {answer.stale_files.length > 0 && <p className="text-amber-700">Stale files: {answer.stale_files.join(', ')}</p>}
-      <ul className="mt-2 space-y-1">{answer.citations.map((item) => <li key={item.id}>
+      <ul className="citation-list mt-2 space-y-1">{uniqueCitations(answer.citations).map((item) => <li key={`${item.path}:${item.start_line}:${item.end_line}`}>
         {citation(item.path, item.start_line, item.end_line, item.id)} · {item.reason}
         {item.graph_evidence.map((step, stepIndex) => <p key={stepIndex} className="text-slate-600">
           {step.dependency_source}:{step.line} → {step.dependency_target} ({step.specifier})</p>)}

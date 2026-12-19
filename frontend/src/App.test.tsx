@@ -1,7 +1,7 @@
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, expect, it, vi } from 'vitest';
-import App from './App';
+import { StudioPage as App } from './StudioPage';
 import { impactReport, report } from './test/fixture';
 
 const { analyzeRepository, analyzeImpact } = vi.hoisted(() => ({

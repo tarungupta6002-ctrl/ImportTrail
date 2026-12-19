@@ -68,6 +68,8 @@ npm run dev
 
 Open `http://127.0.0.1:5173`. Enter an absolute path to a local repository. The development backend binds to `127.0.0.1:8000`; Vite also binds to `127.0.0.1` and proxies `/api` requests to it. The page displays actual source files, external packages, resolved edges, diagnostics, and local-file cycles. Select a node to see its import and export details. The first 100 detected cycles are shown, with a notice if more exist.
 
+The landing page introduces the product and can preview a repository using the live local analyzer. Open **Studio** for the full graph, impact, diagnostics, and cited codebase chat. Graph search, package and cycle filters, zoom, and Fit View operate on the current analysis response. The theme button switches between dark and light and remembers the choice in this browser. Documentation and ML insights describe existing SDK and CLI capabilities; the ML page does not expose an unfinished web analysis workflow. Retrieval figures on the landing page come from [the labeled Phase 7 fixture evaluation](docs/evaluation-milestone7.md) and include its limitations.
+
 The API accepts `POST /api/analyze` with JSON such as `{"path":"D:\\Projects\\sample","exclude":["*.test.ts"]}`. The path must be an absolute local directory. Its response contains the core `files`, `dependencies`, and `diagnostics`, plus graph `nodes`, `edges`, `cycles`, and `cycles_truncated`. Unresolved and ambiguous imports are shown as diagnostics and do not create graph edges.
 
 Run all checks with:

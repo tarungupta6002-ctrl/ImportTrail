@@ -14,7 +14,7 @@ export function ImpactPanel({ report, loading, error }: Props) {
       <p className="mt-1 text-sm text-slate-500">Potential static impact based on imports. Runtime behavior may differ.</p>
       {loading && <p role="status" className="mt-4 text-sm">Finding dependent files…</p>}
       {error && <p role="alert" className="mt-4 rounded-lg bg-red-50 p-3 text-sm text-red-800">{error}</p>}
-      {!report && !loading && !error && <p className="mt-4 text-sm text-slate-500">Select Analyze Impact for this file.</p>}
+      {!report && !loading && !error && <p className="mt-4 text-sm text-slate-500">Select a source file in the graph, then choose Analyze Impact.</p>}
       {report && <>
         <p className="mt-4 break-all font-mono text-sm font-semibold">Changed file: {report.changed_file}</p>
         <div className="mt-4 grid grid-cols-3 gap-2 text-center text-sm">

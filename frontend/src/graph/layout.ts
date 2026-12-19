@@ -1,47 +1,76 @@
 /** Convert actual API graph data into laid-out React Flow elements. */
 import dagre from '@dagrejs/dagre';
 import type { Edge, Node } from '@xyflow/react';
-import type { AnalysisResponse } from '../api/types';
+import type { AnalysisResponse, ImpactResponse } from '../api/types';
 
 export interface FlowNodeData extends Record<string, unknown> {
   label: string;
   kind: 'file' | 'external';
   inCycle: boolean;
+  highlighted: boolean;
 }
 
-export function toFlow(report: AnalysisResponse): { nodes: Node<FlowNodeData>[]; edges: Edge[] } {
+export interface FlowOptions {
+  query?: string;
+  showExternal?: boolean;
+  onlyCycles?: boolean;
+  selectedId?: string | null;
+  impact?: ImpactResponse | null;
+}
+
+export function toFlow(report: AnalysisResponse, options: FlowOptions = {}): { nodes: Node<FlowNodeData>[]; edges: Edge[] } {
   const layout = new dagre.graphlib.Graph();
-  layout.setGraph({ rankdir: 'LR', nodesep: 42, ranksep: 110 });
+  layout.setGraph({ rankdir: 'LR', nodesep: 70, ranksep: 130, marginx: 45, marginy: 45 });
   layout.setDefaultEdgeLabel(() => ({}));
   const cycleNodes = new Set(report.cycles.flat());
+  const impacted = new Set(options.impact?.affected_files.map((file) => file.path) ?? []);
+  const impactEdges = new Set<string>();
+  for (const file of options.impact?.affected_files ?? []) {
+    file.chain.slice(1).forEach((dependent, index) =>
+      impactEdges.add(`${dependent}\0${file.chain[index]}`));
+  }
   const cycleEdges = new Set<string>();
   for (const cycle of report.cycles) {
     cycle.forEach((source, index) => cycleEdges.add(`${source}\0${cycle[(index + 1) % cycle.length]}`));
   }
-  for (const node of report.nodes) layout.setNode(node.id, { width: 220, height: 64 });
-  for (const edge of report.edges) layout.setEdge(edge.source, edge.target);
+  const nodes = report.nodes.filter((node) =>
+    (options.showExternal !== false || node.kind !== 'external') &&
+    (!options.onlyCycles || cycleNodes.has(node.id)) &&
+    (!options.query || node.label.toLowerCase().includes(options.query.toLowerCase()) ||
+      node.id.toLowerCase().includes(options.query.toLowerCase())));
+  const visible = new Set(nodes.map((node) => node.id));
+  const edges = report.edges.filter((edge) => visible.has(edge.source) && visible.has(edge.target));
+  for (const node of nodes) layout.setNode(node.id, { width: 238, height: 76 });
+  for (const edge of edges) layout.setEdge(edge.source, edge.target);
   dagre.layout(layout);
 
   return {
-    nodes: report.nodes.map((node) => {
+    nodes: nodes.map((node) => {
       const position = layout.node(node.id);
+      const highlighted = impacted.has(node.id) || options.impact?.changed_file === node.id;
       return {
         id: node.id,
         type: 'default',
-        position: { x: position.x - 110, y: position.y - 32 },
-        data: { label: node.label, kind: node.kind, inCycle: cycleNodes.has(node.id) },
-        className: node.kind === 'external' ? 'external-node' : cycleNodes.has(node.id) ? 'cycle-node' : 'file-node',
+        position: { x: position.x - 119, y: position.y - 38 },
+        data: { label: node.label, kind: node.kind, inCycle: cycleNodes.has(node.id), highlighted: Boolean(highlighted) },
+        className: [node.kind === 'external' ? 'external-node' : cycleNodes.has(node.id) ? 'cycle-node' : 'file-node',
+          options.selectedId === node.id ? 'selected' : '', highlighted ? 'impact-node' : '',
+          options.impact && !highlighted ? 'muted-node' : ''].filter(Boolean).join(' '),
       };
     }),
-    edges: report.edges.map((edge) => {
+    edges: edges.map((edge) => {
       const cyclic = cycleEdges.has(`${edge.source}\0${edge.target}`);
+      const affected = impactEdges.has(`${edge.source}\0${edge.target}`);
       return {
         id: `${edge.source}\0${edge.target}`,
         source: edge.source,
         target: edge.target,
         label: edge.occurrences.length > 1 ? `${edge.occurrences.length} imports` : undefined,
-        animated: cyclic,
-        style: { stroke: cyclic ? '#f97316' : '#64748b', strokeWidth: cyclic ? 2.5 : 1.5 },
+        animated: cyclic && !options.impact,
+        className: affected ? 'impact-edge' : undefined,
+        style: { stroke: affected ? '#21d5bd' : cyclic ? '#f6ad55' : '#7591a4',
+          strokeWidth: affected ? 3 : cyclic ? 2.5 : 1.7,
+          opacity: options.impact && !affected ? 0.32 : 1 },
       };
     }),
   };

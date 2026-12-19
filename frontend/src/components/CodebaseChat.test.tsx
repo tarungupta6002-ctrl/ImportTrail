@@ -112,6 +112,22 @@ it('requires remote consent, supports follow-up history and reset', async () => 
   expect(screen.queryByRole('button', { name: 'E1' })).not.toBeInTheDocument();
 });
 
+it('shows one clickable source citation for duplicate source spans', async () => {
+  api.ragAsk.mockResolvedValue({ question: 'main', status: 'answered', answer: 'Same source [a.ts:L1-L2]',
+    citations: [
+      { id: 'E1', path: 'a.ts', start_line: 1, end_line: 2, chunk_id: 'one', reason: 'hybrid_seed', graph_evidence: [] },
+      { id: 'E2', path: 'a.ts', start_line: 1, end_line: 2, chunk_id: 'two', reason: 'graph_context', graph_evidence: [] },
+    ], provider: 'ollama', model: 'local', retrieval: 'graph', evidence_count: 2, stale_files: [], message: null });
+  const user = userEvent.setup();
+  render(<CodebaseChat root={ROOT} sourceFiles={['a.ts']} onSelectFile={vi.fn()} />);
+  await screen.findByText(/1 indexed files/);
+  await user.type(screen.getByLabelText('Chat model'), 'local');
+  await user.type(screen.getByLabelText('Codebase question'), 'main');
+  await user.click(screen.getByRole('button', { name: 'Ask' }));
+  expect(await screen.findByRole('button', { name: 'E1' })).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'E2' })).not.toBeInTheDocument();
+});
+
 it('shows stale index and provider failure without inventing an answer', async () => {
   api.ragStatus.mockResolvedValue({ indexed: true, file_count: 1, chunk_count: 1,
     configuration_stale: true, model: 'fixture', revision: 'r1' });

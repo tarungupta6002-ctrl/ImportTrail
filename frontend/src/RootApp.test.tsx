@@ -1,0 +1,60 @@
+import { render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { beforeEach, expect, it, vi } from 'vitest';
+import RootApp from './RootApp';
+import { report } from './test/fixture';
+
+const { analyzeRepository } = vi.hoisted(() => ({ analyzeRepository: vi.fn() }));
+vi.mock('./api/client', () => ({ analyzeRepository }));
+vi.mock('./components/CodebaseChat', () => ({ CodebaseChat: () => <div>Codebase chat</div> }));
+vi.mock('./components/GraphCanvas', () => ({ GraphCanvas: () => <div>Live dependency graph</div> }));
+
+beforeEach(() => {
+  window.location.hash = '/home';
+  window.localStorage.clear();
+  analyzeRepository.mockReset();
+});
+
+it('separates landing, Studio, documentation, and ML guidance', async () => {
+  const user = userEvent.setup();
+  render(<RootApp />);
+  expect(screen.getByRole('heading', { name: /Follow the imports/ })).toBeInTheDocument();
+  await user.click(screen.getByRole('button', { name: 'Open Studio ↗' }));
+  expect(screen.getByLabelText('Local repository path')).toBeInTheDocument();
+  expect(screen.queryByRole('link', { name: /Change impact/ })).not.toBeInTheDocument();
+  await user.click(screen.getByRole('button', { name: 'Documentation' }));
+  expect(screen.getByRole('heading', { name: 'Build with a clear map.' })).toBeInTheDocument();
+  await user.click(screen.getByRole('button', { name: 'ML insights' }));
+  expect(screen.getByText('Studio does not currently provide an ML dashboard.')).toBeInTheDocument();
+});
+
+it('switches theme and persists the selected theme', async () => {
+  const user = userEvent.setup();
+  render(<RootApp />);
+  await user.click(screen.getByRole('button', { name: 'Switch to light theme' }));
+  expect(document.documentElement.dataset.theme).toBe('light');
+  expect(window.localStorage.getItem('importtrail-theme')).toBe('light');
+});
+
+it('previews real analysis and opens that result in Studio', async () => {
+  analyzeRepository.mockResolvedValue(report);
+  const user = userEvent.setup();
+  render(<RootApp />);
+  await user.type(screen.getByLabelText('Local repository path'), 'C:\\sample');
+  await user.click(screen.getByRole('button', { name: 'Preview graph' }));
+  expect(await screen.findByRole('button', { name: /Explore this graph in Studio/ })).toBeInTheDocument();
+  expect(screen.getByText('3')).toBeInTheDocument();
+  expect(analyzeRepository).toHaveBeenCalledWith('C:\\sample');
+  await user.click(screen.getByRole('button', { name: /Explore this graph in Studio/ }));
+  expect(screen.getByText('Live dependency graph')).toBeInTheDocument();
+  expect(screen.getByRole('link', { name: /Change impact/ })).toBeInTheDocument();
+});
+
+it('collapses Studio navigation without hiding the workspace', async () => {
+  const user = userEvent.setup();
+  render(<RootApp />);
+  await user.click(screen.getByRole('button', { name: 'Open Studio ↗' }));
+  await user.click(screen.getByRole('button', { name: 'Collapse sidebar' }));
+  expect(screen.getByRole('button', { name: 'Expand sidebar' })).toBeInTheDocument();
+  expect(screen.getByLabelText('Local repository path')).toBeInTheDocument();
+});

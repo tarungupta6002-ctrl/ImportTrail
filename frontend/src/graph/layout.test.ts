@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { report } from '../test/fixture';
+import { impactReport, report } from '../test/fixture';
 import { toFlow } from './layout';
 
 describe('API graph mapping', () => {
@@ -20,5 +20,17 @@ describe('API graph mapping', () => {
   it('handles an empty repository', () => {
     const flow = toFlow({ ...report, nodes: [], edges: [], cycles: [] });
     expect(flow).toEqual({ nodes: [], edges: [] });
+  });
+
+  it('filters actual nodes and edges, then highlights impact chains', () => {
+    const filtered = toFlow(report, { query: 'a.ts' });
+    expect(filtered.nodes.map((node) => node.id)).toEqual(['a.ts']);
+    expect(filtered.edges).toEqual([]);
+    const noPackages = toFlow(report, { showExternal: false });
+    expect(noPackages.nodes.map((node) => node.id)).toEqual(['a.ts', 'b.ts']);
+    const highlighted = toFlow(report, { impact: impactReport, selectedId: 'a.ts' });
+    expect(highlighted.nodes.find((node) => node.id === 'b.ts')?.data.highlighted).toBe(true);
+    expect(highlighted.nodes.find((node) => node.id === 'a.ts')?.className).toContain('selected');
+    expect(highlighted.edges.find((edge) => edge.source === 'b.ts' && edge.target === 'a.ts')?.className).toBe('impact-edge');
   });
 });
