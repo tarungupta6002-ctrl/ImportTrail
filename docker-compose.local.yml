@@ -1,0 +1,8 @@
+# Local override: enables loopback-only local repository analysis.
+# Usage: docker compose -f docker-compose.yml -f docker-compose.local.yml up --build
+services:
+  importtrail:
+    environment:
+      IMPORTTRAIL_HOSTED: "0"
+    ports:
+      - "127.0.0.1:${IMPORTTRAIL_PORT:-8000}:8000"

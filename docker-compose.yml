@@ -1,0 +1,41 @@
+# Hosted production configuration (local filesystem paths disabled).
+# Pass optional API keys at runtime via env_file or your orchestrator — never bake them into images.
+services:
+  importtrail:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: importtrail:0.6.0
+    restart: unless-stopped
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    tmpfs:
+      - /tmp
+    ports:
+      - "127.0.0.1:${IMPORTTRAIL_PORT:-8000}:8000"
+    environment:
+      IMPORTTRAIL_HOST: "0.0.0.0"
+      IMPORTTRAIL_PORT: "8000"
+      IMPORTTRAIL_WORKERS: "${IMPORTTRAIL_WORKERS:-1}"
+      IMPORTTRAIL_HOSTED: "1"
+      IMPORTTRAIL_CORS_ORIGINS: "${IMPORTTRAIL_CORS_ORIGINS:-}"
+      IMPORTTRAIL_MAX_REQUEST_BYTES: "${IMPORTTRAIL_MAX_REQUEST_BYTES:-1048576}"
+      IMPORTTRAIL_RATE_LIMIT_ENABLED: "${IMPORTTRAIL_RATE_LIMIT_ENABLED:-1}"
+      IMPORTTRAIL_RATE_LIMIT_RPM: "${IMPORTTRAIL_RATE_LIMIT_RPM:-}"
+      IMPORTTRAIL_MAX_FILES: "${IMPORTTRAIL_MAX_FILES:-1000}"
+      IMPORTTRAIL_MAX_BYTES: "${IMPORTTRAIL_MAX_BYTES:-32000000}"
+      XDG_CACHE_HOME: "/data/cache"
+    volumes:
+      - importtrail-cache:/data/cache
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+volumes:
+  importtrail-cache:

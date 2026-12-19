@@ -1,0 +1,37 @@
+# Secrets and local configuration
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# VCS and editor state
+.git
+.gitignore
+.github
+.vscode
+.idea
+
+# Python artifacts and caches
+.venv
+venv
+__pycache__
+*.py[cod]
+*.egg-info
+.pytest_cache
+.mypy_cache
+.ruff_cache
+build
+dist
+
+# Frontend artifacts
+frontend/node_modules
+frontend/dist
+
+# Data, indexes, and docs/tests not needed at runtime
+*.sqlite3
+*.sqlite3-*
+tests
+evaluation
+docs
+AGENTS.md

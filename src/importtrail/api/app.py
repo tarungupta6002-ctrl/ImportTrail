@@ -9,6 +9,7 @@ import secrets
 
 from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 
 from importtrail.analysis import analyze_repository
@@ -307,3 +308,7 @@ async def rag_chat(request: RAGChatRequest, http_request: Request) -> dict[str, 
 
 
 app.include_router(create_ml_router(_validate_root, hold_root=_hold_root))
+
+_static_dir = os.environ.get("IMPORTTRAIL_STATIC_DIR", "").strip()
+if _static_dir and Path(_static_dir).is_dir():
+    app.mount("/", StaticFiles(directory=_static_dir, html=True), name="static")
