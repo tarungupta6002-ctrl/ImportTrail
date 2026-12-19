@@ -21,7 +21,7 @@ export interface FlowOptions {
 
 export function toFlow(report: AnalysisResponse, options: FlowOptions = {}): { nodes: Node<FlowNodeData>[]; edges: Edge[] } {
   const layout = new dagre.graphlib.Graph();
-  layout.setGraph({ rankdir: 'LR', nodesep: 70, ranksep: 130, marginx: 45, marginy: 45 });
+  layout.setGraph({ rankdir: 'LR', nodesep: 42, ranksep: 92, marginx: 35, marginy: 35, ranker: 'network-simplex' });
   layout.setDefaultEdgeLabel(() => ({}));
   const cycleNodes = new Set(report.cycles.flat());
   const impacted = new Set(options.impact?.affected_files.map((file) => file.path) ?? []);
@@ -41,7 +41,11 @@ export function toFlow(report: AnalysisResponse, options: FlowOptions = {}): { n
       node.id.toLowerCase().includes(options.query.toLowerCase())));
   const visible = new Set(nodes.map((node) => node.id));
   const edges = report.edges.filter((edge) => visible.has(edge.source) && visible.has(edge.target));
-  for (const node of nodes) layout.setNode(node.id, { width: 238, height: 76 });
+  const connected = new Set<string>();
+  for (const edge of edges) if (edge.source === options.selectedId || edge.target === options.selectedId) {
+    connected.add(edge.source); connected.add(edge.target);
+  }
+  for (const node of nodes) layout.setNode(node.id, { width: 190, height: 54 });
   for (const edge of edges) layout.setEdge(edge.source, edge.target);
   dagre.layout(layout);
 
@@ -52,12 +56,12 @@ export function toFlow(report: AnalysisResponse, options: FlowOptions = {}): { n
       return {
         id: node.id,
         type: 'file',
-        position: { x: position.x - 119, y: position.y - 38 },
+        position: { x: position.x - 95, y: position.y - 27 },
         data: { label: node.label.split(/[\\/]/).pop() ?? node.label, fullPath: node.id,
           kind: node.kind, inCycle: cycleNodes.has(node.id), highlighted: Boolean(highlighted) },
         className: [node.kind === 'external' ? 'external-node' : cycleNodes.has(node.id) ? 'cycle-node' : 'file-node',
           options.selectedId === node.id ? 'selected' : '', highlighted ? 'impact-node' : '',
-          options.impact && !highlighted ? 'muted-node' : ''].filter(Boolean).join(' '),
+          options.impact && !highlighted || options.selectedId && !connected.has(node.id) && node.id !== options.selectedId ? 'muted-node' : ''].filter(Boolean).join(' '),
       };
     }),
     edges: edges.map((edge) => {
@@ -67,6 +71,7 @@ export function toFlow(report: AnalysisResponse, options: FlowOptions = {}): { n
         id: `${edge.source}\0${edge.target}`,
         source: edge.source,
         target: edge.target,
+        type: 'smoothstep',
         label: edge.occurrences.length > 1 ? `${edge.occurrences.length} imports` : undefined,
         animated: cyclic && !options.impact,
         className: affected ? 'impact-edge' : undefined,

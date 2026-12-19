@@ -30,6 +30,11 @@ it('loads a repository, shows its findings, and selects a file', async () => {
   expect(screen.getByText('Unresolved import: ./missing')).toBeInTheDocument();
   await user.click(screen.getByText('Select a.ts'));
   expect(screen.getByRole('complementary', { name: 'Node details' })).toHaveTextContent('./missing');
+  expect(screen.getByRole('button', { name: /Source files/ })).toHaveAttribute('aria-expanded', 'true');
+  await user.click(screen.getByRole('button', { name: /Source files/ }));
+  expect(screen.getByRole('button', { name: /Files/ })).toHaveAttribute('aria-expanded', 'false');
+  await user.click(screen.getByRole('button', { name: /Inspector/ }));
+  expect(screen.queryByRole('complementary', { name: 'Node details' })).not.toBeInTheDocument();
 });
 
 it('shows loading while analysis is in progress', async () => {

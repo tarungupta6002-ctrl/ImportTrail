@@ -80,6 +80,6 @@ export default function RootApp() {
     </div>}
     {page === 'docs' && <DocsPage onOpenStudio={() => openStudio()} />}
     {page === 'insights' && <InsightsPage />}
-    <footer className="site-footer"><Brand compact /><span>Understand what your code depends on.</span><span>Local-first · JavaScript & TypeScript</span></footer>
+    <footer className="site-footer"><Brand compact /><span>Understand what your code depends on.</span><span>Local-first · JavaScript &amp; TypeScript</span></footer>
   </div>;
 }

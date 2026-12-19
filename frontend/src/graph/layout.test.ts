@@ -41,4 +41,15 @@ describe('API graph mapping', () => {
     expect(flow.nodes[0].data.label).toBe('component.tsx');
     expect(flow.nodes[0].data.fullPath).toBe('src/nested/component.tsx');
   });
+
+  it('dims nodes outside a selected file\'s immediate connections', () => {
+    const selected = toFlow(report, { selectedId: 'a.ts' });
+    expect(selected.nodes.find((node) => node.id === 'a.ts')?.className).toContain('selected');
+    expect(selected.nodes.find((node) => node.id === 'b.ts')?.className).not.toContain('muted-node');
+    expect(selected.nodes.find((node) => node.id === 'package:react')?.className).not.toContain('muted-node');
+    const disconnected = toFlow({ ...report, nodes: [...report.nodes,
+      { id: 'orphan.ts', label: 'orphan.ts', kind: 'file' }] }, { selectedId: 'a.ts' });
+    expect(disconnected.nodes.find((node) => node.id === 'orphan.ts')?.className).toContain('muted-node');
+    expect(disconnected.edges.every((edge) => edge.type === 'smoothstep')).toBe(true);
+  });
 });
