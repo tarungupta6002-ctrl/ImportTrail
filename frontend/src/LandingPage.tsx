@@ -1,9 +1,10 @@
 /** Product overview and a preview backed by actual local analysis. */
-import { useState } from 'react';
+import { lazy, Suspense, useState } from 'react';
 import type { FormEvent } from 'react';
 import { analyzeRepository, importGitHub } from './api/client';
 import type { AnalysisResponse, GitHubSnapshot } from './api/types';
-import { GraphCanvas } from './components/GraphCanvas';
+
+const GraphCanvas = lazy(() => import('./components/GraphCanvas').then((module) => ({ default: module.GraphCanvas })));
 
 interface Props {
   onOpenStudio: (path?: string, report?: AnalysisResponse | null, github?: GitHubSnapshot | null) => void;
@@ -48,7 +49,7 @@ export function LandingPage({ onOpenStudio, onNavigate }: Props) {
         <p className="hero-footnote">Local or public GitHub · No account required · AI source sharing is opt-in</p>
       </div>
       <div className="hero-live panel"><div className="hero-live-header"><strong>Repository preview</strong>{github ? <a href={github.source_url} target="_blank" rel="noopener noreferrer">{github.owner}/{github.repo} @ {github.commit.slice(0, 8)}</a> : <span>Live analysis</span>}</div>
-        {report ? <div className="hero-live-graph"><GraphCanvas report={report} onSelect={() => onOpenStudio(report.root, report, github)} /></div> :
+        {report ? <div className="hero-live-graph"><Suspense fallback={<p role="status">Loading graph…</p>}><GraphCanvas report={report} onSelect={() => onOpenStudio(report.root, report, github)} /></Suspense></div> :
           <div className="hero-live-empty"><p>See actual dependency paths from your repository.</p><form onSubmit={(event) => void preview(event)}><label htmlFor="hero-path">Repository path</label><input id="hero-path" className="input" value={path} onChange={(event) => setPath(event.target.value)} placeholder="D:\\my-project" /><button className="button button-primary" disabled={loading}>{loading ? 'Analyzing…' : 'Analyze locally'}</button></form><button type="button" className="text-link" disabled={loading} onClick={() => void demo()}>Try a small public GitHub demo →</button>{error && <p role="alert">{error}</p>}</div>}
       </div>
     </section>
@@ -57,7 +58,7 @@ export function LandingPage({ onOpenStudio, onNavigate }: Props) {
       <div className="preview-panel"><form onSubmit={(event) => void preview(event)} className="preview-form"><label htmlFor="preview-path">Local repository path</label><div><input id="preview-path" value={path} onChange={(event) => setPath(event.target.value)} placeholder="D:\\my-project" /><button className="button button-primary" disabled={loading}>{loading ? 'Analyzing…' : 'Preview graph'}</button></div></form>
         {error && <p role="alert" className="alert-error">{error}</p>}{loading && <p role="status">Scanning and analyzing repository…</p>}
         {!report && !loading && !error && <div className="preview-empty"><span className="preview-glyph" aria-hidden="true">⌁</span><strong>Your dependency map starts here</strong><p>The preview stays empty until you analyze a real repository.</p></div>}
-        {report && <div className="preview-result"><div className="preview-stats"><span><strong>{report.files.length}</strong> source files</span><span><strong>{report.edges.length}</strong> graph edges</span><span><strong>{report.cycles.length}</strong> cycles</span></div><p className="preview-path">{github ? `${github.owner}/${github.repo} @ ${github.commit.slice(0, 12)}` : report.root}</p><div className="landing-graph-preview"><GraphCanvas report={report} onSelect={() => onOpenStudio(report.root, report, github)} /></div><button className="button button-secondary" onClick={() => onOpenStudio(report.root, report, github)}>Explore this graph in Studio →</button></div>}
+        {report && <div className="preview-result"><div className="preview-stats"><span><strong>{report.files.length}</strong> source files</span><span><strong>{report.edges.length}</strong> graph edges</span><span><strong>{report.cycles.length}</strong> cycles</span></div><p className="preview-path">{github ? `${github.owner}/${github.repo} @ ${github.commit.slice(0, 12)}` : report.root}</p><div className="landing-graph-preview"><Suspense fallback={<p role="status">Loading graph…</p>}><GraphCanvas report={report} onSelect={() => onOpenStudio(report.root, report, github)} /></Suspense></div><button className="button button-secondary" onClick={() => onOpenStudio(report.root, report, github)}>Explore this graph in Studio →</button></div>}
       </div></section>
     <section className="landing-section architecture-section"><div className="section-intro"><p className="eyebrow">ARCHITECTURE</p><h2>One engine. Several ways in.</h2></div><div className="architecture-flow"><div><strong>JS / TS repository</strong><span>Local files</span></div><b>→</b><div><strong>Python core</strong><span>Parse · resolve · graph</span></div><b>→</b><div><strong>Studio · SDK · CLI</strong><span>Explore and automate</span></div></div><p className="architecture-note">Optional ML indexing and cited answers build on the same local analysis. Remote AI requires explicit configuration and source-sharing consent.</p></section>
     <section className="landing-section benchmark-section"><div className="section-intro"><p className="eyebrow">MEASURED, NOT ESTIMATED</p><h2>Retrieval on a labeled fixture.</h2><p>One local Windows run · 12 JS/TS files · 14 manually labeled queries · cached code embedding model.</p></div><div className="benchmark-grid"><div><span>Hybrid Recall@1</span><strong>0.9167</strong></div><div><span>Hybrid MRR</span><strong>1.0000</strong></div><div><span>Hybrid median retrieval</span><strong>28.954 ms</strong></div><div><span>GraphRAG median retrieval</span><strong>37.769 ms</strong></div></div><p className="benchmark-note">Small, simple fixture; results do not predict performance on unfamiliar repositories. GraphRAG did not improve retrieval on this fixture and added latency. <a href="https://github.com/tarungupta6002-ctrl/ImportTrail/blob/main/docs/evaluation-milestone7.md" target="_blank" rel="noreferrer">Read method and limitations ↗</a></p></section>

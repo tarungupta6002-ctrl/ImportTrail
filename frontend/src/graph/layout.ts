@@ -3,6 +3,9 @@ import dagre from '@dagrejs/dagre';
 import type { Edge, Node } from '@xyflow/react';
 import type { AnalysisResponse, ImpactResponse } from '../api/types';
 
+type GraphNode = AnalysisResponse['nodes'][number];
+type GraphEdge = AnalysisResponse['edges'][number];
+
 export interface FlowNodeData extends Record<string, unknown> {
   label: string;
   fullPath: string;
@@ -11,62 +14,111 @@ export interface FlowNodeData extends Record<string, unknown> {
   highlighted: boolean;
 }
 
-export interface FlowOptions {
+export interface FlowFilterOptions {
   query?: string;
   showExternal?: boolean;
   onlyCycles?: boolean;
+}
+
+export interface FlowStyleOptions {
   selectedId?: string | null;
   impact?: ImpactResponse | null;
 }
 
-export function toFlow(report: AnalysisResponse, options: FlowOptions = {}): { nodes: Node<FlowNodeData>[]; edges: Edge[] } {
+export interface FlowOptions extends FlowFilterOptions, FlowStyleOptions {}
+
+export interface PositionedNode {
+  raw: GraphNode;
+  label: string;
+  inCycle: boolean;
+  position: { x: number; y: number };
+}
+
+export interface FlowLayout {
+  nodes: PositionedNode[];
+  edges: GraphEdge[];
+  cycleEdges: Set<string>;
+  neighbors: Map<string, Set<string>>;
+}
+
+/** Run Dagre once for the current graph structure and active filters. */
+export function computeFlowLayout(report: AnalysisResponse, options: FlowFilterOptions = {}): FlowLayout {
   const layout = new dagre.graphlib.Graph();
   layout.setGraph({ rankdir: 'LR', nodesep: 42, ranksep: 92, marginx: 35, marginy: 35, ranker: 'network-simplex' });
   layout.setDefaultEdgeLabel(() => ({}));
   const cycleNodes = new Set(report.cycles.flat());
+  const cycleEdges = new Set<string>();
+  for (const cycle of report.cycles) {
+    cycle.forEach((source, index) => cycleEdges.add(`${source}\0${cycle[(index + 1) % cycle.length]}`));
+  }
+  const query = options.query?.toLowerCase() ?? '';
+  const nodes = report.nodes.filter((node) =>
+    (options.showExternal !== false || node.kind !== 'external') &&
+    (!options.onlyCycles || cycleNodes.has(node.id)) &&
+    (!query || node.label.toLowerCase().includes(query) ||
+      node.id.toLowerCase().includes(query)));
+  const visible = new Set(nodes.map((node) => node.id));
+  const edges = report.edges.filter((edge) => visible.has(edge.source) && visible.has(edge.target));
+  const neighbors = new Map<string, Set<string>>();
+  for (const edge of edges) {
+    let from = neighbors.get(edge.source);
+    if (!from) { from = new Set(); neighbors.set(edge.source, from); }
+    from.add(edge.target);
+    let to = neighbors.get(edge.target);
+    if (!to) { to = new Set(); neighbors.set(edge.target, to); }
+    to.add(edge.source);
+  }
+  for (const node of nodes) layout.setNode(node.id, { width: 190, height: 54 });
+  for (const edge of edges) layout.setEdge(edge.source, edge.target);
+  if (nodes.length > 0) dagre.layout(layout);
+
+  return {
+    nodes: nodes.map((raw) => {
+      const position = layout.node(raw.id);
+      return {
+        raw,
+        label: raw.label.split(/[\\/]/).pop() ?? raw.label,
+        inCycle: cycleNodes.has(raw.id),
+        position: { x: position.x - 95, y: position.y - 27 },
+      };
+    }),
+    edges,
+    cycleEdges,
+    neighbors,
+  };
+}
+
+/** Apply selection and impact styling without re-running Dagre layout. */
+export function styleFlowLayout(
+  layout: FlowLayout,
+  options: FlowStyleOptions = {},
+): { nodes: Node<FlowNodeData>[]; edges: Edge[] } {
   const impacted = new Set(options.impact?.affected_files.map((file) => file.path) ?? []);
   const impactEdges = new Set<string>();
   for (const file of options.impact?.affected_files ?? []) {
     file.chain.slice(1).forEach((dependent, index) =>
       impactEdges.add(`${dependent}\0${file.chain[index]}`));
   }
-  const cycleEdges = new Set<string>();
-  for (const cycle of report.cycles) {
-    cycle.forEach((source, index) => cycleEdges.add(`${source}\0${cycle[(index + 1) % cycle.length]}`));
-  }
-  const nodes = report.nodes.filter((node) =>
-    (options.showExternal !== false || node.kind !== 'external') &&
-    (!options.onlyCycles || cycleNodes.has(node.id)) &&
-    (!options.query || node.label.toLowerCase().includes(options.query.toLowerCase()) ||
-      node.id.toLowerCase().includes(options.query.toLowerCase())));
-  const visible = new Set(nodes.map((node) => node.id));
-  const edges = report.edges.filter((edge) => visible.has(edge.source) && visible.has(edge.target));
-  const connected = new Set<string>();
-  for (const edge of edges) if (edge.source === options.selectedId || edge.target === options.selectedId) {
-    connected.add(edge.source); connected.add(edge.target);
-  }
-  for (const node of nodes) layout.setNode(node.id, { width: 190, height: 54 });
-  for (const edge of edges) layout.setEdge(edge.source, edge.target);
-  dagre.layout(layout);
+  const connected = options.selectedId ? layout.neighbors.get(options.selectedId) : undefined;
 
   return {
-    nodes: nodes.map((node) => {
-      const position = layout.node(node.id);
-      const highlighted = impacted.has(node.id) || options.impact?.changed_file === node.id;
+    nodes: layout.nodes.map(({ raw, label, inCycle, position }) => {
+      const highlighted = impacted.has(raw.id) || options.impact?.changed_file === raw.id;
       return {
-        id: node.id,
+        id: raw.id,
         type: 'file',
-        position: { x: position.x - 95, y: position.y - 27 },
-        data: { label: node.label.split(/[\\/]/).pop() ?? node.label, fullPath: node.id,
-          kind: node.kind, inCycle: cycleNodes.has(node.id), highlighted: Boolean(highlighted) },
-        className: [node.kind === 'external' ? 'external-node' : cycleNodes.has(node.id) ? 'cycle-node' : 'file-node',
-          options.selectedId === node.id ? 'selected' : '', highlighted ? 'impact-node' : '',
-          (options.impact ? !highlighted : options.selectedId && !connected.has(node.id) && node.id !== options.selectedId) ? 'muted-node' : ''].filter(Boolean).join(' '),
+        position,
+        data: { label, fullPath: raw.id, kind: raw.kind, inCycle, highlighted: Boolean(highlighted) },
+        className: [raw.kind === 'external' ? 'external-node' : inCycle ? 'cycle-node' : 'file-node',
+          options.selectedId === raw.id ? 'selected' : '', highlighted ? 'impact-node' : '',
+          (options.impact ? !highlighted : options.selectedId && !connected?.has(raw.id) && raw.id !== options.selectedId) ? 'muted-node' : ''].filter(Boolean).join(' '),
       };
     }),
-    edges: edges.map((edge) => {
-      const cyclic = cycleEdges.has(`${edge.source}\0${edge.target}`);
+    edges: layout.edges.map((edge) => {
+      const cyclic = layout.cycleEdges.has(`${edge.source}\0${edge.target}`);
       const affected = impactEdges.has(`${edge.source}\0${edge.target}`);
+      const touchesSelection = Boolean(options.selectedId &&
+        (edge.source === options.selectedId || edge.target === options.selectedId));
       return {
         id: `${edge.source}\0${edge.target}`,
         source: edge.source,
@@ -75,14 +127,17 @@ export function toFlow(report: AnalysisResponse, options: FlowOptions = {}): { n
         label: edge.occurrences.length > 1 ? `${edge.occurrences.length} imports` : undefined,
         animated: cyclic && !options.impact,
         className: affected ? 'impact-edge' : undefined,
-        style: { stroke: affected ? '#2668bd' : options.selectedId &&
-          (edge.source === options.selectedId || edge.target === options.selectedId) ? '#2668bd' :
-          cyclic ? '#bd7518' : '#87939d',
-          strokeWidth: affected || (options.selectedId &&
-            (edge.source === options.selectedId || edge.target === options.selectedId)) ? 2.7 : 1.5,
-          opacity: (options.impact ? !affected : options.selectedId &&
-            edge.source !== options.selectedId && edge.target !== options.selectedId) ? 0.22 : 1 },
+        style: {
+          stroke: affected || touchesSelection ? '#2668bd' : cyclic ? '#bd7518' : '#87939d',
+          strokeWidth: affected || touchesSelection ? 2.7 : 1.5,
+          opacity: (options.impact ? !affected : options.selectedId && !touchesSelection) ? 0.22 : 1,
+        },
       };
     }),
   };
+}
+
+/** Convenience helper combining layout computation and styling. */
+export function toFlow(report: AnalysisResponse, options: FlowOptions = {}): { nodes: Node<FlowNodeData>[]; edges: Edge[] } {
+  return styleFlowLayout(computeFlowLayout(report, options), options);
 }

@@ -35,12 +35,12 @@ it('separates landing, Studio, documentation, and ML guidance', async () => {
   render(<RootApp />);
   expect(screen.getByRole('heading', { name: /Follow the imports/ })).toBeInTheDocument();
   await user.click(screen.getByRole('button', { name: 'Open Studio ↗' }));
-  expect(screen.getByLabelText('Local repository path')).toBeInTheDocument();
+  expect(await screen.findByLabelText('Local repository path')).toBeInTheDocument();
   expect(screen.queryByRole('link', { name: /Change impact/ })).not.toBeInTheDocument();
   await user.click(screen.getByRole('button', { name: 'Documentation' }));
-  expect(screen.getByRole('heading', { name: 'Build with a clear map.' })).toBeInTheDocument();
+  expect(await screen.findByRole('heading', { name: 'Build with a clear map.' })).toBeInTheDocument();
   await user.click(screen.getByRole('button', { name: 'ML insights' }));
-  expect(screen.getByRole('button', { name: 'Open Studio' })).toBeInTheDocument();
+  expect(await screen.findByRole('button', { name: 'Open Studio' })).toBeInTheDocument();
 });
 
 it('switches theme and persists the selected theme', async () => {

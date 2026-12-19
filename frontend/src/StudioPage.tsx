@@ -1,5 +1,5 @@
 /** Repository workspace backed by the existing analysis, impact, and RAG APIs. */
-import { useRef, useState } from 'react';
+import { lazy, Suspense, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { analyzeImpact, analyzeRepository, importGitHub, refreshGitHub } from './api/client';
 import type { AnalysisResponse, GitHubSnapshot, ImpactResponse } from './api/types';
@@ -7,8 +7,9 @@ import { DetailsPanel } from './components/DetailsPanel';
 import { DiagnosticsPanel } from './components/DiagnosticsPanel';
 import { GraphCanvas } from './components/GraphCanvas';
 import { ImpactPanel } from './components/ImpactPanel';
-import { CodebaseChat } from './components/CodebaseChat';
-import { MLDashboard } from './components/ml/MLDashboard';
+
+const CodebaseChat = lazy(() => import('./components/CodebaseChat').then((module) => ({ default: module.CodebaseChat })));
+const MLDashboard = lazy(() => import('./components/ml/MLDashboard').then((module) => ({ default: module.MLDashboard })));
 
 export function StudioPage({ initialPath = '', initialReport = null, initialGitHub = null, onReportChange,
   onWorkspaceChange }: {
@@ -188,10 +189,10 @@ export function StudioPage({ initialPath = '', initialReport = null, initialGitH
             </section>
           }
           <div id="studio-impact"><ImpactPanel report={impact} loading={impactLoading} error={impactError} /></div>
-          <div id="studio-ml"><MLDashboard key={report.root} root={report.root} github={github}
-            onSelectFile={selectNode} /></div>
-          <div id="studio-chat"><CodebaseChat key={report.root} root={report.root} github={github}
-            sourceFiles={report.files.map((file) => file.path)} onSelectFile={selectNode} /></div>
+          <div id="studio-ml"><Suspense fallback={<p role="status" className="panel p-4 text-sm">Loading ML insights…</p>}><MLDashboard key={report.root} root={report.root} github={github}
+            onSelectFile={selectNode} /></Suspense></div>
+          <div id="studio-chat"><Suspense fallback={<p role="status" className="panel p-4 text-sm">Loading codebase chat…</p>}><CodebaseChat key={report.root} root={report.root} github={github}
+            sourceFiles={report.files.map((file) => file.path)} onSelectFile={selectNode} /></Suspense></div>
           <div id="studio-diagnostics"><DiagnosticsPanel report={report} /></div>
         </>}
     </main>

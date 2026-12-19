@@ -1,11 +1,12 @@
 /** Public pages and local analysis workspace. */
-import { useEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useState } from 'react';
 import type { AnalysisResponse, GitHubSnapshot } from './api/types';
 import { Brand } from './components/Brand';
 import { LandingPage } from './LandingPage';
-import { StudioPage } from './StudioPage';
-import { DocsPage } from './DocsPage';
-import { InsightsPage } from './InsightsPage';
+
+const StudioPage = lazy(() => import('./StudioPage').then((module) => ({ default: module.StudioPage })));
+const DocsPage = lazy(() => import('./DocsPage').then((module) => ({ default: module.DocsPage })));
+const InsightsPage = lazy(() => import('./InsightsPage').then((module) => ({ default: module.InsightsPage })));
 
 type Page = 'home' | 'studio' | 'docs' | 'insights';
 type Theme = 'dark' | 'light';
@@ -85,11 +86,17 @@ export default function RootApp() {
           <div className="sidebar-note">Local analysis. Source leaves your machine only with explicit remote AI consent.</div>
         </>}
       </aside>
-      <StudioPage key={studioSession} initialPath={studioPath} initialReport={previewReport} initialGitHub={previewGitHub}
-        onReportChange={setStudioReady} onWorkspaceChange={updateStudioWorkspace} />
+      <Suspense fallback={<p role="status" className="panel p-6 text-sm">Loading Studio…</p>}>
+        <StudioPage key={studioSession} initialPath={studioPath} initialReport={previewReport} initialGitHub={previewGitHub}
+          onReportChange={setStudioReady} onWorkspaceChange={updateStudioWorkspace} />
+      </Suspense>
     </div>}
-    {page === 'docs' && <DocsPage onOpenStudio={() => openStudio()} />}
-    {page === 'insights' && <InsightsPage onOpenStudio={() => openStudio()} />}
+    {page === 'docs' && <Suspense fallback={<p role="status" className="panel p-6 text-sm">Loading documentation…</p>}>
+      <DocsPage onOpenStudio={() => openStudio()} />
+    </Suspense>}
+    {page === 'insights' && <Suspense fallback={<p role="status" className="panel p-6 text-sm">Loading ML insights…</p>}>
+      <InsightsPage onOpenStudio={() => openStudio()} />
+    </Suspense>}
     <footer className="site-footer"><Brand compact /><span>Understand what your code depends on.</span><span>Local-first · JavaScript &amp; TypeScript</span></footer>
   </div>;
 }

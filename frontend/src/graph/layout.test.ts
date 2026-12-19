@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { impactReport, report } from '../test/fixture';
-import { toFlow } from './layout';
+import { computeFlowLayout, styleFlowLayout, toFlow } from './layout';
 
 describe('API graph mapping', () => {
   it('uses real response nodes and edges, including packages and cycles', () => {
@@ -84,5 +84,13 @@ describe('API graph mapping', () => {
     expect(flow.edges.find((edge) => edge.source === 'c.ts' && edge.target === 'b.ts')?.className).toBe('impact-edge');
     expect(flow.edges.find((edge) => edge.source === 'c.ts' && edge.target === 'b.ts')?.style?.opacity).toBe(1);
     expect(flow.edges.find((edge) => edge.source === 'd.ts' && edge.target === 'c.ts')?.style?.opacity).toBe(0.22);
+  });
+
+  it('reuses memoized positions across selection and impact styling updates', () => {
+    const base = computeFlowLayout(report);
+    const first = styleFlowLayout(base, { selectedId: 'a.ts' });
+    const second = styleFlowLayout(base, { selectedId: 'b.ts', impact: impactReport });
+    expect(second.nodes[0].position).toBe(first.nodes[0].position);
+    expect(second.nodes.find((node) => node.id === 'b.ts')?.className).toContain('selected');
   });
 });
