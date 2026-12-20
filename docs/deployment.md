@@ -49,7 +49,7 @@ Optional LLM provider keys (`GEMINI_API_KEY`, `GROQ_API_KEY`, `OPENAI_API_KEY`, 
 curl http://127.0.0.1:8000/api/health
 ```
 
-Returns `{"status":"ok","version":"0.6.0","hosted":true}` without exposing secrets, environment variables, or host filesystem paths.
+Returns `{"status":"ok","version":"0.6.1","hosted":true}` without exposing secrets, environment variables, or host filesystem paths.
 
 ## Security Notes
 

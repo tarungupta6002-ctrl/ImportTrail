@@ -3,6 +3,7 @@
 import pytest
 from urllib.request import ProxyHandler
 
+from importtrail import __version__
 from importtrail.rag import (GeminiProvider, LLMMessage, LLMProviderError,
                              OllamaProvider, OpenAICompatibleProvider)
 from importtrail.rag.llm import UrllibTransport
@@ -133,7 +134,7 @@ def test_loopback_transport_disables_proxy_but_remote_keeps_proxy_discovery(monk
     assert all(any(isinstance(handler, ProxyHandler) and handler.proxies == {}
                    for handler in handlers) for handlers in seen[:3])
     assert not any(isinstance(handler, ProxyHandler) for handler in seen[3])
-    assert all(request.get_header("User-agent") == "ImportTrail/0.6.0"
+    assert all(request.get_header("User-agent") == f"ImportTrail/{__version__}"
                and request.get_header("Accept") == "application/json"
                for request in requests)
 

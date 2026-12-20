@@ -33,7 +33,7 @@ from importtrail.scanner import scan_repository
 try:
     _VERSION = package_version("importtrail")
 except PackageNotFoundError:
-    _VERSION = "0.6.0"
+    _VERSION = "0+unknown"
 
 _DEFAULT_HOSTED_MAX_FILES = 1000
 _DEFAULT_HOSTED_MAX_BYTES = 32_000_000
