@@ -1,22 +1,38 @@
 [build-system]
-requires = ["setuptools>=68", "wheel"]
+requires = ["setuptools>=77", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "importtrail"
 version = "0.6.0"
-description = "Local JavaScript and TypeScript dependency analysis SDK and CLI"
-readme = "README.md"
+description = "Local-first JavaScript and TypeScript dependency graph, static change-impact, and evidence-grounded code search SDK, CLI, and Studio"
+readme = "README.pypi.md"
 requires-python = ">=3.12"
 license = "MIT"
 authors = [{name = "ImportTrail contributors"}]
-keywords = ["dependencies", "javascript", "typescript", "graph", "static-analysis"]
+keywords = [
+  "dependencies",
+  "javascript",
+  "typescript",
+  "dependency-graph",
+  "static-analysis",
+  "impact-analysis",
+  "circular-dependencies",
+  "tree-sitter",
+  "fastapi",
+  "rag",
+]
 classifiers = [
   "Development Status :: 3 - Alpha",
+  "Environment :: Console",
+  "Environment :: Web Environment",
   "Intended Audience :: Developers",
+  "Operating System :: OS Independent",
   "Programming Language :: Python :: 3",
   "Programming Language :: Python :: 3.12",
   "Topic :: Software Development :: Libraries :: Python Modules",
+  "Topic :: Software Development :: Quality Assurance",
+  "Typing :: Typed",
 ]
 dependencies = [
   "tree-sitter>=0.25,<0.28",
@@ -33,17 +49,28 @@ dependencies = [
 dev = ["httpx>=0.27,<1", "pytest>=8,<10", "build>=1,<2"]
 ml = ["sentence-transformers>=3,<6", "scikit-learn>=1.5,<2"]
 
+[project.urls]
+Homepage = "https://github.com/tarungupta6002-ctrl/ImportTrail"
+Repository = "https://github.com/tarungupta6002-ctrl/ImportTrail"
+Documentation = "https://github.com/tarungupta6002-ctrl/ImportTrail#documentation"
+Issues = "https://github.com/tarungupta6002-ctrl/ImportTrail/issues"
+Changelog = "https://github.com/tarungupta6002-ctrl/ImportTrail/blob/v0.6.0/docs/releases/0.6.0.md"
+
 [project.scripts]
 importtrail = "importtrail.cli:main"
 importtrail-analyze = "importtrail.analysis_cli:main"
 importtrail-serve = "importtrail.api.serve:main"
 importtrail-cli = "importtrail.sdk_cli.app:main"
 
+[tool.setuptools]
+include-package-data = true
+
 [tool.setuptools.packages.find]
 where = ["src"]
 
 [tool.setuptools.package-data]
 importtrail = ["py.typed"]
+"importtrail.api" = ["static/*", "static/assets/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

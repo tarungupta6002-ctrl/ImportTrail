@@ -78,10 +78,15 @@ def test_export_formats_and_overwrite_protection(tmp_path: Path) -> None:
 
 
 def test_serve_reuses_loopback_backend(monkeypatch) -> None:
-    calls: list[str] = []
-    monkeypatch.setattr("importtrail.sdk_cli.app.serve_backend", lambda: calls.append("started"))
+    calls: list[int | None] = []
+    monkeypatch.setattr("importtrail.sdk_cli.app.serve_backend",
+                        lambda *, port=None: calls.append(port))
 
-    result = runner.invoke(app, ["serve"])
+    default_result = runner.invoke(app, ["serve"])
+    port_result = runner.invoke(app, ["serve", "--port", "9001"])
+    invalid_result = runner.invoke(app, ["serve", "--port", "70000"])
 
-    assert result.exit_code == 0
-    assert calls == ["started"]
+    assert default_result.exit_code == 0
+    assert port_result.exit_code == 0
+    assert invalid_result.exit_code != 0
+    assert calls == [None, 9001]

@@ -307,8 +307,20 @@ async def rag_chat(request: RAGChatRequest, http_request: Request) -> dict[str, 
         raise _rag_error(error) from error
 
 
+def _resolve_static_dir() -> Path | None:
+    """Resolve explicit IMPORTTRAIL_STATIC_DIR or fall back to bundled Studio assets."""
+    configured = os.environ.get("IMPORTTRAIL_STATIC_DIR", "").strip()
+    if configured:
+        candidate = Path(configured)
+        return candidate if candidate.is_dir() else None
+    bundled = Path(__file__).resolve().parent / "static"
+    if bundled.is_dir() and (bundled / "index.html").is_file():
+        return bundled
+    return None
+
+
 app.include_router(create_ml_router(_validate_root, hold_root=_hold_root))
 
-_static_dir = os.environ.get("IMPORTTRAIL_STATIC_DIR", "").strip()
-if _static_dir and Path(_static_dir).is_dir():
-    app.mount("/", StaticFiles(directory=_static_dir, html=True), name="static")
+_static_dir = _resolve_static_dir()
+if _static_dir is not None:
+    app.mount("/", StaticFiles(directory=str(_static_dir), html=True), name="static")

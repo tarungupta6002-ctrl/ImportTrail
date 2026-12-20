@@ -139,9 +139,18 @@ def export_command(
 
 
 @app.command()
-def serve() -> None:
+def serve(
+    port: int | None = typer.Option(
+        None,
+        "--port",
+        min=1,
+        max=65535,
+        help="Port to listen on (defaults to IMPORTTRAIL_PORT or 8000)",
+    ),
+) -> None:
     """Start the local website backend on 127.0.0.1:8000."""
-    serve_backend()
+    with _errors():
+        serve_backend(port=port)
 
 
 @app.callback()

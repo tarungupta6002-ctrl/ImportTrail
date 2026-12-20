@@ -25,7 +25,7 @@ RUN groupadd --system --gid 10001 importtrail \
     && mkdir -p /data/cache \
     && chown -R importtrail:importtrail /data/cache
 
-COPY pyproject.toml LICENSE MANIFEST.in README.md ./
+COPY pyproject.toml LICENSE MANIFEST.in README.md README.pypi.md ./
 COPY src ./src
 RUN pip install --no-cache-dir .
 

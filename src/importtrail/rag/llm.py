@@ -1,6 +1,7 @@
 """Small, explicit chat-provider adapters with no network work at import time."""
 
 from dataclasses import dataclass
+from importlib.metadata import PackageNotFoundError, version as package_version
 import json
 import os
 from typing import Any, Literal, Protocol
@@ -9,6 +10,11 @@ from urllib.parse import quote, urlparse
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
 from importtrail.rag.config import load_local_env
+
+try:
+    _USER_AGENT = f"ImportTrail/{package_version('importtrail')}"
+except PackageNotFoundError:
+    _USER_AGENT = "ImportTrail/0+unknown"
 
 
 @dataclass(frozen=True, slots=True)
@@ -53,7 +59,7 @@ class UrllibTransport:
         request = Request(url, data=json.dumps(payload).encode("utf-8"),
                           headers={"Content-Type": "application/json",
                                    "Accept": "application/json",
-                                   "User-Agent": "ImportTrail/0.6.0", **headers}, method="POST")
+                                   "User-Agent": _USER_AGENT, **headers}, method="POST")
         try:
             # A redirect could silently send source text or an API key elsewhere.
             handlers = [_NoRedirect()]
