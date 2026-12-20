@@ -103,6 +103,19 @@ async function postJson<T>(url: string, body: object, signal?: AbortSignal): Pro
     } catch {
       // Keep the HTTP status if the server did not send JSON.
     }
+    if (response.status === 429 && url.startsWith('/api/github/')) {
+      const retry = response.headers.get('Retry-After');
+      if (retry) {
+        const when = /^\d+$/.test(retry) ? Date.now() + Number(retry) * 1000 : Date.parse(retry);
+        if (Number.isFinite(when) && when > Date.now() && when <= Date.now() + 86_400_000) {
+          const local = new Date(when).toLocaleString(undefined, {
+            month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit',
+            second: '2-digit', timeZoneName: 'short',
+          });
+          message = `${message} Try again at ${local}.`;
+        }
+      }
+    }
     throw new Error(message);
   }
   return (await response.json()) as T;

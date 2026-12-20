@@ -50,6 +50,7 @@ if _cors_origins:
         allow_credentials=True,
         allow_methods=["GET", "POST", "OPTIONS"],
         allow_headers=["Content-Type"],
+        expose_headers=["Retry-After"],
     )
 _snapshots = SnapshotStore()
 
@@ -106,7 +107,7 @@ async def github_import(payload: GitHubImportRequest, request: Request,
         snapshot = await run_in_threadpool(_snapshots.import_repository,
                                            payload.url, payload.ref, session, payload.refresh)
     except GitHubError as error:
-        raise HTTPException(status_code=error.status, detail=str(error)) from error
+        raise HTTPException(status_code=error.status, detail=str(error), headers=error.headers) from error
     response.set_cookie("it_session", session, httponly=True, samesite="strict",
                         secure=_hosted(), max_age=7 * 24 * 3600)
     return snapshot.to_dict()
@@ -122,7 +123,7 @@ async def github_refresh(payload: GitHubRefreshRequest, request: Request) -> dic
             f"https://github.com/{snapshot.owner}/{snapshot.repo}",
             snapshot.requested_ref, _session(request), True)).to_dict()
     except GitHubError as error:
-        raise HTTPException(status_code=error.status, detail=str(error)) from error
+        raise HTTPException(status_code=error.status, detail=str(error), headers=error.headers) from error
 
 
 @app.get("/api/github/repositories/{repository_id}")

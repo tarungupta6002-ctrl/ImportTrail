@@ -69,7 +69,7 @@ def test_import_persists_verified_snapshot_and_reuses_it(tmp_path: Path) -> None
     before = len(client.calls)
     second = store.import_repository("https://github.com/example/demo", None, SESSION)
     assert second.token == first.token
-    assert len(client.calls) == before + 3  # repo, commit, tree; no blobs again
+    assert len(client.calls) == before + 2  # confirm public visibility and resolve branch
     branch = store.import_repository("https://github.com/example/demo", "feature/test", SESSION)
     assert branch.requested_ref == "feature/test"
     assert branch.token != first.token
@@ -237,3 +237,175 @@ def test_rate_limit_is_reported_without_response_body(monkeypatch: pytest.Monkey
     with pytest.raises(GitHubError, match="rate limit") as result:
         client.get("/repos/example/demo")
     assert result.value.status == 429
+
+
+def test_public_blob_cache_rechecks_visibility_and_isolates_sessions(tmp_path: Path) -> None:
+    url = "https://github.com/example/demo"
+    client = FixtureClient({"a.ts": b"shared", "b.ts": b"shared", "main.ts": b"original"})
+    store = SnapshotStore(tmp_path, client)  # type: ignore[arg-type]
+    first = store.import_repository(url, None, SESSION)
+    assert len(client.calls) == 5  # metadata, commit, tree, two distinct blobs
+    second = store.import_repository(url, None, "d" * 64)
+    assert len(client.calls) == 8
+    assert first.root != second.root and first.token != second.token
+    assert (second.root / "a.ts").read_bytes() == b"shared"
+    with pytest.raises(GitHubError):
+        store.find(second.token, SESSION)
+    original = client.get
+
+    def private(path: str, limit: int = 8_000_000) -> dict[str, object]:
+        assert path == "/repos/example/demo"
+        return {"private": True, "visibility": "private"}
+
+    client.get = private  # type: ignore[method-assign]
+    with pytest.raises(GitHubError, match="Only public"):
+        store.import_repository(url, None, SESSION)
+    client.get = original  # type: ignore[method-assign]
+    client.files["main.ts"] = b"changed"
+    updated = store.import_repository(url, None, "e" * 64)
+    assert len(client.calls) == 12  # three checks plus just the changed blob
+    assert (updated.root / "main.ts").read_bytes() == b"changed"
+
+
+def test_cache_evicts_oldest_verified_bytes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from importtrail.github import snapshots
+    monkeypatch.setattr(snapshots, "_MAX_TOTAL_BYTES", 6)
+    client = FixtureClient({"a.ts": b"first"})
+    store = SnapshotStore(tmp_path, client)  # type: ignore[arg-type]
+    url = "https://github.com/example/demo"
+    store.import_repository(url, None, SESSION)
+    client.files = {"a.ts": b"second"}
+    store.import_repository(url, None, "d" * 64)
+    client.files = {"a.ts": b"first"}
+    store.import_repository(url, None, "e" * 64)
+    assert sum("/git/blobs/" in path for path in client.calls) == 3
+    assert store._blob_bytes == 5
+
+
+@pytest.mark.parametrize("credential", ["", "fixture.read-only"])
+def test_only_dedicated_credential_on_fixed_host(
+    credential: str, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from urllib.request import Request
+    from urllib.error import URLError
+    monkeypatch.setenv("GITHUB_TOKEN", "unrelated-credential")
+    monkeypatch.setenv("IMPORTTRAIL_GITHUB_TOKEN", credential)
+    client = GitHubClient()
+    seen = []
+
+    def inspect(request: Request, timeout: int) -> None:
+        seen.append(request.full_url)
+        assert request.get_header("Authorization") == (f"Bearer {credential}" if credential else None)
+        assert "Authorization" not in request.headers  # never forwarded on redirects
+        raise URLError("fixture.read-only")
+
+    monkeypatch.setattr(client._opener, "open", inspect)
+    with pytest.raises(GitHubError, match="unavailable") as caught:
+        client.get("/repos/example/demo")
+    assert "fixture.read-only" not in str(caught.value)
+    with pytest.raises(GitHubError, match="Invalid GitHub API path"):
+        client.get("https://other.example/repos/example/demo")
+    assert seen == ["https://api.github.com/repos/example/demo"]
+
+
+def test_invalid_credential_stays_local(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("IMPORTTRAIL_GITHUB_TOKEN", "fixture\r\nBad: header")
+    client = GitHubClient()
+    monkeypatch.setattr(client._opener, "open", lambda *_a, **_kw: pytest.fail("sent bad header"))
+    with pytest.raises(GitHubError) as caught:
+        client.get("/repos/example/demo")
+    assert caught.value.status == 503 and "fixture" not in str(caught.value)
+
+
+def test_import_reports_reset_and_stops_requests_until_reset(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from email.message import Message
+    from email.utils import formatdate
+    from urllib.error import HTTPError
+    from unittest.mock import Mock
+    import importlib
+    api = importlib.import_module("importtrail.api.app")
+    monkeypatch.setenv("IMPORTTRAIL_GITHUB_TOKEN", "fixture.read-only")
+    client = GitHubClient()
+    monkeypatch.setattr(api, "_snapshots", SnapshotStore(tmp_path, client))
+    reset = int(time.time()) + 180
+    headers = Message()
+    headers["X-RateLimit-Remaining"] = "0"
+    headers["X-RateLimit-Reset"] = str(reset)
+    opener = Mock(side_effect=HTTPError("https://api.github.com", 403, "fixture.read-only", headers, None))
+    monkeypatch.setattr(client._opener, "open", opener)
+    with TestClient(api.app, base_url="https://testserver") as browser:
+        for _ in range(2):
+            response = browser.post("/api/github/import", json={"url": "https://github.com/example/demo"})
+            assert response.status_code == 429
+            assert response.headers["Retry-After"] == formatdate(reset, usegmt=True)
+            assert "fixture.read-only" not in response.text + str(response.headers)
+        assert opener.call_count == 1
+    monkeypatch.setattr(time, "time", lambda: reset + 1)
+    opener.side_effect = HTTPError("https://api.github.com", 401, "fixture.read-only", Message(), None)
+    with pytest.raises(GitHubError) as caught:
+        client.get("/repos/example/demo")
+    assert caught.value.status == 503 and "fixture.read-only" not in str(caught.value)
+    assert opener.call_count == 2
+
+
+def test_secondary_limit_and_untrusted_headers() -> None:
+    from email.message import Message
+    from importtrail.github.snapshots import _retry_time
+    headers = Message()
+    headers["Retry-After"] = "45"
+    headers["X-RateLimit-Remaining"] = "3"
+    headers["X-RateLimit-Reset"] = "5000"
+    assert _retry_time(headers, 1000.25) == 1046
+    headers.replace_header("X-RateLimit-Remaining", "0")
+    assert _retry_time(headers, 1000.25) == 5000
+    headers.replace_header("Retry-After", "invalid")
+    headers.replace_header("X-RateLimit-Reset", "9" * 100)
+    assert _retry_time(headers, 1000.25) is None
+
+
+def test_authenticated_import_recovers_after_partial_download(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """After a rate limit, reuse verified bytes but never publish an incomplete snapshot."""
+    from email.message import Message
+    from io import BytesIO
+    import json
+    from urllib.error import HTTPError
+    from urllib.request import Request
+    from urllib.response import addinfourl
+
+    monkeypatch.setenv("IMPORTTRAIL_GITHUB_TOKEN", "fixture.read-only")
+    client = GitHubClient()
+    store = SnapshotStore(tmp_path, client)
+    fixture = FixtureClient({"a.ts": b"first", "b.ts": b"second"})
+    url = "https://github.com/example/demo"
+    failed = False
+
+    def respond(request: Request, timeout: int) -> addinfourl:
+        nonlocal failed
+        assert request.get_header("Authorization") == "Bearer fixture.read-only"
+        assert request.full_url.startswith("https://api.github.com/repos/example/demo")
+        path = request.full_url.removeprefix("https://api.github.com")
+        data = fixture.get(path)
+        if not failed and path.endswith(fixture.sha(b"second")):
+            failed = True
+            headers = Message()
+            headers["Retry-After"] = "60"
+            raise HTTPError(request.full_url, 429, "limit", headers, None)
+        return addinfourl(BytesIO(json.dumps(data).encode()), Message(), request.full_url, 200)
+
+    monkeypatch.setattr(client._opener, "open", respond)
+    with pytest.raises(GitHubError) as caught:
+        store.import_repository(url, None, SESSION)
+    assert caught.value.status == 429 and caught.value.headers.get("Retry-After")
+    assert not list(tmp_path.iterdir())
+    now = time.time()
+    monkeypatch.setattr(time, "time", lambda: now + 65)
+    result = store.import_repository(url, None, SESSION)
+    assert (result.root / "b.ts").read_bytes() == b"second"
+    assert sum(p.endswith(fixture.sha(b"first")) for p in fixture.calls) == 1
+    assert sum(p.endswith(fixture.sha(b"second")) for p in fixture.calls) == 2
+    assert "fixture.read-only" not in json.dumps(result.to_dict())
+    assert "fixture.read-only" not in (result.root.parent / "manifest.json").read_text()

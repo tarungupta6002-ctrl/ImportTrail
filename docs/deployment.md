@@ -32,6 +32,7 @@ Only use `IMPORTTRAIL_HOSTED=0` on a trusted local machine.
 | `IMPORTTRAIL_PORT` | `8000` | Listening port (1–65535) |
 | `IMPORTTRAIL_WORKERS` | `1` | Must remain `1` (rate limiter and snapshot locks are in-memory per process) |
 | `IMPORTTRAIL_HOSTED` | unset (`1` in Docker) | Set to `1` to disable local paths and mark session cookies `Secure` |
+| `IMPORTTRAIL_GITHUB_TOKEN` | unset | Optional backend-only credential for [public GitHub imports](github.md#github-api-limits). Use public repositories (read-only) only. |
 | `IMPORTTRAIL_STATIC_DIR` | unset (`/app/static` in Docker) | Optional directory containing built `frontend/dist` assets |
 | `IMPORTTRAIL_CORS_ORIGINS` | empty (same-origin only) | Comma-separated explicit `http(s)` origins (wildcards ignored) |
 | `IMPORTTRAIL_MAX_REQUEST_BYTES` | `1048576` (1 MiB) | Maximum request body size |

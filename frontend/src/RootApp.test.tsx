@@ -180,3 +180,14 @@ it('preserves initial and re-analyzed Studio state across Documentation navigati
   expect(screen.getByText('Live dependency graph')).toBeInTheDocument();
   expect(screen.getByRole('link', { name: /Change impact/ })).toBeInTheDocument();
 });
+
+it('preserves the retry time on the hosted demo without suggesting a local path', async () => {
+  const user = userEvent.setup();
+  serverHealth.mockResolvedValue({ status: 'ok', version: '0.6.1', hosted: true });
+  const message = 'GitHub API rate limit reached. Try again at Dec 20, 10:45:00 PM IST.';
+  importGitHub.mockRejectedValue(new Error(message));
+  render(<RootApp />);
+  await user.click(screen.getByRole('button', { name: /Try a small public GitHub demo/ }));
+  expect(await screen.findByText(message)).toBeVisible();
+  expect(analyzeRepository).not.toHaveBeenCalled();
+});

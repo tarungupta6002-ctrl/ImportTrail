@@ -63,11 +63,7 @@ function LocalSetup() {
 }
 
 function demoErrorMessage(cause: unknown): string {
-  const message = cause instanceof Error ? cause.message : 'GitHub demo unavailable.';
-  if (/rate limit|429/i.test(message)) {
-    return 'GitHub API rate limit reached. Wait briefly and retry, or analyze a local repository below.';
-  }
-  return message;
+  return cause instanceof Error ? cause.message : 'GitHub demo unavailable.';
 }
 
 export function LandingPage({ onOpenStudio, onNavigate, serverMode, onRetryHealth }: Props) {

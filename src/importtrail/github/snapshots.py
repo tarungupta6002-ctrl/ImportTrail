@@ -7,9 +7,12 @@ archive extractor, redirect, or repository-supplied URL is used.
 from __future__ import annotations
 
 import base64
+from collections import OrderedDict
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
+from email.message import Message
+from email.utils import formatdate
 import errno
 from hashlib import sha1, sha256
 import json
@@ -45,9 +48,22 @@ _TTL_SECONDS = 7 * 24 * 3600
 class GitHubError(ValueError):
     """A safe, user-facing GitHub import failure."""
 
-    def __init__(self, message: str, status: int = 422) -> None:
+    def __init__(self, message: str, status: int = 422, *, retry_at: int | None = None) -> None:
         super().__init__(message)
         self.status = status
+        self.headers = {"Retry-After": formatdate(retry_at, usegmt=True)} if retry_at else {}
+
+
+def _retry_time(headers: Message, now: float) -> int | None:
+    """Use GitHub's primary reset and secondary delay, never arbitrary header text."""
+    reset = headers.get("X-RateLimit-Reset", "")
+    delay = headers.get("Retry-After", "")
+    times = []
+    if headers.get("X-RateLimit-Remaining") == "0" and re.fullmatch(r"[0-9]{1,10}", reset):
+        times.append(int(reset))
+    if re.fullmatch(r"[0-9]{1,5}", delay) and int(delay) > 0:
+        times.append(int(now) + 1 + int(delay))
+    return max((t for t in times if now < t <= now + 86400), default=None)
 
 
 def parse_url(value: str) -> tuple[str, str]:
@@ -102,15 +118,26 @@ class GitHubClient:
                 return None
 
         self._opener = build_opener(ProxyHandler({}), RejectRedirect())
+        # Never inherit a developer's gh CLI or CI credentials.
+        self._token = os.environ.get("IMPORTTRAIL_GITHUB_TOKEN", "").strip()
+        self._retry_at = 0
+        self._quota_lock = threading.Lock()
 
     def get(self, path: str, limit: int = _MAX_TREE_BYTES) -> dict[str, object]:
         if not path.startswith("/repos/") or any(c in path for c in "\r\n\\"):
             raise GitHubError("Invalid GitHub API path")
+        with self._quota_lock:
+            if self._retry_at > time.time():
+                raise GitHubError("GitHub API rate limit reached.", 429, retry_at=self._retry_at)
         request = Request("https://api.github.com" + path, headers={
             "Accept": "application/vnd.github+json",
             "User-Agent": "ImportTrail-public-snapshot",
             "X-GitHub-Api-Version": "2022-11-28",
         })
+        if self._token:
+            if not re.fullmatch(r"[A-Za-z0-9._~-]{1,512}", self._token):
+                raise GitHubError("Invalid server GitHub credential configuration.", 503)
+            request.add_unredirected_header("Authorization", f"Bearer {self._token}")
         try:
             with self._opener.open(request, timeout=15) as response:
                 if response.geturl() != request.full_url:
@@ -119,10 +146,19 @@ class GitHubClient:
                 if len(data) > limit:
                     raise GitHubError("GitHub response exceeds the download limit", 413)
         except HTTPError as error:
-            if error.code in (403, 429) and error.headers.get("X-RateLimit-Remaining") == "0":
-                raise GitHubError("GitHub API rate limit reached; retry after reset", 429) from None
-            if error.code in (403, 429):
-                raise GitHubError("GitHub temporarily rejected the request; retry later", 429) from None
+            error.close()
+            if error.code == 429 or (error.code == 403 and (
+                    error.headers.get("X-RateLimit-Remaining") == "0" or "Retry-After" in error.headers)):
+                retry_at = _retry_time(error.headers, time.time())
+                if retry_at:
+                    with self._quota_lock:
+                        self._retry_at = max(self._retry_at, retry_at)
+                    raise GitHubError("GitHub API rate limit reached.", 429, retry_at=retry_at) from None
+                raise GitHubError("GitHub API rate limit reached. Try again later.", 429) from None
+            if error.code == 401:
+                raise GitHubError("GitHub rejected the server credential. Contact the operator.", 503) from None
+            if error.code == 403:
+                raise GitHubError("GitHub denied access to this repository.", 403) from None
             if error.code == 404:
                 raise GitHubError("Public GitHub repository or revision not found", 404) from None
             raise GitHubError(f"GitHub API returned HTTP {error.code}", 502) from None
@@ -166,7 +202,40 @@ class SnapshotStore:
         self.client = client or GitHubClient()
         self._lock = threading.Lock()
         self._active: dict[Path, int] = {}
+        # Cache only verified public bytes. Each session still gets its own files and ID.
+        self._blobs: OrderedDict[tuple[str, str, str], bytes] = OrderedDict()
+        self._blob_bytes = 0
         self.base.mkdir(parents=True, exist_ok=True)
+
+    def _read_blob(self, owner: str, repo: str, digest: str, size: int) -> bytes:
+        """Called only after fresh public metadata, commit and tree checks."""
+        key = (owner.lower(), repo.lower(), digest)
+        with self._lock:
+            cached = self._blobs.get(key)
+            if cached is not None:
+                if len(cached) != size:
+                    raise GitHubError("GitHub blob integrity check failed", 502)
+                self._blobs.move_to_end(key)
+                return cached
+
+        blob = self.client.get(f"/repos/{owner}/{repo}/git/blobs/{digest}",
+                               2 * _MAX_FILE_BYTES + 4096)
+        if blob.get("encoding") != "base64" or blob.get("sha") != digest:
+            raise GitHubError("GitHub blob identity mismatch", 502)
+        try:
+            content = base64.b64decode(blob["content"], validate=False)
+        except (ValueError, TypeError, KeyError):
+            raise GitHubError("GitHub blob content is invalid", 502) from None
+        actual = sha1(b"blob " + str(len(content)).encode() + b"\0" + content).hexdigest()
+        if len(content) != size or actual != digest:
+            raise GitHubError("GitHub blob integrity check failed", 502)
+        with self._lock:
+            if key not in self._blobs:
+                self._blobs[key] = content
+                self._blob_bytes += len(content)
+                while len(self._blobs) > 512 or self._blob_bytes > _MAX_TOTAL_BYTES:
+                    self._blob_bytes -= len(self._blobs.popitem(last=False)[1])
+        return content
 
     @contextmanager
     def hold(self, path: Path) -> Iterator[None]:
@@ -286,11 +355,13 @@ class SnapshotStore:
             raise GitHubError("Invalid import session", 403)
         self.cleanup()
         repository = self.client.get(f"/repos/{owner}/{repo}", 100_000)
-        if repository.get("private") is not False or repository.get("visibility", "public") != "public":
+        if repository.get("private") is not False or repository.get("visibility") != "public":
             raise GitHubError("Only public GitHub repositories are supported", 403)
         requested = ref or repository.get("default_branch")
         if not isinstance(requested, str) or not requested or len(requested) > 200 or any(
             c in requested for c in "\r\n?&#\\") or requested.startswith(("/", "-")):
+            raise GitHubError("Invalid branch or commit")
+        if requested in (".", ".."):
             raise GitHubError("Invalid branch or commit")
         encoded = quote(requested, safe="")
         commit_data = self.client.get(f"/repos/{owner}/{repo}/commits/{encoded}", 500_000)
@@ -302,6 +373,14 @@ class SnapshotStore:
         tree_sha = tree_body.get("sha") if isinstance(tree_body, dict) else None
         if not isinstance(tree_sha, str) or not _SHA.fullmatch(tree_sha):
             raise GitHubError("GitHub returned an invalid commit tree", 502)
+        identity = sha256(f"{session}\0{owner.lower()}\0{repo.lower()}\0{commit}\0{requested}".encode()).hexdigest()
+        destination = self.base / identity
+        if destination.exists():
+            manifest = destination / "manifest.json"
+            with self._lock:
+                if manifest.is_file():
+                    value = json.loads(manifest.read_text(encoding="utf-8"))
+                    return self._find_unlocked(value["token"], session)
         tree = self.client.get(f"/repos/{owner}/{repo}/git/trees/{tree_sha}?recursive=1")
         if tree.get("truncated") is not False:
             raise GitHubError("Repository tree is incomplete or too large", 413)
@@ -343,14 +422,6 @@ class SnapshotStore:
             if total > _MAX_TOTAL_BYTES or len(selected) >= _MAX_FILES:
                 raise GitHubError("Repository exceeds the import budget", 413)
             selected.append((path, blob_sha.lower(), size))
-        identity = sha256(f"{session}\0{owner.lower()}\0{repo.lower()}\0{commit}\0{requested}".encode()).hexdigest()
-        destination = self.base / identity
-        if destination.exists():
-            for folder in (destination,):
-                manifest = folder / "manifest.json"
-                if manifest.is_file():
-                    value = json.loads(manifest.read_text(encoding="utf-8"))
-                    return self.find(value["token"], session)
         staging = Path(tempfile.mkdtemp(prefix=".incoming-", dir=self.base))
         try:
             root = staging / "source"
@@ -358,17 +429,7 @@ class SnapshotStore:
             for path, blob_sha, size in selected:
                 if time.monotonic() > deadline:
                     raise GitHubError("GitHub import exceeded its time budget", 504)
-                blob = self.client.get(f"/repos/{owner}/{repo}/git/blobs/{blob_sha}",
-                                       2 * _MAX_FILE_BYTES + 4096)
-                if blob.get("encoding") != "base64" or blob.get("sha") != blob_sha:
-                    raise GitHubError("GitHub blob identity mismatch", 502)
-                try:
-                    content = base64.b64decode(blob["content"], validate=False)
-                except (ValueError, TypeError, KeyError):
-                    raise GitHubError("GitHub blob content is invalid", 502) from None
-                actual = sha1(b"blob " + str(len(content)).encode() + b"\0" + content).hexdigest()
-                if len(content) != size or actual != blob_sha:
-                    raise GitHubError("GitHub blob integrity check failed", 502)
+                content = self._read_blob(owner, repo, blob_sha, size)
                 target = root.joinpath(*path.split("/"))
                 target.parent.mkdir(parents=True, exist_ok=True)
                 target.write_bytes(content)

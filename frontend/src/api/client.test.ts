@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest';
-import { analyzeImpact, analyzeRepository, ragAsk, ragIndex, ragSearch, ragStatus } from './client';
+import { analyzeImpact, analyzeRepository, importGitHub, refreshGitHub, ragAsk, ragIndex, ragSearch, ragStatus } from './client';
 import { impactReport, report } from '../test/fixture';
 
 afterEach(() => vi.unstubAllGlobals());
@@ -60,4 +60,21 @@ it('posts repository-scoped RAG requests and explicit consent', async () => {
     path: 'C:\\repo', question: 'imports', provider: 'gemini', model: 'model',
     history: [{ role: 'user', content: 'earlier' }], consent_remote_source: true, graph: true,
   });
+});
+
+it('shows GitHub retry dates in local time for import and refresh', async () => {
+  const date = new Date(Date.now() + 120_000);
+  const detail = 'GitHub API rate limit reached.';
+  const headers = new Headers({ 'Retry-After': date.toUTCString() });
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
+    ok: false, status: 429, headers, json: async () => ({ detail }),
+  }));
+  const expected = date.toLocaleString(undefined, {
+    month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit',
+    second: '2-digit', timeZoneName: 'short',
+  });
+  await expect(importGitHub('https://github.com/example/demo')).rejects.toThrow(expected);
+  await expect(refreshGitHub('gh:demo')).rejects.toThrow(expected);
+  headers.set('Retry-After', 'invalid');
+  await expect(refreshGitHub('gh:demo')).rejects.toThrow(new Error(detail));
 });

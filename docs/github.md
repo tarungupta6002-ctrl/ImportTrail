@@ -8,8 +8,38 @@ original selection again; a commit selection stays at that commit.
 
 The landing-page demo imports [sindresorhus/js-types](https://github.com/sindresorhus/js-types),
 a small MIT-licensed JavaScript repository. It uses the same live import API as
-Studio. GitHub availability and unauthenticated API rate limits can prevent a
+Studio. GitHub availability and API rate limits can prevent a
 fresh demo import; the UI reports the error rather than showing invented data.
+
+## GitHub API limits
+
+Without a token, GitHub counts requests against the server's outbound IP.
+For a public deployment, create a dedicated fine-grained personal access
+token with an expiration, **Public repositories (read-only)** and no added
+permissions. All visitors share its API quota. A dedicated service account
+can keep this usage separate from your personal GitHub API usage.
+
+On Render, open the web service's **Environment** page, add
+`IMPORTTRAIL_GITHUB_TOKEN` as a secret environment variable, then save and
+redeploy. Never put the value in Git, Docker build arguments, frontend
+variables, screenshots, logs, or chat. Remove the variable and restart to
+return to anonymous requests. Rotate or revoke the token on GitHub as needed.
+The backend reads this variable at startup and ignores `GITHUB_TOKEN` and
+`GH_TOKEN`. It sends the credential only to `api.github.com` and rejects
+redirects. Private and internal repositories are rejected before reading files.
+
+An initial import needs requests for metadata, the commit, the file tree,
+and each distinct selected blob. An unchanged snapshot in the same session
+needs only the first two checks. A different session must also fetch the tree.
+It can reuse verified bytes for the same public repository and blob SHA from
+a process-local cache (up to 512 entries and 8 MB). Files, snapshot IDs, and
+session cookies remain separate. Restarting the process clears the byte cache.
+
+When GitHub provides a usable reset time or retry delay, the backend returns
+HTTP 429 with a `Retry-After` date and pauses new GitHub requests until then.
+Studio and the demo show this time in the browser's local time zone.
+A rejected credential (HTTP 401 from GitHub) requires operator attention.
+Check the token's expiration and repository access before retrying.
 
 ## How imports work
 
