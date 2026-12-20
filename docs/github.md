@@ -54,9 +54,13 @@ that snapshot without changes to their public APIs.
 
 Imports reject unsafe paths, Windows device names, case-insensitive collisions,
 symlinks, submodules, incomplete trees, and files outside the supported
-source/asset types. Current limits are 10,000 tree entries, 300 materialized
-files, 256 KB per file, and 8 MB total materialized bytes. API responses have
-bounded reads and a 15-second request timeout. Snapshots expire after seven
+source/asset types. Current limits are 10,000 tree entries, 300 downloaded
+source files, 256 KB per source file, 8 MB total downloaded source bytes, and
+2,000 non-source asset metadata placeholders. Non-source assets (such as
+images, CSS, fonts, and JSON) are never downloaded; zero-byte placeholder files
+preserve static asset import resolution without consuming download quota or
+blocking analysis when an image or binary asset exceeds 256 KB. API responses
+have bounded reads and a 15-second request timeout. Snapshots expire after seven
 days; cleanup also keeps cache storage below approximately 256 MB.
 
 ## Hosted mode

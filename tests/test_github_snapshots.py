@@ -409,3 +409,110 @@ def test_authenticated_import_recovers_after_partial_download(
     assert sum(p.endswith(fixture.sha(b"second")) for p in fixture.calls) == 2
     assert "fixture.read-only" not in json.dumps(result.to_dict())
     assert "fixture.read-only" not in (result.root.parent / "manifest.json").read_text()
+
+
+def test_large_binary_assets_are_not_downloaded_and_still_resolve(tmp_path: Path) -> None:
+    large_png = b"\x89PNG" + b"\x00" * 325_333  # 325,337 bytes (studio-ml-search.png size)
+    files = {
+        "src/main.ts": b"import logo from './assets/logo.png';\nimport './styles.css?inline';\n",
+        "src/assets/logo.png": large_png,
+        "src/styles.css": b"body { color: black; }\n",
+        "docs/images/studio-ml-search.png": large_png,
+    }
+    client = FixtureClient(files)
+    store = SnapshotStore(tmp_path, client)  # type: ignore[arg-type]
+
+    snapshot = store.import_repository("https://github.com/example/demo", None, SESSION)
+
+    assert snapshot.file_count == 1
+    assert sum("/git/blobs/" in path for path in client.calls) == 1
+    assert (snapshot.root / "src/assets/logo.png").read_bytes() == b""
+    assert (snapshot.root / "src/styles.css").read_bytes() == b""
+    assert (snapshot.root / "docs/images/studio-ml-search.png").read_bytes() == b""
+
+    report = analyze_repository(snapshot.root)
+    imports = {item.specifier: item for item in report.files[0].imports}
+    assert imports["./assets/logo.png"].resolution == "asset"
+    assert imports["./assets/logo.png"].target == "src/assets/logo.png"
+    assert imports["./styles.css?inline"].resolution == "asset"
+    assert imports["./styles.css?inline"].target == "src/styles.css"
+    assert report.diagnostics == ()
+
+
+def test_oversized_source_file_still_rejected_and_asset_metadata_validated(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from importtrail.github import snapshots
+
+    client = FixtureClient({"src/big.ts": b"x" * 256_001})
+    store = SnapshotStore(tmp_path, client)  # type: ignore[arg-type]
+    with pytest.raises(GitHubError, match="size limit") as caught:
+        store.import_repository("https://github.com/example/demo", None, SESSION)
+    assert caught.value.status == 413
+
+    class BadMetaClient(FixtureClient):
+        def __init__(self, tree_entries: list[dict[str, object]]) -> None:
+            super().__init__({})
+            self._entries = tree_entries
+
+        def get(self, path: str, limit: int = 8_000_000) -> dict[str, object]:
+            if "/git/trees/" in path:
+                return {"truncated": False, "tree": self._entries}
+            return super().get(path, limit)
+
+    bad_size = SnapshotStore(tmp_path, BadMetaClient([
+        {"path": "docs/img.png", "type": "blob", "mode": "100644", "size": -1, "sha": COMMIT},
+    ]))  # type: ignore[arg-type]
+    with pytest.raises(GitHubError, match="size metadata") as caught:
+        bad_size.import_repository("https://github.com/example/demo", None, SESSION)
+    assert caught.value.status == 502
+
+    bad_sha = SnapshotStore(tmp_path, BadMetaClient([
+        {"path": "docs/img.png", "type": "blob", "mode": "100644", "size": 500_000, "sha": "invalid"},
+    ]))  # type: ignore[arg-type]
+    with pytest.raises(GitHubError, match="blob identity") as caught:
+        bad_sha.import_repository("https://github.com/example/demo", None, SESSION)
+    assert caught.value.status == 502
+
+    monkeypatch.setattr(snapshots, "_MAX_ASSET_FILES", 2)
+    too_many_assets = SnapshotStore(tmp_path, FixtureClient({
+        "a.png": b"1", "b.png": b"2", "c.png": b"3",
+    }))  # type: ignore[arg-type]
+    with pytest.raises(GitHubError, match="asset metadata budget") as caught:
+        too_many_assets.import_repository("https://github.com/example/demo", None, SESSION)
+    assert caught.value.status == 413
+
+
+def test_large_assets_do_not_consume_source_file_or_byte_budgets(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from importtrail.github import snapshots
+
+    monkeypatch.setattr(snapshots, "_MAX_FILES", 2)
+    monkeypatch.setattr(snapshots, "_MAX_TOTAL_BYTES", 100)
+    big_image = b"x" * 325_337
+    files = {
+        "src/index.ts": b"export const ok = 1;\n",
+        **{f"docs/images/shot-{i}.png": big_image for i in range(5)},
+    }
+    client = FixtureClient(files)
+    store = SnapshotStore(tmp_path, client)  # type: ignore[arg-type]
+
+    snapshot = store.import_repository("https://github.com/example/demo", None, SESSION)
+
+    assert snapshot.file_count == 1
+    assert sum("/git/blobs/" in path for path in client.calls) == 1
+    assert analyze_repository(snapshot.root).files[0].path == "src/index.ts"
+
+
+def test_asset_path_collisions_and_traversal_still_rejected(tmp_path: Path) -> None:
+    collision = SnapshotStore(tmp_path, FixtureClient({
+        "docs/images/A.png": b"1", "docs/images/a.png": b"2",
+    }))  # type: ignore[arg-type]
+    with pytest.raises(GitHubError, match="collisions"):
+        collision.import_repository("https://github.com/example/demo", None, SESSION)
+
+    traversal = SnapshotStore(tmp_path, FixtureClient({"../escape.png": b"1"}))  # type: ignore[arg-type]
+    with pytest.raises(GitHubError, match="Unsafe"):
+        traversal.import_repository("https://github.com/example/demo", None, SESSION)
+

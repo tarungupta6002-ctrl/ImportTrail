@@ -40,6 +40,7 @@ _MAX_TREE_BYTES = 8_000_000
 _MAX_FILE_BYTES = 256_000
 _MAX_TOTAL_BYTES = 8_000_000
 _MAX_FILES = 300
+_MAX_ASSET_FILES = 2000
 _MAX_ENTRIES = 10000
 _MAX_CACHE_BYTES = 256_000_000
 _TTL_SECONDS = 7 * 24 * 3600
@@ -388,6 +389,7 @@ class SnapshotStore:
         if not isinstance(entries, list) or len(entries) > _MAX_ENTRIES:
             raise GitHubError("Repository has too many entries", 413)
         selected: list[tuple[str, str, int]] = []
+        assets: list[str] = []
         seen: set[str] = set()
         seen_components: dict[str, str] = {}
         total = 0
@@ -410,22 +412,34 @@ class SnapshotStore:
                 continue
             if any(part in DEFAULT_EXCLUDED_DIRS for part in path.split("/")[:-1]):
                 continue
-            if (PurePosixPath(path).suffix.lower() not in SOURCE_EXTENSIONS | ASSET_EXTENSIONS
-                    and PurePosixPath(path).name.lower() not in {"license", "license.md", "license.txt"}):
+            suffix = PurePosixPath(path).suffix.lower()
+            is_source = suffix in SOURCE_EXTENSIONS
+            if not is_source and suffix not in ASSET_EXTENSIONS:
                 continue
             size, blob_sha = entry.get("size"), entry.get("sha")
-            if not isinstance(size, int) or size < 0 or size > _MAX_FILE_BYTES:
-                raise GitHubError("Repository file exceeds the size limit", 413)
+            if not isinstance(size, int) or size < 0:
+                raise GitHubError("Invalid GitHub file size metadata", 502)
             if not isinstance(blob_sha, str) or not _SHA.fullmatch(blob_sha):
                 raise GitHubError("Invalid GitHub blob identity", 502)
-            total += size
-            if total > _MAX_TOTAL_BYTES or len(selected) >= _MAX_FILES:
-                raise GitHubError("Repository exceeds the import budget", 413)
-            selected.append((path, blob_sha.lower(), size))
+            if is_source:
+                if size > _MAX_FILE_BYTES:
+                    raise GitHubError("Repository file exceeds the size limit", 413)
+                total += size
+                if total > _MAX_TOTAL_BYTES or len(selected) >= _MAX_FILES:
+                    raise GitHubError("Repository exceeds the import budget", 413)
+                selected.append((path, blob_sha.lower(), size))
+            else:
+                if len(assets) >= _MAX_ASSET_FILES:
+                    raise GitHubError("Repository exceeds the asset metadata budget", 413)
+                assets.append(path)
         staging = Path(tempfile.mkdtemp(prefix=".incoming-", dir=self.base))
         try:
             root = staging / "source"
             root.mkdir()
+            for path in assets:
+                target = root.joinpath(*path.split("/"))
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes(b"")
             for path, blob_sha, size in selected:
                 if time.monotonic() > deadline:
                     raise GitHubError("GitHub import exceeded its time budget", 504)
