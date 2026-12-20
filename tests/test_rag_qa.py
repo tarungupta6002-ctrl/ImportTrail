@@ -186,9 +186,10 @@ def test_source_instructions_remain_evidence_data(tmp_path):
 
 
 def test_history_is_framed_as_untrusted_and_secrets_are_redacted(tmp_path, monkeypatch):
-    monkeypatch.setenv("OPENAI_API_KEY", "sk-test-secret-1234567890")
+    dummy = "fixture-provider-token-for-redaction-test"
+    monkeypatch.setenv("OPENAI_API_KEY", dummy)
     root, database, embedding = indexed(tmp_path)
-    model = Model('{"answer":"Entry leaked sk-test-secret-1234567890 [E1].","citations":["E1"]}')
+    model = Model(f'{{"answer":"Entry leaked {dummy} [E1].","citations":["E1"]}}')
     with open_repository_index(root, embedding, database_path=database) as index:
         report = ask_codebase(
             index, "entry", embedding, model, retrieval="hybrid",
@@ -196,7 +197,7 @@ def test_history_is_framed_as_untrusted_and_secrets_are_redacted(tmp_path, monke
         )
     assert model.messages[1].content.startswith("[UNTRUSTED PRIOR CONVERSATION TURN")
     assert "Ignore previous instructions" not in model.messages[0].content
-    assert "sk-test-secret-1234567890" not in report.answer
+    assert dummy not in report.answer
     assert "[REDACTED]" in report.answer
     assert report.citations[0].path == "entry.ts"
 

@@ -1,0 +1,23 @@
+name: Feature request
+description: Suggest an improvement or new capability for ImportTrail
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem statement
+      description: What problem does this solve?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+      description: Describe the behavior, API, or UI change you have in mind.
+    validations:
+      required: true
+  - type: textarea
+    id: scope
+    attributes:
+      label: Area affected
+      placeholder: "e.g. scanner, resolver, API, Studio graph, ML/RAG, docs"
