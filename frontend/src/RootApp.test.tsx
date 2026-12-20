@@ -22,6 +22,35 @@ beforeEach(() => {
   serverHealth.mockResolvedValue({ status: 'ok', version: '0.6.0', hosted: false });
 });
 
+it('shows the official PyPI package and copies each local setup command separately', async () => {
+  const user = userEvent.setup();
+  render(<RootApp />);
+  const setup = screen.getByRole('region', { name: 'Run Studio locally' });
+  expect(setup).toHaveTextContent('Python 3.12+');
+  expect(setup).toHaveTextContent('http://127.0.0.1:8000');
+  expect(screen.getByRole('link', { name: /View on PyPI/ })).toHaveAttribute('href', 'https://pypi.org/project/importtrail/');
+  for (const command of ['pip install importtrail', 'importtrail-cli serve']) {
+    expect(screen.getByText(command)).toBeVisible();
+    const button = screen.getByRole('button', { name: `Copy ${command}` });
+    await user.click(button);
+    expect(await navigator.clipboard.readText()).toBe(command);
+    expect(button).toHaveTextContent('Copied');
+  }
+});
+
+it('keeps commands selectable if clipboard access is blocked', async () => {
+  const user = userEvent.setup();
+  const write = vi.spyOn(navigator.clipboard, 'writeText').mockRejectedValueOnce(new Error('Denied'));
+  try {
+    render(<RootApp />);
+    await user.click(screen.getByRole('button', { name: 'Copy pip install importtrail' }));
+    expect(await screen.findByText(/copy it manually/)).toBeVisible();
+    expect(screen.getByText('pip install importtrail')).toBeVisible();
+  } finally {
+    write.mockRestore();
+  }
+});
+
 it('runs the public demo through GitHub import and real analysis APIs', async () => {
   const snapshot = { repository_id: 'gh:demo', owner: 'sindresorhus', repo: 'js-types',
     commit: 'b'.repeat(40), requested_ref: 'main', file_count: 3, source_url: 'https://github.com/example' };

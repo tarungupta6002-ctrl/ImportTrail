@@ -1,5 +1,5 @@
 /** Product overview and a preview backed by actual local or GitHub analysis. */
-import { lazy, Suspense, useState } from 'react';
+import { lazy, Suspense, useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
 import { analyzeRepository, importGitHub } from './api/client';
 import type { AnalysisResponse, GitHubSnapshot } from './api/types';
@@ -18,6 +18,49 @@ const features = [
   ['02', 'Know the blast radius', 'Follow reverse dependencies to see the potential static impact of a file change.'],
   ['03', 'Ask with evidence', 'Search indexed code and inspect source citations before trusting an AI answer.'],
 ];
+
+const localCommands = ['pip install importtrail', 'importtrail-cli serve'];
+
+function LocalSetup() {
+  const [feedback, setFeedback] = useState<{ command: string; copied: boolean } | null>(null);
+
+  useEffect(() => {
+    if (!feedback) return;
+    const timer = window.setTimeout(() => setFeedback(null), feedback.copied ? 2000 : 6000);
+    return () => window.clearTimeout(timer);
+  }, [feedback]);
+
+  async function copy(command: string) {
+    try {
+      await navigator.clipboard.writeText(command);
+      setFeedback({ command, copied: true });
+    } catch {
+      setFeedback({ command, copied: false });
+    }
+  }
+
+  return <section className="local-setup" aria-label="Run Studio locally">
+    <div className="setup-heading">
+      <span><strong>Run locally</strong> · Python 3.12+</span>
+      <a href="https://pypi.org/project/importtrail/" target="_blank" rel="noopener noreferrer">View on PyPI ↗</a>
+    </div>
+    <div className="setup-commands">
+      {localCommands.map(command => (
+        <div key={command} className="setup-command">
+          <code>{command}</code>
+          <button type="button" aria-label={`Copy ${command}`} onClick={() => void copy(command)}>
+            {feedback?.command === command && feedback.copied ? 'Copied' : 'Copy'}
+          </button>
+        </div>
+      ))}
+    </div>
+    <p role="status">
+      {feedback && !feedback.copied
+        ? 'Clipboard unavailable. Select the command and copy it manually.'
+        : <>{feedback && <span className="sr-only">{feedback.command} copied. </span>}Then open <code>http://127.0.0.1:8000</code> in your browser.</>}
+    </p>
+  </section>;
+}
 
 function demoErrorMessage(cause: unknown): string {
   const message = cause instanceof Error ? cause.message : 'GitHub demo unavailable.';
@@ -76,6 +119,7 @@ export function LandingPage({ onOpenStudio, onNavigate, serverMode, onRetryHealt
         <p className="hero-lede">Map JavaScript and TypeScript dependencies, trace the files a change may affect, and ask questions grounded in your own source code.</p>
         <div className="hero-actions"><button className="button button-primary" onClick={() => onOpenStudio()}>Open ImportTrail Studio ↗</button><button className="button button-secondary" onClick={() => onNavigate('docs')}>Explore documentation</button></div>
         <p className="hero-footnote">{serverMode === 'hosted' ? 'Public GitHub snapshots' : 'Local or public GitHub'} · No account required · AI source sharing is opt-in</p>
+        <LocalSetup />
       </div>
       <div className="hero-live panel">
         <div className="hero-live-header"><strong>Live dependency preview</strong>{github ? <a href={github.source_url} target="_blank" rel="noopener noreferrer">{github.owner}/{github.repo} @ {github.commit.slice(0, 8)}</a> : <span>{demoLoading ? 'Fetching snapshot…' : 'Real GitHub demo'}</span>}</div>

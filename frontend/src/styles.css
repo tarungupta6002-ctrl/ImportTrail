@@ -75,6 +75,19 @@ a { color: var(--accent); }
 .hero-lede, .page-lede { max-width: 650px; color: var(--muted); font-size: 1.15rem; line-height: 1.75; }
 .hero-actions { display: flex; flex-wrap: wrap; gap: .8rem; margin-top: 2rem; }
 .hero-footnote { color: var(--muted); font-size: .78rem; margin-top: 1.1rem; }
+.local-setup { margin-top: 1.75rem; max-width: 29rem; font-size: .8rem; color: var(--muted); }
+.setup-heading, .setup-command { display: flex; align-items: center; justify-content: space-between; gap: .5rem; }
+.setup-heading { flex-wrap: wrap; }
+.setup-heading strong { color: var(--text); }
+.setup-heading a, .setup-command button { color: var(--interactive); font-weight: 600; }
+.setup-heading a:hover, .setup-command button:hover { text-decoration: underline; text-underline-offset: 3px; }
+.setup-commands { background: var(--surface); color: var(--text); border: 1px solid var(--line); border-radius: 3px; margin: .5rem 0; }
+.setup-command { padding-left: .85rem; }
+.setup-command + .setup-command { border-top: 1px solid var(--line); }
+.setup-command code { font-size: .85rem; user-select: all; overflow-wrap: anywhere; }
+.setup-command button { flex: none; min-width: 4.5rem; min-height: 2.625rem; cursor: pointer; }
+.setup-command button:hover { background: var(--surface-2); }
+.local-setup p { font-size: .76rem; }
 .hero-art { position: relative; min-height: 410px; border: 1px solid var(--line); border-radius: 1.5rem; background: radial-gradient(circle at 50% 45%, var(--accent-soft), transparent 65%), var(--surface); box-shadow: 0 40px 100px #0000002a; overflow: hidden; }
 .hero-art svg { position: absolute; inset: 0; width: 100%; height: 100%; }
 .hero-art svg path { fill: none; stroke: var(--accent); stroke-width: 2; opacity: .55; }
