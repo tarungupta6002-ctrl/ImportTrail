@@ -7,7 +7,7 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-087f76.svg)](LICENSE)
 [![CI](https://github.com/tarungupta6002-ctrl/ImportTrail/actions/workflows/ci.yml/badge.svg)](https://github.com/tarungupta6002-ctrl/ImportTrail/actions/workflows/ci.yml)
 
-![ImportTrail Studio dependency graph with file-type badges](docs/images/studio-graph-light.png)
+![ImportTrail Studio dark-mode impact analysis](docs/images/studio-impact-dark.png)
 
 > **Current project version:** `0.6.0` (source repository; not yet published to PyPI or hosted at a public deployment URL).
 
@@ -54,13 +54,19 @@ flowchart LR
 
 ## Screenshots
 
-| Dark Mode — Impact Analysis & Inspector | Landing Hero — Real GitHub Demo |
+| Light Mode — Dependency Graph & File-Type Badges | Landing Hero — Real GitHub Demo |
 | --- | --- |
-| ![Dark mode impact analysis](docs/images/studio-impact-dark.png) | ![Landing hero with live GitHub demo](docs/images/landing-github-demo.png) |
+| ![Light mode dependency graph](docs/images/studio-graph-light.png) | ![Landing hero with live GitHub demo](docs/images/landing-github-demo.png) |
 
-| ML Insights — Offline Syntax Anomalies | AI Chat & Evidence Workspace |
+| ML Insights — Similar Code Comparison | Evidence Workspace — Real Retrieval Results |
 | --- | --- |
-| ![ML dashboard anomalies tab](docs/images/studio-ml-anomalies.png) | ![AI chat evidence workspace](docs/images/studio-chat.png) |
+| ![ML dashboard similar code comparison](docs/images/studio-ml-similar.png) | ![AI chat evidence workspace with real retrieval results](docs/images/studio-chat.png) |
+
+| ML Insights — Semantic Search | ML Insights — Offline Syntax Anomalies |
+| --- | --- |
+| ![ML dashboard semantic search results](docs/images/studio-ml-search.png) | ![ML dashboard anomalies tab](docs/images/studio-ml-anomalies.png) |
+
+*ML and chat screenshots use a non-sensitive sample TypeScript repository with the cached local embedding model (`HF_HUB_OFFLINE=1`). The chat screenshot displays real hybrid + graph retrieval results and clickable citations — no external AI provider was called.*
 
 ---
 
