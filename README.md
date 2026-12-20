@@ -7,13 +7,24 @@ ImportTrail is an open-source tool that maps dependencies in JavaScript and Type
 ImportTrail analyzes local code on your machine without running it. Check for circular imports from the command line or build reports with the Python SDK. Optional search and chat tools help you find related implementations and check answers against specific files and lines.
 
 [![Python 3.12+](https://img.shields.io/badge/python-3.12%2B-265fbb.svg)](https://www.python.org/downloads/)
-[![Project Version](https://img.shields.io/badge/version-0.6.1%20(source)-aa6619.svg)](pyproject.toml)
+[![PyPI version](https://img.shields.io/pypi/v/importtrail.svg)](https://pypi.org/project/importtrail/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-087f76.svg)](LICENSE)
 [![CI](https://github.com/tarungupta6002-ctrl/ImportTrail/actions/workflows/ci.yml/badge.svg)](https://github.com/tarungupta6002-ctrl/ImportTrail/actions/workflows/ci.yml)
 
 ![Studio highlights the files that depend on src/api/client.ts and shows its imports and exports in the Inspector](docs/images/studio-impact-dark.png)
 
 *In ImportTrail’s own frontend, Studio flags 15 files for review after running impact analysis on `src/api/client.ts`. The highlighted paths show why each file might be affected. Run the relevant tests to confirm the actual impact.*
+
+## Quick start
+
+Install [ImportTrail from PyPI](https://pypi.org/project/importtrail/) in a Python 3.12+ virtual environment. The package includes Studio, so you can run it without Node.js or Docker.
+
+```bash
+pip install importtrail
+importtrail-cli serve
+```
+
+Open [Studio at http://127.0.0.1:8000](http://127.0.0.1:8000). Choose **Local repository**, enter the full path to a JavaScript or TypeScript project, and select **Analyze repository**. Select a file, then choose **Analyze Impact** to see which files depend on it.
 
 ## What to check before a refactor
 
@@ -35,7 +46,7 @@ ImportTrail traces dependencies at the **file level**. For example, `StudioPage.
 | Find related implementations | Compare similar functions side by side or look for groups of related code in **ML insights**. |
 | Investigate a code path | Search by intent and follow source citations across connected files in **AI chat**. |
 
-## Quick start
+## Run from source or Docker
 
 ### Run from a source checkout
 
@@ -58,17 +69,6 @@ npm run dev
 Open [Studio on the development server](http://127.0.0.1:5173). Vite forwards API requests to `127.0.0.1:8000`. Choose **Local repository**, enter the absolute path to `frontend/`, and select **Analyze repository**. Select `client.ts` and choose **Analyze Impact** to try the example above.
 
 For the CLI and ML commands below, activate the same environment in another terminal with `.\.venv\Scripts\Activate.ps1`.
-
-### Run a packaged release
-
-The Python package includes the prebuilt Studio interface. For a version published on PyPI, use these commands in a Python 3.12+ environment.
-
-```bash
-python -m pip install importtrail
-importtrail-cli serve
-```
-
-Open [Studio](http://127.0.0.1:8000). The bundled interface runs without Node.js.
 
 ### Docker
 
@@ -154,7 +154,13 @@ Install the optional ML dependencies described below, choose a cached embedding 
 
 ## Find related code
 
-Core analysis, impact tracing, cycle detection, and syntax metrics work without a model. For semantic search, similarity comparisons, and clustering, install the optional ML dependencies in your source checkout.
+Core analysis, impact tracing, cycle detection, and syntax metrics work without a model. For semantic search, similarity comparisons, and clustering, install the optional ML dependencies in the same environment as Studio.
+
+```bash
+pip install "importtrail[ml]"
+```
+
+If you are developing from a source checkout, use the following command from the repository root instead.
 
 ```bash
 python -m pip install -e ".[dev,ml]"
