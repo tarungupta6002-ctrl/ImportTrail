@@ -13,9 +13,10 @@ from importtrail.ml.embeddings import EmbeddingProvider
 from importtrail.ml.metrics import detect_code_anomalies
 from importtrail.ml.models import Chunk, ModelIdentity
 from importtrail.ml.search import find_similar_code
-from importtrail.rag.indexing import IndexReport, open_repository_index
+from importtrail.rag.indexing import IndexReport, open_lexical_index, open_repository_index
 from importtrail.rag.retrieval import _fresh_paths, retrieve
-from importtrail.rag.service import index_codebase, index_status
+from importtrail.rag.service import (index_codebase, index_codebase_lexical, index_status,
+                                     lexical_index_status, search_codebase_lexical)
 from importtrail.scanner import scan_repository
 
 MAX_FILES = 300
@@ -53,8 +54,9 @@ def _budget(root: Path) -> None:
 
 
 @contextmanager
-def _index_lock(root: Path, provider: EmbeddingProvider) -> Iterator[None]:
-    key = str(root.resolve())
+def _index_lock(root: Path, provider: EmbeddingProvider | None) -> Iterator[None]:
+    prefix = "lexical:" if provider is None else ""
+    key = f"{prefix}{root.resolve()}"
     with _registry_lock:
         lock = _locks.setdefault(key, threading.Lock())
     if not lock.acquire(blocking=False):
@@ -84,6 +86,26 @@ def index_codebase_once(root: Path, provider: EmbeddingProvider, *, bounded: boo
         if bounded:
             _budget(root)
         return index_codebase(root, provider)
+
+
+def lexical_dashboard_index(root: Path) -> dict[str, object]:
+    """Incrementally build the separate lexical FTS5 index under the API budget."""
+    with _index_lock(root, None):
+        _budget(root)
+        report = index_codebase_lexical(root)
+    return {**report.to_dict(), **lexical_index_status(root)}
+
+
+def lexical_dashboard_search(root: Path, query: str, limit: int = 10) -> dict[str, object]:
+    """Run bounded FTS5/BM25 keyword search over the lexical index."""
+    if limit < 1 or limit > 30:
+        raise ValueError("Search limit must be between 1 and 30")
+    if not lexical_index_status(root)["indexed"]:
+        raise ValueError("Lexical index is missing or empty; index this repository first")
+    with open_lexical_index(root) as index, index.snapshot():
+        if len(index.list_chunks()) > MAX_CHUNKS:
+            raise MLLimitError(f"Lexical index exceeds {MAX_CHUNKS} chunks")
+    return search_codebase_lexical(root, query, limit=limit).to_dict()
 
 
 def _require_index(root: Path, provider: EmbeddingProvider) -> None:

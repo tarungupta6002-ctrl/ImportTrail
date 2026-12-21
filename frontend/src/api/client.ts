@@ -1,5 +1,6 @@
 /** Fetch real analysis data from the local FastAPI backend. */
 import type { AnalysisResponse, AnswerResponse, ChatProvider, ChatTurn, GitHubSnapshot,
+  LexicalSearchResponse, LexicalStatus,
   MLAnomalyResult, MLClusterResult, MLSearchResult, MLSimilarResult, MLStatus,
   ImpactResponse, IndexStatus, ProviderDetail, SearchResponse, ServerHealth } from './types';
 
@@ -67,6 +68,18 @@ export async function providerDetails(): Promise<Record<ChatProvider, ProviderDe
   const response = await fetch('/api/rag/providers/status');
   if (!response.ok) throw new Error('Could not load provider availability.');
   return (await response.json()) as Record<ChatProvider, ProviderDetail>;
+}
+
+export function lexicalStatus(path: string): Promise<LexicalStatus> {
+  return postJson('/api/lexical/status', { path });
+}
+
+export function lexicalIndex(path: string): Promise<LexicalStatus> {
+  return postJson('/api/lexical/index', { path });
+}
+
+export function lexicalSearch(path: string, query: string, limit = 10): Promise<LexicalSearchResponse> {
+  return postJson('/api/lexical/search', { path, query, limit });
 }
 
 export function ragStatus(path: string): Promise<IndexStatus> {

@@ -20,6 +20,8 @@ _MAX_TRACKED_KEYS = 4096
 _WINDOW_SECONDS = 60.0
 
 _HEAVY_PATHS = frozenset({
+    "/api/lexical/index",
+    "/api/lexical/search",
     "/api/ml/index",
     "/api/ml/search",
     "/api/ml/similar",

@@ -18,16 +18,19 @@ from importtrail.api.graph_view import graph_payload
 from importtrail.api.ml import create_ml_router
 from importtrail.api.schemas import (AnalyzeRequest, AnalyzeResponse, GitHubImportRequest,
                                      GitHubRefreshRequest, ImpactRequest,
-                                     ImpactResponse, RAGChatRequest, RAGRepositoryRequest,
-                                     RAGSearchRequest)
+                                     ImpactResponse, LexicalRepositoryRequest,
+                                     LexicalSearchRequest, RAGChatRequest,
+                                     RAGRepositoryRequest, RAGSearchRequest)
 from importtrail.api.security import (RequestLimitMiddleware, SecurityHeadersMiddleware,
                                       SlidingWindowRateLimiter, parse_cors_origins)
 from importtrail.github import GitHubError, SnapshotStore
 from importtrail.impact import UnscannedFileError, analyze_impact
-from importtrail.ml.dashboard import MLBusyError, MLLimitError, index_codebase_once
+from importtrail.ml.dashboard import (MLBusyError, MLLimitError, index_codebase_once,
+                                      lexical_dashboard_index, lexical_dashboard_search)
 from importtrail.rag.qa import ConversationTurn
 from importtrail.rag.service import (answer_codebase, chat_provider, embedding_model,
-                                      index_status, provider_details, provider_status,
+                                      index_status, lexical_index_status,
+                                      provider_details, provider_status,
                                       search_codebase)
 from importtrail.scanner import scan_repository
 
@@ -239,6 +242,52 @@ async def rag_providers() -> dict[str, bool]:
 async def rag_provider_details() -> dict[str, dict[str, object]]:
     """Distinguish verified loopback Ollama availability from configured remote keys."""
     return await run_in_threadpool(provider_details, hosted=_hosted())
+
+
+@app.post("/api/lexical/status")
+async def lexical_status(request: LexicalRepositoryRequest, http_request: Request) -> dict[str, object]:
+    """Check whether a repository has a usable FTS5/BM25 lexical index."""
+    try:
+        def _run() -> dict[str, object]:
+            with _hold_root(request.path, http_request) as root:
+                return lexical_index_status(root)
+        return await run_in_threadpool(_run)
+    except (OSError, ValueError, RuntimeError) as error:
+        raise _rag_error(error) from error
+
+
+@app.post("/api/lexical/index")
+async def lexical_index(request: LexicalRepositoryRequest, http_request: Request) -> dict[str, object]:
+    """Incrementally build a lexical FTS5 index without any ML model or API key."""
+    try:
+        def _run() -> dict[str, object]:
+            with _hold_root(request.path, http_request) as root:
+                return lexical_dashboard_index(root)
+        return await run_in_threadpool(_run)
+    except MLBusyError as error:
+        raise HTTPException(status_code=409, detail=str(error)) from error
+    except MLLimitError as error:
+        raise HTTPException(status_code=413, detail=str(error)) from error
+    except (OSError, ValueError, RuntimeError) as error:
+        raise _rag_error(error) from error
+
+
+@app.post("/api/lexical/search")
+async def lexical_search(request: LexicalSearchRequest, http_request: Request) -> dict[str, object]:
+    """Search the separate lexical FTS5/BM25 index without embeddings or AI."""
+    try:
+        def _run() -> dict[str, object]:
+            with _hold_root(request.path, http_request) as root:
+                return lexical_dashboard_search(root, request.query, limit=request.limit)
+        return await run_in_threadpool(_run)
+    except MLLimitError as error:
+        raise HTTPException(status_code=413, detail=str(error)) from error
+    except ValueError as error:
+        if "index" in str(error).lower():
+            raise HTTPException(status_code=409, detail=str(error)) from error
+        raise HTTPException(status_code=422, detail=str(error)) from error
+    except (OSError, RuntimeError) as error:
+        raise _rag_error(error) from error
 
 
 @app.post("/api/rag/status")

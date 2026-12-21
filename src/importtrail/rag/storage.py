@@ -16,15 +16,22 @@ from importtrail.models import ImportRecord
 from importtrail.rag.models import EmbeddingRecord, FileMetadata, IndexedFile, IndexMetadata
 
 SCHEMA_VERSION = 1
+LEXICAL_MODEL = "lexical-fts5"
+LEXICAL_REVISION = "bm25-1"
 
 
 def default_index_path(metadata: IndexMetadata) -> Path:
-    """Choose a local cache database isolated by repository and exclusions."""
+    """Choose a local cache database isolated by repository, exclusions, and mode."""
     cache = os.environ.get("LOCALAPPDATA") if os.name == "nt" else os.environ.get("XDG_CACHE_HOME")
     base = Path(cache) if cache else Path.home() / ".cache"
     scope = {"repository_root": metadata.repository_root, "exclusions": metadata.exclusions}
     digest = sha256(json.dumps(scope, sort_keys=True).encode("utf-8")).hexdigest()
-    return base / "ImportTrail" / "indexes" / digest / "index.sqlite3"
+    is_lexical = (
+        metadata.embedding_model == LEXICAL_MODEL
+        and metadata.embedding_revision == LEXICAL_REVISION
+    )
+    folder = "lexical-indexes" if is_lexical else "indexes"
+    return base / "ImportTrail" / folder / digest / "index.sqlite3"
 
 
 class SQLiteIndex:

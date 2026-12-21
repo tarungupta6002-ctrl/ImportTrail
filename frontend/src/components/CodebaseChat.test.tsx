@@ -4,6 +4,7 @@ import { beforeEach, expect, it, vi } from 'vitest';
 import { CodebaseChat } from './CodebaseChat';
 
 const api = vi.hoisted(() => ({
+  lexicalStatus: vi.fn(), lexicalIndex: vi.fn(), lexicalSearch: vi.fn(),
   ragStatus: vi.fn(), providerStatus: vi.fn(), providerDetails: vi.fn(), ragIndex: vi.fn(),
   ragSearch: vi.fn(), ragAsk: vi.fn(), githubSource: vi.fn(),
 }));
@@ -12,6 +13,23 @@ const ROOT = String.raw`C:\repo`;
 
 beforeEach(() => {
   for (const mock of Object.values(api)) mock.mockReset();
+  api.lexicalStatus.mockResolvedValue({
+    indexed: false, state: 'missing', mode: 'lexical', lexical_ready: true,
+    file_count: 0, chunk_count: 0, configuration_stale: false,
+  });
+  api.lexicalIndex.mockResolvedValue({
+    indexed: true, state: 'ready', mode: 'lexical', lexical_ready: true,
+    file_count: 2, chunk_count: 4, configuration_stale: false,
+  });
+  api.lexicalSearch.mockResolvedValue({
+    query: 'serverHealth', mode: 'lexical', stale_files: [], configuration_stale: false, missing_embeddings: 0,
+    hits: [{
+      chunk: { id: 'lex-1', path: 'src/api/client.ts', kind: 'function', name: 'serverHealth',
+        start_line: 6, end_line: 10, text: 'export async function serverHealth() {}' },
+      rank: 1, score: 1 / 61, lexical_rank: 1, lexical_score: 4.25,
+      semantic_rank: null, semantic_score: null,
+    }],
+  });
   api.ragStatus.mockResolvedValue({ indexed: true, state: 'ready', file_count: 1, chunk_count: 1,
     configuration_stale: false, model: 'fixture', revision: 'r1',
     ml_extra_installed: true, model_cached: true, model_ready: true, availability_reason: null });
@@ -132,7 +150,7 @@ it('recovers index status after indexing fails', async () => {
   expect(screen.getByRole('button', { name: 'Search' })).toBeEnabled();
 });
 
-it('disables indexing, search, and ask when empty or ML unavailable in hosted mode', async () => {
+it('enables keyword search in hosted mode while keeping semantic and AI chat disabled', async () => {
   api.ragStatus.mockResolvedValue({
     indexed: false, state: 'empty', file_count: 0, chunk_count: 0,
     configuration_stale: false, model: 'fixture', revision: 'r1',
@@ -146,7 +164,33 @@ it('disables indexing, search, and ask when empty or ML unavailable in hosted mo
     groq: { configured: false, available: false, state: 'not_configured' },
     openrouter: { configured: false, available: false, state: 'not_configured' },
   });
-  render(<CodebaseChat root="gh:demo" sourceFiles={['a.ts']} onSelectFile={vi.fn()} serverMode="hosted" />);
+  const user = userEvent.setup();
+  render(<CodebaseChat root="gh:demo" sourceFiles={['src/api/client.ts']} onSelectFile={vi.fn()} serverMode="hosted"
+    github={{ repository_id: 'gh:demo', owner: 'example', repo: 'demo', commit: 'b'.repeat(40),
+      requested_ref: 'main', file_count: 1, source_url: 'https://github.com/example/demo' }} />);
+  expect(await screen.findByText(/No keyword index yet/)).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Index repository' })).toBeEnabled();
+  expect(screen.getByRole('button', { name: 'Search' })).toBeDisabled();
+  expect(screen.queryByRole('button', { name: 'Ask' })).not.toBeInTheDocument();
+
+  // Index and search using FTS5/BM25 keyword mode without any ML model or API key.
+  await user.click(screen.getByRole('button', { name: 'Index repository' }));
+  expect(api.lexicalIndex).toHaveBeenCalledWith('gh:demo');
+  expect(await screen.findByText(/2 indexed files.*FTS5 · BM25/)).toBeInTheDocument();
+  await user.type(screen.getByLabelText('Codebase question'), 'serverHealth');
+  await user.click(screen.getByRole('button', { name: 'Search' }));
+  expect(api.lexicalSearch).toHaveBeenCalledWith('gh:demo', 'serverHealth');
+  expect(await screen.findByText(/BM25 4\.25/)).toBeInTheDocument();
+  expect(screen.getByRole('link', { name: 'src/api/client.ts:L6-L10 ↗' })).toHaveAttribute(
+    'href',
+    `https://github.com/example/demo/blob/${'b'.repeat(40)}/src/api/client.ts#L6-L10`,
+  );
+  expect(screen.getByText((_, node) =>
+    node?.tagName === 'CODE' && Boolean(node.textContent?.includes('export async function serverHealth'))
+  )).toBeInTheDocument();
+
+  // Semantic / AI chat tab stays accurately gated on ML and provider availability.
+  await user.click(screen.getByRole('tab', { name: /Semantic \/ AI chat/i }));
   expect(await screen.findByText(/Index is empty/)).toBeInTheDocument();
   expect(screen.getByText(/not enabled on this hosted server/)).toBeInTheDocument();
   expect(screen.getByText(/No chat provider is currently available/)).toBeInTheDocument();

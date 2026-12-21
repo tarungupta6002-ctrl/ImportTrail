@@ -10,7 +10,9 @@ from importtrail.ml.embeddings import (EmbeddingProvider, MLConfig, SentenceTran
                                        is_model_cached, ml_extra_installed)
 from importtrail.rag.config import KEY_VARIABLES, load_local_env
 from importtrail.rag.graph_retrieval import GraphRetrievalReport, TraversalDirection, retrieve_graph
-from importtrail.rag.indexing import IndexReport, _metadata, index_repository, open_repository_index
+from importtrail.rag.indexing import (IndexReport, _lexical_metadata, _metadata,
+                                        index_repository, index_repository_lexical,
+                                        open_lexical_index, open_repository_index)
 from importtrail.rag.llm import (GeminiProvider, LLMProvider, OllamaProvider,
                                  OpenAICompatibleProvider, ollama_available)
 from importtrail.rag.qa import AnswerReport, ConversationTurn, ask_codebase
@@ -97,6 +99,27 @@ def provider_details(*, hosted: bool = False) -> dict[str, dict[str, object]]:
     return details
 
 
+def _inspect_index_status(repository: Path, path: Path, opener, base: dict[str, object]) -> dict[str, object]:
+    """Read file/chunk counts and staleness without creating a new database."""
+    if not path.is_file():
+        return {"indexed": False, "state": "missing", "file_count": 0, "chunk_count": 0,
+                "configuration_stale": False, **base}
+    try:
+        with opener(path) as index, index.snapshot():
+            file_count = len(index.list_files())
+            chunk_count = len(index.list_chunks())
+            stale = index.needs_rebuild
+    except (sqlite3.Error, ValueError, OSError):
+        return {"indexed": False, "state": "failed", "file_count": 0, "chunk_count": 0,
+                "configuration_stale": False, **base}
+    if file_count == 0 or chunk_count == 0:
+        return {"indexed": False, "state": "empty", "file_count": file_count,
+                "chunk_count": chunk_count, "configuration_stale": stale, **base}
+    state = "stale" if stale else "ready"
+    return {"indexed": True, "state": state, "file_count": file_count,
+            "chunk_count": chunk_count, "configuration_stale": stale, **base}
+
+
 def index_status(root: Path | str, provider: EmbeddingProvider, *,
                  exclude: Iterable[str] = (), database_path: Path | str | None = None,
                  hosted: bool = False) -> dict[str, object]:
@@ -113,30 +136,43 @@ def index_status(root: Path | str, provider: EmbeddingProvider, *,
         "revision": provider.identity.revision,
         **availability,
     }
-    if not path.is_file():
-        return {"indexed": False, "state": "missing", "file_count": 0, "chunk_count": 0,
-                "configuration_stale": False, **base}
-    try:
-        with open_repository_index(repository, provider, exclude=exclusions,
-                                   database_path=path) as index, index.snapshot():
-            file_count = len(index.list_files())
-            chunk_count = len(index.list_chunks())
-            stale = index.needs_rebuild
-    except (sqlite3.Error, ValueError, OSError):
-        return {"indexed": False, "state": "failed", "file_count": 0, "chunk_count": 0,
-                "configuration_stale": False, **base}
-    if file_count == 0 or chunk_count == 0:
-        return {"indexed": False, "state": "empty", "file_count": file_count,
-                "chunk_count": chunk_count, "configuration_stale": stale, **base}
-    state = "stale" if stale else "ready"
-    return {"indexed": True, "state": state, "file_count": file_count,
-            "chunk_count": chunk_count, "configuration_stale": stale, **base}
+    return _inspect_index_status(
+        repository,
+        path,
+        lambda db: open_repository_index(repository, provider, exclude=exclusions, database_path=db),
+        base,
+    )
+
+
+def lexical_index_status(root: Path | str, *,
+                         exclude: Iterable[str] = (),
+                         database_path: Path | str | None = None) -> dict[str, object]:
+    """Inspect the separate lexical-only FTS5 index without any ML dependency."""
+    repository = Path(root).resolve(strict=True)
+    if not repository.is_dir():
+        raise ValueError("Repository root must be a directory")
+    exclusions = tuple(sorted(set(exclude)))
+    path = Path(database_path) if database_path is not None else default_index_path(
+        _lexical_metadata(repository, exclusions))
+    return _inspect_index_status(
+        repository,
+        path,
+        lambda db: open_lexical_index(repository, exclude=exclusions, database_path=db),
+        {"mode": "lexical", "lexical_ready": True},
+    )
 
 
 def index_codebase(root: Path | str, provider: EmbeddingProvider, *,
                    exclude: Iterable[str] = (), database_path: Path | str | None = None) -> IndexReport:
     """Incrementally index a local repository using the existing core engine."""
     return index_repository(root, provider, exclude=exclude, database_path=database_path)
+
+
+def index_codebase_lexical(root: Path | str, *,
+                           exclude: Iterable[str] = (),
+                           database_path: Path | str | None = None) -> IndexReport:
+    """Incrementally index AST chunks for FTS5/BM25 keyword search only."""
+    return index_repository_lexical(root, exclude=exclude, database_path=database_path)
 
 
 def search_codebase(root: Path | str, query: str, provider: EmbeddingProvider, *,
@@ -150,6 +186,14 @@ def search_codebase(root: Path | str, query: str, provider: EmbeddingProvider, *
             return retrieve_graph(index, query, provider, direction=direction,
                                   max_hops=max_hops, limit=limit)
         return retrieve(index, query, provider=provider, limit=limit)
+
+
+def search_codebase_lexical(root: Path | str, query: str, *,
+                            limit: int = 10, exclude: Iterable[str] = (),
+                            database_path: Path | str | None = None) -> RetrievalReport:
+    """Search the separate lexical FTS5/BM25 index without any ML model."""
+    with open_lexical_index(root, exclude=exclude, database_path=database_path) as index:
+        return retrieve(index, query, mode="lexical", provider=None, limit=limit)
 
 
 def answer_codebase(root: Path | str, question: str, provider: EmbeddingProvider,

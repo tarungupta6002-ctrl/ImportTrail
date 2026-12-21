@@ -1,0 +1,271 @@
+"""Regression tests for lightweight lexical-only FTS5/BM25 indexing and search."""
+
+from __future__ import annotations
+
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+import sqlite3
+import subprocess
+import sys
+import threading
+
+from fastapi.testclient import TestClient
+import pytest
+
+from importtrail.api import app as api_app
+from importtrail.ml.dashboard import MLBusyError, MLLimitError, lexical_dashboard_index, lexical_dashboard_search
+from importtrail.ml.models import ModelIdentity
+from importtrail.rag.indexing import (
+    _lexical_metadata,
+    _metadata,
+    index_repository,
+    index_repository_lexical,
+    open_lexical_index,
+)
+from importtrail.rag.service import index_status, lexical_index_status, search_codebase_lexical
+from importtrail.rag.storage import SQLiteIndex, default_index_path
+
+
+class _WorkingProvider:
+    identity = ModelIdentity("fixture-embed", "rev-1")
+
+    def encode(self, texts: list[str]) -> list[list[float]]:
+        return [[1.0, 0.0] for _ in texts]
+
+
+def _make_repo(root: Path) -> Path:
+    repo = root / "repo"
+    repo.mkdir()
+    (repo / "src").mkdir()
+    (repo / "src" / "alpha.ts").write_text(
+        "export function alphaHelper(value: number) { return value + 1; }\n",
+        encoding="utf-8",
+    )
+    (repo / "src" / "beta.ts").write_text(
+        "import { alphaHelper } from './alpha';\nexport function runBeta() { return alphaHelper(2); }\n",
+        encoding="utf-8",
+    )
+    return repo
+
+
+def test_lexical_and_embedding_indexes_use_separate_databases(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "cache"))
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+    repo = _make_repo(tmp_path)
+    provider = _WorkingProvider()
+
+    lex_path = default_index_path(_lexical_metadata(repo.resolve(), ()))
+    emb_path = default_index_path(_metadata(repo.resolve(), (), provider))
+    assert lex_path != emb_path
+    assert "lexical-indexes" in lex_path.parts
+    assert "indexes" in emb_path.parts
+
+    index_repository(repo, provider)
+    index_repository_lexical(repo)
+
+    assert lex_path.is_file()
+    assert emb_path.is_file()
+
+    emb_status = index_status(repo, provider)
+    lex_status = lexical_index_status(repo)
+    assert emb_status["indexed"] is True and emb_status["configuration_stale"] is False
+    assert lex_status["indexed"] is True and lex_status["configuration_stale"] is False
+    assert lex_status["mode"] == "lexical" and lex_status["lexical_ready"] is True
+
+    # Lexical DB stores zero embeddings.
+    with open_lexical_index(repo) as idx:
+        chunks = idx.list_chunks()
+        assert chunks
+        assert all(idx.get_embedding(chunk.id) is None for chunk in chunks)
+
+
+def test_lexical_indexing_and_real_frontend_searches_need_no_ml_or_keys(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "cache"))
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+    monkeypatch.setattr(
+        api_app,
+        "embedding_model",
+        lambda *_a, **_kw: (_ for _ in ()).throw(AssertionError("Must not load embedding model")),
+    )
+    frontend = Path(__file__).resolve().parents[1] / "frontend"
+    report = index_repository_lexical(frontend)
+    assert report.added > 0
+    assert report.chunks_embedded == 0
+    assert report.embeddings_reused == 0
+
+    for term, expected_path in (
+        ("serverHealth", "src/api/client.ts"),
+        ("ragSearch", "src/api/client.ts"),
+        ("analyzeImpact", "src/api/client.ts"),
+    ):
+        result = search_codebase_lexical(frontend, term, limit=10)
+        assert result.mode == "lexical"
+        assert result.configuration_stale is False
+        assert result.hits, f"Expected hits for {term}"
+        paths = [hit.chunk.path for hit in result.hits]
+        assert expected_path in paths, f"{expected_path} missing from {paths} for {term}"
+        top = result.hits[0]
+        assert top.rank == 1
+        assert top.lexical_score is not None and top.lexical_score > 0
+        assert top.semantic_score is None
+        assert top.chunk.start_line >= 1
+        assert top.chunk.end_line >= top.chunk.start_line
+        assert term.lower() in " ".join(hit.chunk.text.lower() for hit in result.hits)
+
+
+def test_lexical_incremental_refresh_staleness_and_corrupt_status(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "cache"))
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+    repo = _make_repo(tmp_path)
+
+    first = index_repository_lexical(repo)
+    assert first.added == 2 and first.modified == 0 and first.deleted == 0
+
+    second = index_repository_lexical(repo)
+    assert second.added == 0 and second.modified == 0 and second.unchanged == 2
+
+    # Modifying a file marks it stale during search until refreshed.
+    (repo / "src" / "alpha.ts").write_text(
+        "export function alphaRenamed(value: number) { return value + 10; }\n",
+        encoding="utf-8",
+    )
+    stale_search = search_codebase_lexical(repo, "alphaHelper")
+    assert "src/alpha.ts" in stale_search.stale_files
+    assert all(hit.chunk.path != "src/alpha.ts" for hit in stale_search.hits)
+
+    # Refresh re-indexes modified file cleanly.
+    refreshed = index_repository_lexical(repo)
+    assert refreshed.modified == 1 and refreshed.unchanged == 1
+    fresh_search = search_codebase_lexical(repo, "alphaRenamed")
+    assert "src/alpha.ts" in [hit.chunk.path for hit in fresh_search.hits]
+
+    # Deleting a file removes it from the index.
+    (repo / "src" / "beta.ts").unlink()
+    after_delete = index_repository_lexical(repo)
+    assert after_delete.deleted == 1
+
+    # Failed refresh preserves the previous valid lexical index.
+    monkeypatch.setattr(
+        "importtrail.rag.indexing.extract_source",
+        lambda *_a, **_kw: (_ for _ in ()).throw(RuntimeError("boom during refresh")),
+    )
+    (repo / "src" / "alpha.ts").write_text("export function broken() { return 0; }\n", encoding="utf-8")
+    with pytest.raises(RuntimeError, match="boom during refresh"):
+        index_repository_lexical(repo)
+    after_fail = lexical_index_status(repo)
+    assert after_fail["indexed"] is True and after_fail["state"] == "ready"
+    assert after_fail["file_count"] == 1
+
+    # Empty and corrupt lexical databases report indexed=False.
+    empty_db = tmp_path / "empty-lex.sqlite3"
+    with SQLiteIndex(_lexical_metadata(repo.resolve(), ()), empty_db):
+        pass
+    empty_status = lexical_index_status(repo, database_path=empty_db)
+    assert empty_status["indexed"] is False and empty_status["state"] == "empty"
+
+    corrupt_db = tmp_path / "corrupt-lex.sqlite3"
+    corrupt_db.write_bytes(b"corrupt")
+    corrupt_status = lexical_index_status(repo, database_path=corrupt_db)
+    assert corrupt_status["indexed"] is False and corrupt_status["state"] == "failed"
+
+
+def test_lexical_api_hosted_mode_security_limits_and_busy_lock(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "cache"))
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+    monkeypatch.setenv("IMPORTTRAIL_HOSTED", "1")
+    repo = _make_repo(tmp_path)
+    client = TestClient(api_app.app)
+
+    # Real local filesystem paths stay blocked with 403 in hosted mode.
+    assert client.post("/api/lexical/status", json={"path": str(repo)}).status_code == 403
+    assert client.post("/api/lexical/index", json={"path": str(repo)}).status_code == 403
+    assert client.post("/api/lexical/search", json={"path": str(repo), "query": "alpha"}).status_code == 403
+
+    # Simulate a session-owned GitHub snapshot root.
+    monkeypatch.setattr(api_app, "_validate_root", lambda _p, _r: repo.resolve())
+    st = client.post("/api/lexical/status", json={"path": str(repo)})
+    assert st.status_code == 200
+    assert st.json()["indexed"] is False and st.json()["state"] == "missing"
+    assert st.json()["lexical_ready"] is True
+
+    # Search before indexing returns 409.
+    assert client.post("/api/lexical/search", json={"path": str(repo), "query": "alphaHelper"}).status_code == 409
+
+    # Index and search succeed without ML models or API keys.
+    idx = client.post("/api/lexical/index", json={"path": str(repo)})
+    assert idx.status_code == 200
+    body = idx.json()
+    assert body["indexed"] is True and body["state"] == "ready"
+    assert body["chunks_embedded"] == 0
+
+    sr = client.post("/api/lexical/search", json={"path": str(repo), "query": "alphaHelper", "limit": 5})
+    assert sr.status_code == 200
+    hits = sr.json()["hits"]
+    assert hits and "src/alpha.ts" in [h["chunk"]["path"] for h in hits]
+    scores = [h["lexical_score"] for h in hits]
+    assert all(score > 0 for score in scores)
+    assert scores == sorted(scores, reverse=True)
+
+    # Embedding/ML status remains accurately unready.
+    monkeypatch.setattr("importtrail.rag.service.ml_extra_installed", lambda: False)
+    ml_st = client.post("/api/ml/status", json={"path": str(repo)})
+    assert ml_st.status_code == 200 and ml_st.json()["model_ready"] is False
+
+    # Budget limit raises MLLimitError -> HTTP 413.
+    monkeypatch.setattr("importtrail.ml.dashboard._budget",
+                        lambda _r: (_ for _ in ()).throw(MLLimitError("too many files")))
+    assert client.post("/api/lexical/index", json={"path": str(repo)}).status_code == 413
+
+    # Busy lock raises MLBusyError -> HTTP 409.
+    monkeypatch.setattr(api_app, "lexical_dashboard_index",
+                        lambda _r: (_ for _ in ()).throw(MLBusyError("already running")))
+    assert client.post("/api/lexical/index", json={"path": str(repo)}).status_code == 409
+
+
+def test_lexical_concurrent_threads_and_processes_preserve_wal(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "cache"))
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+    repo = _make_repo(tmp_path)
+    db_path = tmp_path / "lex-concurrent" / "index.sqlite3"
+
+    barrier = threading.Barrier(4)
+
+    def _worker(_i: int) -> None:
+        barrier.wait(timeout=10)
+        index_repository_lexical(repo, database_path=db_path)
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        for fut in [pool.submit(_worker, i) for i in range(4)]:
+            fut.result(timeout=15)
+
+    conn = sqlite3.connect(db_path)
+    try:
+        mode = str(conn.execute("PRAGMA journal_mode").fetchone()[0]).lower()
+    finally:
+        conn.close()
+    assert mode == "wal"
+
+    # Separate processes racing against the same lexical DB.
+    script = (
+        "from pathlib import Path\n"
+        "from importtrail.rag.indexing import index_repository_lexical\n"
+        f"index_repository_lexical(Path({str(repo)!r}), database_path=Path({str(db_path)!r}))\n"
+    )
+    p1 = subprocess.Popen([sys.executable, "-c", script])
+    p2 = subprocess.Popen([sys.executable, "-c", script])
+    assert p1.wait(timeout=20) == 0
+    assert p2.wait(timeout=20) == 0
+    status = lexical_index_status(repo, database_path=db_path)
+    assert status["indexed"] is True and status["state"] == "ready"
+    res = search_codebase_lexical(repo, "alphaHelper", database_path=db_path)
+    assert res.hits

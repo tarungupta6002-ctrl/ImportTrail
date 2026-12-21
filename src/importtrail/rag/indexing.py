@@ -14,7 +14,7 @@ from importtrail.ml.models import Chunk
 from importtrail.models import ImportRecord
 from importtrail.parser import extract_source
 from importtrail.rag.models import EmbeddingRecord, FileMetadata, IndexMetadata
-from importtrail.rag.storage import SQLiteIndex
+from importtrail.rag.storage import LEXICAL_MODEL, LEXICAL_REVISION, SQLiteIndex
 from importtrail.resolver import resolve_asset_import, resolve_import
 from importtrail.scanner import scan_repository
 
@@ -39,11 +39,19 @@ class IndexReport:
         return asdict(self)
 
 
+def _parser_version() -> str:
+    return ";".join(f"{name}={version(name)}" for name in
+                    ("tree-sitter", "tree-sitter-javascript", "tree-sitter-typescript"))
+
+
 def _metadata(root: Path, exclude: tuple[str, ...], provider: EmbeddingProvider) -> IndexMetadata:
-    parser_version = ";".join(f"{name}={version(name)}" for name in
-                              ("tree-sitter", "tree-sitter-javascript", "tree-sitter-typescript"))
-    return IndexMetadata(str(root), exclude, parser_version, CHUNKING_VERSION,
+    return IndexMetadata(str(root), exclude, _parser_version(), CHUNKING_VERSION,
                          provider.identity.model, provider.identity.revision)
+
+
+def _lexical_metadata(root: Path, exclude: tuple[str, ...]) -> IndexMetadata:
+    return IndexMetadata(str(root), exclude, _parser_version(), CHUNKING_VERSION,
+                         LEXICAL_MODEL, LEXICAL_REVISION)
 
 
 def open_repository_index(root: Path | str, provider: EmbeddingProvider, *,
@@ -57,6 +65,17 @@ def open_repository_index(root: Path | str, provider: EmbeddingProvider, *,
     return SQLiteIndex(_metadata(repository, exclusions, provider), database_path)
 
 
+def open_lexical_index(root: Path | str, *,
+                       exclude: Iterable[str] = (),
+                       database_path: Path | str | None = None) -> SQLiteIndex:
+    """Open the separate lexical-only FTS5 index without any embedding model."""
+    repository = Path(root).resolve(strict=True)
+    if not repository.is_dir():
+        raise ValueError("Repository root must be a directory")
+    exclusions = tuple(sorted(set(exclude)))
+    return SQLiteIndex(_lexical_metadata(repository, exclusions), database_path)
+
+
 def _resolve(repository: Path, record: ImportRecord, available: frozenset[str]) -> ImportRecord:
     status, target, candidates = resolve_import(record.source, record.specifier, available)
     if status == "unresolved":
@@ -67,22 +86,16 @@ def _resolve(repository: Path, record: ImportRecord, available: frozenset[str]) 
                         status, target, candidates)
 
 
-def index_repository(root: Path | str, provider: EmbeddingProvider, *,
-                     exclude: Iterable[str] = (), database_path: Path | str | None = None) -> IndexReport:
-    """Update a local index, encoding only chunks in added or changed files.
-
-    The provider is supplied by the caller; this function never downloads a
-    model or sends source to a service. Files are scanned and hashed every run.
-    Only changed files are parsed. Source inventory changes re-resolve cached
-    imports; asset and unresolved imports are rechecked on every pass.
-    All database changes commit together after parsing and inference succeed.
-    """
+def _index_repository(root: Path | str, provider: EmbeddingProvider | None, *,
+                      exclude: Iterable[str] = (),
+                      database_path: Path | str | None = None) -> IndexReport:
     started = perf_counter()
     repository = Path(root).resolve(strict=True)
     if not repository.is_dir():
         raise ValueError("Repository root must be a directory")
     exclusions = tuple(sorted(set(exclude)))
-    identity = _metadata(repository, exclusions, provider)
+    identity = (_metadata(repository, exclusions, provider)
+                if provider is not None else _lexical_metadata(repository, exclusions))
     with SQLiteIndex(identity, database_path) as index, index.transaction():
         # BEGIN IMMEDIATE serializes this scan, plan, and commit with other
         # writers to the same repository index.
@@ -119,11 +132,13 @@ def index_repository(root: Path | str, provider: EmbeddingProvider, *,
                                          "unresolved") for item in raw_imports)
             parsed[relative] = (chunk_report.chunks, imports)
 
-        chunks = [chunk for relative in changed_paths for chunk in parsed[relative][0]]
-        vectors = encode_vectors(provider, [chunk.text for chunk in chunks]) if chunks else []
-        embeddings = [EmbeddingRecord(chunk.id, tuple(float(value) for value in vector),
-                                      identity.embedding_model, identity.embedding_revision)
-                      for chunk, vector in zip(chunks, vectors, strict=True)]
+        embeddings: list[EmbeddingRecord] = []
+        if provider is not None:
+            chunks = [chunk for relative in changed_paths for chunk in parsed[relative][0]]
+            vectors = encode_vectors(provider, [chunk.text for chunk in chunks]) if chunks else []
+            embeddings = [EmbeddingRecord(chunk.id, tuple(float(value) for value in vector),
+                                          identity.embedding_model, identity.embedding_revision)
+                          for chunk, vector in zip(chunks, vectors, strict=True)]
         # A provider failure rolls back the whole transaction.
         cached = {path: index.get_file(path) for path in unchanged_paths}
         cached_imports = {path: item.imports for path, item in cached.items()
@@ -161,8 +176,31 @@ def index_repository(root: Path | str, provider: EmbeddingProvider, *,
                 raise RuntimeError(f"Source changed during indexing: {relative}")
         if frozenset(path.as_posix() for path in scan_repository(repository, exclusions)) != available:
             raise RuntimeError("Repository source inventory changed during indexing")
-        reused = sum(index.get_embedding(chunk.id) is not None
-                     for item in cached.values() if item is not None for chunk in item.chunks)
+        reused = (
+            sum(index.get_embedding(chunk.id) is not None
+                for item in cached.values() if item is not None for chunk in item.chunks)
+            if provider is not None else 0
+        )
     return IndexReport(len(added_paths), len(modified_paths), len(deleted_paths),
                        len(unchanged_paths), len(embeddings), reused, reresolved,
                        perf_counter() - started)
+
+
+def index_repository(root: Path | str, provider: EmbeddingProvider, *,
+                     exclude: Iterable[str] = (), database_path: Path | str | None = None) -> IndexReport:
+    """Update a local index, encoding only chunks in added or changed files.
+
+    The provider is supplied by the caller; this function never downloads a
+    model or sends source to a service. Files are scanned and hashed every run.
+    Only changed files are parsed. Source inventory changes re-resolve cached
+    imports; asset and unresolved imports are rechecked on every pass.
+    All database changes commit together after parsing and inference succeed.
+    """
+    return _index_repository(root, provider, exclude=exclude, database_path=database_path)
+
+
+def index_repository_lexical(root: Path | str, *,
+                             exclude: Iterable[str] = (),
+                             database_path: Path | str | None = None) -> IndexReport:
+    """Incrementally index AST chunks for FTS5/BM25 search without any ML model."""
+    return _index_repository(root, None, exclude=exclude, database_path=database_path)

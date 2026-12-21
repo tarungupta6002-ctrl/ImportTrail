@@ -159,6 +159,19 @@ class RAGRepositoryRequest(BaseModel):
     embedding_revision: str | None = None
 
 
+class LexicalRepositoryRequest(BaseModel):
+    """Select one local path or session-owned GitHub snapshot for lexical indexing."""
+
+    path: str = Field(min_length=1)
+
+
+class LexicalSearchRequest(LexicalRepositoryRequest):
+    """Search one lexical FTS5/BM25 repository index."""
+
+    query: str = Field(min_length=1, max_length=4096)
+    limit: int = Field(default=10, ge=1, le=30)
+
+
 class RAGSearchRequest(RAGRepositoryRequest):
     """Search one indexed repository."""
 

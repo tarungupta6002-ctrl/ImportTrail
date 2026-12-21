@@ -217,6 +217,35 @@ export interface SearchHit {
   evidence?: GraphEvidence[];
 }
 
+export interface LexicalStatus {
+  indexed: boolean;
+  state: IndexState;
+  mode: 'lexical';
+  lexical_ready: boolean;
+  file_count: number;
+  chunk_count: number;
+  configuration_stale: boolean;
+}
+
+export interface LexicalHit {
+  chunk: MLChunk;
+  rank: number;
+  score: number;
+  lexical_rank: number | null;
+  lexical_score: number | null;
+  semantic_rank: number | null;
+  semantic_score: number | null;
+}
+
+export interface LexicalSearchResponse {
+  query: string;
+  mode: 'lexical';
+  hits: LexicalHit[];
+  stale_files: string[];
+  configuration_stale: boolean;
+  missing_embeddings: number;
+}
+
 export interface SearchResponse {
   query: string;
   hits: SearchHit[];

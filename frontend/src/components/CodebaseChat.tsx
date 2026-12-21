@@ -1,9 +1,14 @@
 /** Repository-scoped search and cited codebase conversation. */
 import { useEffect, useRef, useState } from 'react';
-import { providerDetails, providerStatus, ragAsk, ragIndex, ragSearch, ragStatus } from '../api/client';
+import { lexicalIndex, lexicalSearch, lexicalStatus, providerDetails, providerStatus,
+  ragAsk, ragIndex, ragSearch, ragStatus } from '../api/client';
 import type { AnswerResponse, ChatProvider, ChatTurn, GitHubSnapshot, IndexStatus,
+  LexicalSearchResponse, LexicalStatus,
   ProviderDetail, ProviderAvailabilityState, SearchResponse } from '../api/types';
 import { githubSource } from '../api/client';
+import { CodeSnippet } from './CodeSnippet';
+
+type SearchMode = 'keyword' | 'semantic';
 
 interface Props {
   root: string;
@@ -79,7 +84,10 @@ function groupSearchHits(hits: SearchResponse['hits']): GroupedHit[] {
 
 export function CodebaseChat({ root, sourceFiles, onSelectFile, github, serverMode = 'local' }: Props) {
   const hosted = serverMode === 'hosted';
+  const [searchMode, setSearchMode] = useState<SearchMode>(hosted ? 'keyword' : 'semantic');
+  const modeChosen = useRef(false);
   const [status, setStatus] = useState<IndexStatus | null>(null);
+  const [lexStatus, setLexStatus] = useState<LexicalStatus | null>(null);
   const [providers, setProviders] = useState<Record<ChatProvider, ProviderDetail> | null>(null);
   const [provider, setProvider] = useState<ChatProvider>('ollama');
   const [model, setModel] = useState('');
@@ -88,16 +96,32 @@ export function CodebaseChat({ root, sourceFiles, onSelectFile, github, serverMo
   const [history, setHistory] = useState<ChatTurn[]>([]);
   const [answers, setAnswers] = useState<AnswerResponse[]>([]);
   const [search, setSearch] = useState<SearchResponse | null>(null);
+  const [lexSearch, setLexSearch] = useState<LexicalSearchResponse | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const statusRequest = useRef(0);
+  const lexStatusRequest = useRef(0);
 
   useEffect(() => {
     let active = true;
+    modeChosen.current = false;
+    setSearchMode(hosted ? 'keyword' : 'semantic');
     const request = ++statusRequest.current;
-    setStatus(null); setProviders(null); setError(null);
+    const lexRequest = ++lexStatusRequest.current;
+    setStatus(null); setLexStatus(null); setProviders(null); setError(null);
+    setSearch(null); setLexSearch(null); setAnswers([]); setHistory([]);
+    void lexicalStatus(root).then((nextLex) => {
+      if (active && lexRequest === lexStatusRequest.current) setLexStatus(nextLex);
+    }).catch(() => {
+      // Keep semantic/provider UI usable if lexical status fails transiently.
+    });
     void ragStatus(root).then((nextStatus) => {
-      if (active && request === statusRequest.current) setStatus(nextStatus);
+      if (active && request === statusRequest.current) {
+        setStatus(nextStatus);
+        if (!modeChosen.current) {
+          setSearchMode(nextStatus.model_ready === false ? 'keyword' : 'semantic');
+        }
+      }
     }).catch((cause: unknown) => {
       if (active && request === statusRequest.current)
         setError(cause instanceof Error ? cause.message : 'Index status unavailable.');
@@ -129,11 +153,23 @@ export function CodebaseChat({ root, sourceFiles, onSelectFile, github, serverMo
   }, [hosted, root]);
 
   const modelReady = status ? status.model_ready !== false : false;
-  const indexUsable = Boolean(status?.indexed && modelReady);
+  const semanticIndexUsable = Boolean(status?.indexed && modelReady);
+  const lexicalReady = Boolean(lexStatus?.lexical_ready);
+  const lexicalIndexUsable = Boolean(lexStatus?.indexed && lexicalReady);
+  const isKeyword = searchMode === 'keyword';
+  const indexUsable = isKeyword ? lexicalIndexUsable : semanticIndexUsable;
+  const canIndex = isKeyword ? lexicalReady : Boolean(status && modelReady);
   const selectedDetail = providers?.[provider];
   const providerUsable = providers ? isProviderSelectable(selectedDetail) : false;
 
   const indexSummary = (() => {
+    if (isKeyword) {
+      if (!lexStatus) return '';
+      if (lexStatus.state === 'empty') return 'Keyword index is empty (0 usable chunks).';
+      if (lexStatus.state === 'failed') return 'Existing keyword index could not be read.';
+      if (lexStatus.indexed) return `${lexStatus.file_count} indexed files · ${lexStatus.chunk_count} chunks (FTS5 · BM25)`;
+      return 'No keyword index yet.';
+    }
     if (!status) return '';
     if (status.state === 'empty') return 'Index is empty (0 usable chunks).';
     if (status.state === 'failed') return 'Existing index could not be read.';
@@ -142,8 +178,25 @@ export function CodebaseChat({ root, sourceFiles, onSelectFile, github, serverMo
   })();
 
   async function refreshIndex() {
-    const request = ++statusRequest.current;
     setBusy(true); setError(null);
+    if (isKeyword) {
+      const request = ++lexStatusRequest.current;
+      try {
+        const nextLex = await lexicalIndex(root);
+        if (request === lexStatusRequest.current) setLexStatus(nextLex);
+        setLexSearch(null);
+      } catch (cause) {
+        setError(cause instanceof Error ? cause.message : 'Keyword indexing failed.');
+        try {
+          const currentLex = await lexicalStatus(root);
+          if (request === lexStatusRequest.current) setLexStatus(currentLex);
+        } catch {
+          // Keep the indexing error visible if status recovery also fails.
+        }
+      } finally { setBusy(false); }
+      return;
+    }
+    const request = ++statusRequest.current;
     try {
       await ragIndex(root);
       setStatus(await ragStatus(root));
@@ -162,7 +215,19 @@ export function CodebaseChat({ root, sourceFiles, onSelectFile, github, serverMo
   async function submit(action: 'search' | 'ask') {
     const query = question.trim();
     if (!query) return;
-    if (!indexUsable) {
+    if (action === 'search' && isKeyword) {
+      if (!lexicalIndexUsable) {
+        setError('No usable keyword index is available.'); return;
+      }
+      setBusy(true); setError(null);
+      try {
+        setLexSearch(await lexicalSearch(root, query));
+      } catch (cause) {
+        setError(cause instanceof Error ? cause.message : 'Keyword search failed.');
+      } finally { setBusy(false); }
+      return;
+    }
+    if (!semanticIndexUsable) {
       setError('No usable repository index is available.'); return;
     }
     if (action === 'ask' && providers && !providerUsable) {
@@ -207,19 +272,30 @@ export function CodebaseChat({ root, sourceFiles, onSelectFile, github, serverMo
   return <section className="panel chat-panel space-y-4 p-5" aria-label="Codebase chat">
     <div className="flex flex-wrap items-center justify-between gap-3">
       <div><p className="eyebrow">EVIDENCE WORKSPACE</p><h2 className="text-lg font-semibold">Codebase search and chat</h2>
-        <p className="text-sm text-slate-600">{hosted
+        <p className="text-sm text-slate-600">{isKeyword
+          ? 'Keyword search uses SQLite FTS5 and BM25 over AST chunks. No embedding model, API key, or AI generation is used.'
+          : hosted
           ? 'Answers use indexed evidence from this public GitHub snapshot when ML support is enabled on the server.'
           : 'Answers use indexed source evidence from this repository.'}</p></div>
-      <button type="button" onClick={() => void refreshIndex()} disabled={busy || !status || !modelReady}
+      <button type="button" onClick={() => void refreshIndex()} disabled={busy || !canIndex}
         className="button button-secondary">
-        {status?.indexed ? 'Refresh index' : 'Index repository'}</button>
+        {(isKeyword ? lexStatus?.indexed : status?.indexed) ? 'Refresh index' : 'Index repository'}</button>
     </div>
-    {!status && !error && <p role="status">Checking index…</p>}
-    {status && <p className="text-sm text-slate-600">
+    <div className="ml-tabs" role="tablist" aria-label="Search mode">
+      <button type="button" role="tab" aria-selected={isKeyword}
+        onClick={() => { modeChosen.current = true; setSearchMode('keyword'); setError(null); }}>
+        Keyword search (FTS5 · BM25)</button>
+      <button type="button" role="tab" aria-selected={!isKeyword}
+        onClick={() => { modeChosen.current = true; setSearchMode('semantic'); setError(null); }}>
+        Semantic / AI chat</button>
+    </div>
+    {(isKeyword ? !lexStatus : !status) && !error && <p role="status">Checking index…</p>}
+    {(isKeyword ? lexStatus : status) && <p className="text-sm text-slate-600">
       {indexSummary}
-      {status.configuration_stale && ' · Model or parser changed; refresh the index.'}
-      {status.availability_reason && ` · ${status.availability_reason}`}
+      {(isKeyword ? lexStatus?.configuration_stale : status?.configuration_stale) && ' · Model or parser changed; refresh the index.'}
+      {!isKeyword && status?.availability_reason && ` · ${status.availability_reason}`}
     </p>}
+    {!isKeyword && <>
     <div className="grid gap-3 sm:grid-cols-3">
       <label className="text-sm">Provider
         <select aria-label="Provider" value={provider} onChange={(event) => {
@@ -248,21 +324,42 @@ export function CodebaseChat({ root, sourceFiles, onSelectFile, github, serverMo
       <input type="checkbox" checked={consent} onChange={(event) => setConsent(event.target.checked)} />
       I consent to send retrieved source code to {provider} for this question.
     </label>}
-    <form onSubmit={(event) => { event.preventDefault(); void submit('ask'); }} className="flex flex-wrap gap-2">
+    </>}
+    <form onSubmit={(event) => { event.preventDefault(); void submit(isKeyword ? 'search' : 'ask'); }} className="flex flex-wrap gap-2">
       <input aria-label="Codebase question" value={question} maxLength={4096} disabled={busy || !indexUsable}
         onChange={(event) => setQuestion(event.target.value)}
-        placeholder="Ask about this codebase" className="input min-w-0 flex-1" />
+        placeholder={isKeyword ? 'Search identifiers or keywords (e.g., serverHealth)' : 'Ask about this codebase'}
+        className="input min-w-0 flex-1" />
       <button type="button" onClick={() => void submit('search')}
         disabled={busy || !indexUsable} className="button button-secondary">Search</button>
-      <button type="submit" disabled={busy || !indexUsable || (Boolean(providers) && !providerUsable)}
-        className="button button-primary">Ask</button>
+      {!isKeyword && <button type="submit" disabled={busy || !semanticIndexUsable || (Boolean(providers) && !providerUsable)}
+        className="button button-primary">Ask</button>}
       <button type="button" disabled={busy}
-        onClick={() => { setAnswers([]); setHistory([]); setSearch(null); setQuestion(''); }}
-        className="button button-ghost">Reset conversation</button>
+        onClick={() => { setAnswers([]); setHistory([]); setSearch(null); setLexSearch(null); setQuestion(''); }}
+        className="button button-ghost">{isKeyword ? 'Clear results' : 'Reset conversation'}</button>
     </form>
     {busy && <p role="status">Working with the repository index…</p>}
     {error && <p role="alert" className="text-red-700">{error}</p>}
-    {search && <div className="chat-results"><h3 className="font-semibold">Search results</h3>
+    {isKeyword && lexSearch && <div className="chat-results">
+      <h3 className="font-semibold">Keyword search results <span className="text-sm font-normal text-slate-600">· FTS5 / BM25 (no AI answer)</span></h3>
+      {lexSearch.configuration_stale && <p className="text-amber-700">Index configuration changed. Refresh index.</p>}
+      {lexSearch.stale_files.length > 0 && <p className="text-amber-700">Stale files excluded: {lexSearch.stale_files.join(', ')}. Refresh index.</p>}
+      {lexSearch.hits.length === 0 && <p>No matching keyword chunks.</p>}
+      <ul>{lexSearch.hits.map((hit) => <li key={hit.chunk.id} className="border-t py-3 text-sm space-y-1">
+        <div className="flex flex-wrap items-center gap-2">
+          <strong>#{hit.rank}</strong>
+          <span>{hit.chunk.name || hit.chunk.kind}</span>
+          {hit.lexical_score !== null && <span className="text-slate-600">BM25 {hit.lexical_score.toFixed(2)}</span>}
+          <span className="text-slate-600">· Keyword match</span>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          {citation(hit.chunk.path, hit.chunk.start_line, hit.chunk.end_line)}
+          {github && sourceFiles.includes(hit.chunk.path) &&
+            <button type="button" className="citation-link" onClick={() => onSelectFile(hit.chunk.path)}>Show in graph</button>}
+        </div>
+        <CodeSnippet code={hit.chunk.text.slice(0, 1600)} />
+      </li>)}</ul></div>}
+    {!isKeyword && search && <div className="chat-results"><h3 className="font-semibold">Search results</h3>
       {search.configuration_stale && <p className="text-amber-700">Index configuration changed. Refresh index.</p>}
       {search.stale_files.length > 0 && <p className="text-amber-700">Stale files: {search.stale_files.join(', ')}</p>}
       {search.hits.length === 0 && <p>No matching indexed chunks.</p>}
@@ -273,7 +370,7 @@ export function CodebaseChat({ root, sourceFiles, onSelectFile, github, serverMo
         {group.evidence.map((step, index) => <p key={index} className="text-slate-600">
           {step.dependency_source}:{step.line} → {step.dependency_target} ({step.specifier})</p>)}
       </li>)}</ul></div>}
-    {answers.map((answer, index) => <article key={index} className="chat-answer text-sm">
+    {!isKeyword && answers.map((answer, index) => <article key={index} className="chat-answer text-sm">
       <p className="chat-question">{answer.question}</p><p className="chat-response whitespace-pre-wrap">{answer.answer}</p>
       {answer.message && <p className="text-amber-700">{answer.message}</p>}
       {answer.stale_files.length > 0 && <p className="text-amber-700">Stale files: {answer.stale_files.join(', ')}</p>}
