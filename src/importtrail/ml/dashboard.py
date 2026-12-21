@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from contextlib import contextmanager
-from importlib.util import find_spec
 from pathlib import Path
 import threading
 from typing import Iterator
@@ -66,16 +65,17 @@ def _index_lock(root: Path, provider: EmbeddingProvider) -> Iterator[None]:
         lock.release()
 
 
-def dashboard_status(root: Path, provider: EmbeddingProvider) -> dict[str, object]:
-    """Report index and optional dependency presence without loading model weights."""
-    return {**index_status(root, provider), "ml_extra_installed":
-            find_spec("sentence_transformers") is not None and find_spec("sklearn") is not None}
+def dashboard_status(root: Path, provider: EmbeddingProvider, *,
+                     hosted: bool = False) -> dict[str, object]:
+    """Report index and optional dependency readiness without loading model weights."""
+    return index_status(root, provider, hosted=hosted)
 
 
-def dashboard_index(root: Path, provider: EmbeddingProvider) -> dict[str, object]:
+def dashboard_index(root: Path, provider: EmbeddingProvider, *,
+                    hosted: bool = False) -> dict[str, object]:
     """Reuse incremental indexing and reject a duplicate concurrent update."""
     report = index_codebase_once(root, provider, bounded=True)
-    return {**report.to_dict(), **dashboard_status(root, provider)}
+    return {**report.to_dict(), **dashboard_status(root, provider, hosted=hosted)}
 
 
 def index_codebase_once(root: Path, provider: EmbeddingProvider, *, bounded: bool = False) -> IndexReport:

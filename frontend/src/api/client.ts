@@ -1,7 +1,7 @@
 /** Fetch real analysis data from the local FastAPI backend. */
 import type { AnalysisResponse, AnswerResponse, ChatProvider, ChatTurn, GitHubSnapshot,
   MLAnomalyResult, MLClusterResult, MLSearchResult, MLSimilarResult, MLStatus,
-  ImpactResponse, IndexStatus, SearchResponse, ServerHealth } from './types';
+  ImpactResponse, IndexStatus, ProviderDetail, SearchResponse, ServerHealth } from './types';
 
 export async function serverHealth(signal?: AbortSignal): Promise<ServerHealth> {
   const response = await fetch('/api/health', { signal });
@@ -63,6 +63,12 @@ export async function providerStatus(): Promise<Record<ChatProvider, boolean>> {
   return (await response.json()) as Record<ChatProvider, boolean>;
 }
 
+export async function providerDetails(): Promise<Record<ChatProvider, ProviderDetail>> {
+  const response = await fetch('/api/rag/providers/status');
+  if (!response.ok) throw new Error('Could not load provider availability.');
+  return (await response.json()) as Record<ChatProvider, ProviderDetail>;
+}
+
 export function ragStatus(path: string): Promise<IndexStatus> {
   return postJson('/api/rag/status', { path });
 }
@@ -92,7 +98,7 @@ async function postJson<T>(url: string, body: object, signal?: AbortSignal): Pro
     });
   } catch (error) {
     if (error instanceof DOMException && error.name === 'AbortError') throw error;
-    throw new Error('Could not reach the local backend. Start importtrail-serve and try again.');
+    throw new Error('Could not reach the ImportTrail backend. If hosted, wait briefly for startup and retry; if local, make sure importtrail-serve is running.');
   }
   if (!response.ok) {
     let message = `Analysis failed (HTTP ${response.status}).`;

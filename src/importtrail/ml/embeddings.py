@@ -1,6 +1,8 @@
 """Optional Sentence Transformers adapter with explicit model selection."""
 
 from dataclasses import dataclass
+from importlib.util import find_spec
+import os
 from pathlib import Path
 from typing import Protocol
 
@@ -8,6 +10,38 @@ from importtrail.ml.models import ModelIdentity
 
 DEFAULT_MODEL = "flax-sentence-embeddings/st-codesearch-distilroberta-base"
 DEFAULT_REVISION = "23d22ea4191fc9d006833d3b62694949f1ffebd1"
+
+
+def ml_extra_installed() -> bool:
+    """Report whether optional embedding and clustering packages are installed."""
+    return find_spec("sentence_transformers") is not None and find_spec("sklearn") is not None
+
+
+def is_model_cached(model: str, revision: str, cache_dir: Path | None = None) -> bool:
+    """Check local Hugging Face cache layout without importing torch or downloading."""
+    if not model or not revision or any(ch in model or ch in revision for ch in ("\\", "..", "\x00")):
+        return False
+    roots: list[Path] = []
+    if cache_dir is not None:
+        roots.append(Path(cache_dir))
+    else:
+        for env_name in ("HF_HUB_CACHE", "HUGGINGFACE_HUB_CACHE"):
+            raw = os.environ.get(env_name, "").strip()
+            if raw:
+                roots.append(Path(raw))
+        hf_home = os.environ.get("HF_HOME", "").strip()
+        if hf_home:
+            roots.append(Path(hf_home) / "hub")
+        roots.append(Path.home() / ".cache" / "huggingface" / "hub")
+    repo_dir = f"models--{model.replace('/', '--')}"
+    for root in roots:
+        snapshot_dir = root / repo_dir / "snapshots" / revision
+        try:
+            if snapshot_dir.is_dir() and any(snapshot_dir.iterdir()):
+                return True
+        except OSError:
+            continue
+    return False
 
 
 @dataclass(frozen=True, slots=True)

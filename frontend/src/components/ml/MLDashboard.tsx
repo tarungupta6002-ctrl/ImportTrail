@@ -7,13 +7,19 @@ import type { GitHubSnapshot, MLAnomalyResult, MLChunk, MLClusterResult, MLSearc
   MLSimilarResult, MLStatus } from '../../api/types';
 
 type View = 'search' | 'similar' | 'clusters' | 'anomalies';
-interface Props { root: string; github?: GitHubSnapshot | null; onSelectFile: (path: string) => void }
+interface Props {
+  root: string;
+  github?: GitHubSnapshot | null;
+  serverMode?: 'loading' | 'local' | 'hosted' | 'unavailable';
+  onSelectFile: (path: string) => void;
+}
 const VIEWS: { id: View; label: string }[] = [
   { id: 'search', label: 'Semantic search' }, { id: 'similar', label: 'Similar code' },
   { id: 'clusters', label: 'Clusters' }, { id: 'anomalies', label: 'Anomalies' },
 ];
 
-export function MLDashboard({ root, github, onSelectFile }: Props) {
+export function MLDashboard({ root, github, serverMode = 'local', onSelectFile }: Props) {
+  const hosted = serverMode === 'hosted';
   const [view, setView] = useState<View>('search');
   const [status, setStatus] = useState<MLStatus | null>(null);
   const [model, setModel] = useState('');
@@ -46,6 +52,31 @@ export function MLDashboard({ root, github, onSelectFile }: Props) {
     });
     return () => { active = false; };
   }, [root]);
+
+  const modelReady = status ? status.model_ready !== false : false;
+  const indexUsable = Boolean(status?.indexed && modelReady);
+  const availabilityNote = (() => {
+    if (!status) return '';
+    if (status.availability_reason) return ` ${status.availability_reason}`;
+    if (!status.ml_extra_installed) {
+      return hosted
+        ? ' Embedding features are not enabled on this hosted server.'
+        : ' Optional ML dependencies are not installed locally.';
+    }
+    if (status.model_cached === false) {
+      return hosted
+        ? ' Embedding model is not available on this hosted server.'
+        : ' Selected model is not in the local cache.';
+    }
+    return '';
+  })();
+  const indexSummary = (() => {
+    if (!status) return 'Checking index…';
+    if (status.state === 'empty') return 'Index is empty (0 usable chunks).';
+    if (status.state === 'failed') return 'Existing index could not be read.';
+    if (status.indexed) return `${status.file_count} indexed files · ${status.chunk_count} chunks`;
+    return 'No ML index yet.';
+  })();
 
   async function run(action: 'status' | 'index' | View) {
     setBusy(true); setError(null);
@@ -107,14 +138,18 @@ export function MLDashboard({ root, github, onSelectFile }: Props) {
         onChange={(event) => setRevision(event.target.value)} /></label>
       <button type="button" className="button button-secondary" disabled={busy}
         onClick={() => void run('status')}>Check model</button>
-      <button type="button" className="button button-primary" disabled={busy}
+      <button type="button" className="button button-primary" disabled={busy || !modelReady}
         onClick={() => void run('index')}>{status?.indexed ? 'Refresh index' : 'Index code'}</button>
     </div>
-    <p className="ml-index-state">{status ? status.indexed ?
-      `${status.file_count} indexed files · ${status.chunk_count} chunks` : 'No ML index yet.' : 'Checking index…'}
+    <p className="ml-index-state">{indexSummary}
       {status?.configuration_stale && ' Model or parser changed; refresh the index.'}
-      {status && !status.ml_extra_installed && ' Install the optional ML extra for model operations.'}
+      {availabilityNote}
       {' '}Model downloads are disabled.</p>
+    {status && !modelReady && <p className="ml-notice" role="status">
+      {hosted
+        ? 'Semantic search, similar code, and clusters are unavailable on this hosted server. Syntax-based Anomalies remain available below.'
+        : 'Model-backed views are disabled until optional ML dependencies and a cached model are ready. Syntax-based Anomalies remain available below.'}
+    </p>}
     <div className="ml-tabs" role="tablist" aria-label="ML analysis views">
       {VIEWS.map((item) => <button key={item.id} role="tab" type="button"
         aria-selected={view === item.id} onClick={() => { setView(item.id); setError(null); }}>
@@ -123,15 +158,18 @@ export function MLDashboard({ root, github, onSelectFile }: Props) {
     <form className="ml-action-bar" onSubmit={submit}>
       {view === 'search' && <label className="ml-grow">Question
         <input className="input" aria-label="Semantic query" value={query} maxLength={4096}
+          disabled={!indexUsable}
           onChange={(event) => setQuery(event.target.value)} placeholder="Find code that validates a path" /></label>}
       {view === 'similar' && <label>Minimum cosine score
         <input className="input" aria-label="Similarity threshold" type="number" min="-1" max="1" step="0.05"
+          disabled={!indexUsable}
           value={threshold} onChange={(event) => setThreshold(Number(event.target.value))} /></label>}
       {view === 'clusters' && <label>Cluster count
         <input className="input" aria-label="Cluster count" type="number" min="2" max="20"
+          disabled={!indexUsable}
           value={count} onChange={(event) => setCount(Number(event.target.value))} /></label>}
       {view === 'anomalies' && <span>Experimental syntax metrics; no model needed.</span>}
-      <button type="submit" className="button button-primary" disabled={busy || (view !== 'anomalies' && !status?.indexed) ||
+      <button type="submit" className="button button-primary" disabled={busy || (view !== 'anomalies' && !indexUsable) ||
         (view === 'search' && !query.trim())}>{busy ? 'Working…' : view === 'search' ? 'Search code' :
         view === 'similar' ? 'Find pairs' : view === 'clusters' ? 'Group code' : 'Measure code'}</button>
     </form>

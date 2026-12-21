@@ -4,7 +4,7 @@ import { beforeEach, expect, it, vi } from 'vitest';
 import { CodebaseChat } from './CodebaseChat';
 
 const api = vi.hoisted(() => ({
-  ragStatus: vi.fn(), providerStatus: vi.fn(), ragIndex: vi.fn(),
+  ragStatus: vi.fn(), providerStatus: vi.fn(), providerDetails: vi.fn(), ragIndex: vi.fn(),
   ragSearch: vi.fn(), ragAsk: vi.fn(), githubSource: vi.fn(),
 }));
 vi.mock('../api/client', () => api);
@@ -12,10 +12,18 @@ const ROOT = String.raw`C:\repo`;
 
 beforeEach(() => {
   for (const mock of Object.values(api)) mock.mockReset();
-  api.ragStatus.mockResolvedValue({ indexed: true, file_count: 1, chunk_count: 1,
-    configuration_stale: false, model: 'fixture', revision: 'r1' });
+  api.ragStatus.mockResolvedValue({ indexed: true, state: 'ready', file_count: 1, chunk_count: 1,
+    configuration_stale: false, model: 'fixture', revision: 'r1',
+    ml_extra_installed: true, model_cached: true, model_ready: true, availability_reason: null });
   api.providerStatus.mockResolvedValue({ ollama: true, gemini: false, openai: true,
     groq: false, openrouter: false });
+  api.providerDetails.mockResolvedValue({
+    ollama: { configured: true, available: true, state: 'available' },
+    gemini: { configured: false, available: false, state: 'not_configured' },
+    openai: { configured: true, available: null, state: 'configured' },
+    groq: { configured: false, available: false, state: 'not_configured' },
+    openrouter: { configured: false, available: false, state: 'not_configured' },
+  });
   api.ragIndex.mockResolvedValue({ added: 1 });
   api.ragSearch.mockResolvedValue({ query: 'main', stale_files: [], configuration_stale: false,
     hits: [{ chunk: { id: 'one', path: 'a.ts', start_line: 1, end_line: 2, text: 'main' },
@@ -76,7 +84,7 @@ it('groups overlapping search result spans from the same file', async () => {
 });
 
 it('keeps indexed search available when provider discovery fails', async () => {
-  api.providerStatus.mockRejectedValue(new Error('Provider status unavailable.'));
+  api.providerDetails.mockRejectedValue(new Error('Provider status unavailable.'));
   const user = userEvent.setup();
   render(<CodebaseChat root={ROOT} sourceFiles={['a.ts']} onSelectFile={vi.fn()} />);
   expect(await screen.findByText(/1 indexed files/)).toBeInTheDocument();
@@ -89,38 +97,64 @@ it('keeps indexed search available when provider discovery fails', async () => {
 it('does not replace a refreshed index with a late initial status', async () => {
   let resolveInitial!: (value: object) => void;
   api.ragStatus.mockReturnValueOnce(new Promise((done) => { resolveInitial = done; }))
-    .mockResolvedValueOnce({ indexed: true, file_count: 2, chunk_count: 3,
-      configuration_stale: false, model: 'fixture', revision: 'r1' });
+    .mockResolvedValueOnce({ indexed: true, state: 'ready', file_count: 2, chunk_count: 3,
+      configuration_stale: false, model: 'fixture', revision: 'r1',
+      model_ready: true, availability_reason: null });
   const user = userEvent.setup();
   render(<CodebaseChat root={ROOT} sourceFiles={['a.ts']} onSelectFile={vi.fn()} />);
+  expect(screen.getByRole('button', { name: 'Index repository' })).toBeDisabled();
+  await act(async () => {
+    resolveInitial({ indexed: false, state: 'missing', file_count: 0, chunk_count: 0,
+      configuration_stale: false, model: 'fixture', revision: 'r1',
+      model_ready: true, availability_reason: null });
+  });
+  expect(await screen.findByText(/No index yet/)).toBeInTheDocument();
   await user.click(screen.getByRole('button', { name: 'Index repository' }));
   expect(await screen.findByText(/2 indexed files/)).toBeInTheDocument();
-  await act(async () => {
-    resolveInitial({ indexed: false, file_count: 0, chunk_count: 0,
-      configuration_stale: false, model: 'fixture', revision: 'r1' });
-  });
-  expect(screen.getByText(/2 indexed files/)).toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'Search' })).toBeEnabled();
 });
 
-it('recovers index status after indexing fails during initial loading', async () => {
-  let resolveInitial!: (value: object) => void;
-  api.ragStatus.mockReturnValueOnce(new Promise((done) => { resolveInitial = done; }))
-    .mockResolvedValueOnce({ indexed: true, file_count: 1, chunk_count: 2,
-      configuration_stale: false, model: 'fixture', revision: 'r1' });
+it('recovers index status after indexing fails', async () => {
+  api.ragStatus
+    .mockResolvedValueOnce({ indexed: false, state: 'missing', file_count: 0, chunk_count: 0,
+      configuration_stale: false, model: 'fixture', revision: 'r1',
+      model_ready: true, availability_reason: null })
+    .mockResolvedValueOnce({ indexed: true, state: 'ready', file_count: 1, chunk_count: 2,
+      configuration_stale: false, model: 'fixture', revision: 'r1',
+      model_ready: true, availability_reason: null });
   api.ragIndex.mockRejectedValue(new Error('Indexing failed.'));
   const user = userEvent.setup();
   render(<CodebaseChat root={ROOT} sourceFiles={['a.ts']} onSelectFile={vi.fn()} />);
+  await screen.findByText(/No index yet/);
   await user.click(screen.getByRole('button', { name: 'Index repository' }));
   expect(await screen.findByText(/1 indexed files/)).toBeInTheDocument();
   expect(screen.getByRole('alert')).toHaveTextContent('Indexing failed.');
   expect(screen.getByRole('button', { name: 'Search' })).toBeEnabled();
-  await act(async () => {
-    resolveInitial({ indexed: false, file_count: 0, chunk_count: 0,
-      configuration_stale: false, model: 'fixture', revision: 'r1' });
+});
+
+it('disables indexing, search, and ask when empty or ML unavailable in hosted mode', async () => {
+  api.ragStatus.mockResolvedValue({
+    indexed: false, state: 'empty', file_count: 0, chunk_count: 0,
+    configuration_stale: false, model: 'fixture', revision: 'r1',
+    ml_extra_installed: false, model_cached: false, model_ready: false,
+    availability_reason: 'Embedding search and code indexing are not enabled on this hosted server.',
   });
-  expect(screen.getByText(/1 indexed files/)).toBeInTheDocument();
-  expect(screen.getByRole('alert')).toHaveTextContent('Indexing failed.');
+  api.providerDetails.mockResolvedValue({
+    ollama: { configured: false, available: false, state: 'local_only' },
+    gemini: { configured: false, available: false, state: 'not_configured' },
+    openai: { configured: false, available: false, state: 'not_configured' },
+    groq: { configured: false, available: false, state: 'not_configured' },
+    openrouter: { configured: false, available: false, state: 'not_configured' },
+  });
+  render(<CodebaseChat root="gh:demo" sourceFiles={['a.ts']} onSelectFile={vi.fn()} serverMode="hosted" />);
+  expect(await screen.findByText(/Index is empty/)).toBeInTheDocument();
+  expect(screen.getByText(/not enabled on this hosted server/)).toBeInTheDocument();
+  expect(screen.getByText(/No chat provider is currently available/)).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Index repository' })).toBeDisabled();
+  expect(screen.getByRole('button', { name: 'Search' })).toBeDisabled();
+  expect(screen.getByRole('button', { name: 'Ask' })).toBeDisabled();
+  expect(screen.getByRole('option', { name: /ollama.*Local setup required/i })).toBeDisabled();
+  expect(screen.getByRole('option', { name: /gemini.*Not configured/i })).toBeDisabled();
 });
 
 it('requires remote consent, supports follow-up history and reset', async () => {

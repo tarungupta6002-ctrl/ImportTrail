@@ -37,25 +37,35 @@ class MLClusterRequest(MLRepositoryRequest):
     count: int = Field(default=3, ge=2, le=20)
 
 
-def _error(error: Exception) -> HTTPException:
+def _error(error: Exception, *, hosted: bool = False) -> HTTPException:
     if isinstance(error, MLLimitError):
         return HTTPException(status_code=413, detail=str(error))
     if isinstance(error, MLBusyError):
         return HTTPException(status_code=409, detail=str(error))
     if isinstance(error, ValueError) and "index" in str(error).lower():
         return HTTPException(status_code=409, detail=str(error))
-    if isinstance(error, RuntimeError) and ("model" in str(error).lower()
-                                             or "ml extra" in str(error).lower()):
-        return HTTPException(status_code=409, detail=str(error))
+    if isinstance(error, RuntimeError):
+        lower = str(error).lower()
+        if "model" in lower or "ml extra" in lower or "hosted server" in lower:
+            if hosted:
+                return HTTPException(
+                    status_code=409,
+                    detail="Embedding search and code indexing are not enabled on this hosted server.",
+                )
+            return HTTPException(status_code=409, detail=str(error))
     return HTTPException(status_code=422, detail=str(error))
 
 
 def create_ml_router(
     validate_root: Callable[[str, Request], Path],
     hold_root: Callable[[str, Request], AbstractContextManager[Path]] | None = None,
+    is_hosted: Callable[[], bool] | None = None,
 ) -> APIRouter:
     """Bind routes to the same local/GitHub path gate used by analysis and RAG."""
     router = APIRouter(prefix="/api/ml")
+
+    def _hosted() -> bool:
+        return is_hosted() if is_hosted is not None else False
 
     def _root_ctx(path: str, request: Request) -> AbstractContextManager[Path]:
         if hold_root is not None:
@@ -67,20 +77,22 @@ def create_ml_router(
         try:
             def _run() -> dict[str, object]:
                 with _root_ctx(payload.path, request) as root:
-                    return dashboard_status(root, embedding_model(payload.model, payload.revision))
+                    return dashboard_status(root, embedding_model(payload.model, payload.revision),
+                                            hosted=_hosted())
             return await run_in_threadpool(_run)
         except (OSError, ValueError, RuntimeError, RecursionError) as error:
-            raise _error(error) from error
+            raise _error(error, hosted=_hosted()) from error
 
     @router.post("/index")
     async def index(payload: MLRepositoryRequest, request: Request) -> dict[str, object]:
         try:
             def _run() -> dict[str, object]:
                 with _root_ctx(payload.path, request) as root:
-                    return dashboard_index(root, embedding_model(payload.model, payload.revision))
+                    return dashboard_index(root, embedding_model(payload.model, payload.revision),
+                                           hosted=_hosted())
             return await run_in_threadpool(_run)
         except (OSError, ValueError, RuntimeError, RecursionError) as error:
-            raise _error(error) from error
+            raise _error(error, hosted=_hosted()) from error
 
     @router.post("/search")
     async def search(payload: MLSearchRequest, request: Request) -> dict[str, object]:
@@ -92,7 +104,7 @@ def create_ml_router(
                                             payload.limit)
             return await run_in_threadpool(_run)
         except (OSError, ValueError, RuntimeError, RecursionError) as error:
-            raise _error(error) from error
+            raise _error(error, hosted=_hosted()) from error
 
     @router.post("/similar")
     async def similar(payload: MLSimilarRequest, request: Request) -> dict[str, object]:
@@ -104,7 +116,7 @@ def create_ml_router(
                                              payload.threshold, payload.limit)
             return await run_in_threadpool(_run)
         except (OSError, ValueError, RuntimeError, RecursionError) as error:
-            raise _error(error) from error
+            raise _error(error, hosted=_hosted()) from error
 
     @router.post("/clusters")
     async def clusters(payload: MLClusterRequest, request: Request) -> dict[str, object]:
@@ -116,7 +128,7 @@ def create_ml_router(
                                               payload.count)
             return await run_in_threadpool(_run)
         except (OSError, ValueError, RuntimeError, RecursionError) as error:
-            raise _error(error) from error
+            raise _error(error, hosted=_hosted()) from error
 
     @router.post("/anomalies")
     async def anomalies(payload: MLRepositoryRequest, request: Request) -> dict[str, object]:
@@ -126,6 +138,6 @@ def create_ml_router(
                     return dashboard_anomalies(root)
             return await run_in_threadpool(_run)
         except (OSError, ValueError, RuntimeError, RecursionError) as error:
-            raise _error(error) from error
+            raise _error(error, hosted=_hosted()) from error
 
     return router

@@ -26,7 +26,7 @@ from importtrail.impact import UnscannedFileError, analyze_impact
 from importtrail.ml.dashboard import MLBusyError, MLLimitError, index_codebase_once
 from importtrail.rag.qa import ConversationTurn
 from importtrail.rag.service import (answer_codebase, chat_provider, embedding_model,
-                                      index_status, provider_status,
+                                      index_status, provider_details, provider_status,
                                       search_codebase)
 from importtrail.scanner import scan_repository
 
@@ -216,23 +216,39 @@ def _rag_error(error: Exception) -> HTTPException:
         return HTTPException(status_code=413, detail=str(error))
     if isinstance(error, PermissionError):
         return HTTPException(status_code=403, detail=str(error))
+    if isinstance(error, RuntimeError):
+        lower = str(error).lower()
+        if "model" in lower or "ml extra" in lower or "hosted server" in lower:
+            if _hosted():
+                return HTTPException(
+                    status_code=409,
+                    detail="Embedding search and code indexing are not enabled on this hosted server.",
+                )
+            return HTTPException(status_code=409, detail=str(error))
     return HTTPException(status_code=422, detail=str(error))
 
 
 @app.get("/api/rag/providers")
 async def rag_providers() -> dict[str, bool]:
-    """Show configuration presence only, never credentials."""
-    return provider_status()
+    """Show provider availability and key presence without exposing credentials."""
+    return await run_in_threadpool(provider_status, hosted=_hosted())
+
+
+@app.get("/api/rag/providers/status")
+async def rag_provider_details() -> dict[str, dict[str, object]]:
+    """Distinguish verified loopback Ollama availability from configured remote keys."""
+    return await run_in_threadpool(provider_details, hosted=_hosted())
 
 
 @app.post("/api/rag/status")
 async def rag_status(request: RAGRepositoryRequest, http_request: Request) -> dict[str, object]:
-    """Check whether a repository has a compatible local index."""
+    """Check whether a repository has a compatible, usable index."""
     try:
         def _run() -> dict[str, object]:
             with _hold_root(request.path, http_request) as root:
                 return index_status(root, embedding_model(request.embedding_model,
-                                                          request.embedding_revision))
+                                                          request.embedding_revision),
+                                    hosted=_hosted())
         return await run_in_threadpool(_run)
     except (OSError, ValueError, RuntimeError) as error:
         raise _rag_error(error) from error
@@ -264,10 +280,10 @@ async def rag_search(request: RAGSearchRequest, http_request: Request) -> dict[s
         def _run() -> dict[str, object]:
             with _hold_root(request.path, http_request) as root:
                 provider = embedding_model(request.embedding_model, request.embedding_revision)
-                status = index_status(root, provider)
+                status = index_status(root, provider, hosted=_hosted())
                 if not status["indexed"]:
                     raise HTTPException(status_code=409,
-                                        detail="Index missing; index this repository first")
+                                        detail="Index missing or empty; index this repository first")
                 report = search_codebase(root, request.query, provider,
                                          graph=request.graph, limit=request.limit)
                 return report.to_dict()
@@ -285,10 +301,15 @@ async def rag_chat(request: RAGChatRequest, http_request: Request) -> dict[str, 
         def _run() -> dict[str, object]:
             with _hold_root(request.path, http_request) as root:
                 provider = embedding_model(request.embedding_model, request.embedding_revision)
-                status = index_status(root, provider)
+                status = index_status(root, provider, hosted=_hosted())
                 if not status["indexed"]:
                     raise HTTPException(status_code=409,
-                                        detail="Index missing; index this repository first")
+                                        detail="Index missing or empty; index this repository first")
+                if request.provider == "ollama" and _hosted():
+                    raise HTTPException(
+                        status_code=409,
+                        detail="Ollama requires a local ImportTrail installation.",
+                    )
                 llm = chat_provider(request.provider, request.model)
                 if llm.is_remote and not request.consent_remote_source:
                     raise HTTPException(status_code=403,
@@ -320,7 +341,7 @@ def _resolve_static_dir() -> Path | None:
     return None
 
 
-app.include_router(create_ml_router(_validate_root, hold_root=_hold_root))
+app.include_router(create_ml_router(_validate_root, hold_root=_hold_root, is_hosted=_hosted))
 
 _static_dir = _resolve_static_dir()
 if _static_dir is not None:

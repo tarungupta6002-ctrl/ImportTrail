@@ -93,14 +93,20 @@ export interface MLChunk {
   text: string;
 }
 
+export type IndexState = 'missing' | 'empty' | 'stale' | 'failed' | 'ready';
+
 export interface MLStatus {
   indexed: boolean;
+  state?: IndexState;
   file_count: number;
   chunk_count: number;
   configuration_stale: boolean;
   model: string;
   revision: string;
   ml_extra_installed: boolean;
+  model_cached?: boolean;
+  model_ready?: boolean;
+  availability_reason?: string | null;
 }
 
 export interface MLSearchResult {
@@ -156,14 +162,31 @@ export interface ImpactResponse {
 }
 
 export type ChatProvider = 'ollama' | 'gemini' | 'openai' | 'groq' | 'openrouter';
+export type ProviderAvailabilityState =
+  | 'available'
+  | 'configured'
+  | 'not_configured'
+  | 'unavailable'
+  | 'local_only';
+
+export interface ProviderDetail {
+  configured: boolean;
+  available: boolean | null;
+  state: ProviderAvailabilityState;
+}
 
 export interface IndexStatus {
   indexed: boolean;
+  state?: IndexState;
   file_count: number;
   chunk_count: number;
   configuration_stale: boolean;
   model: string;
   revision: string;
+  ml_extra_installed?: boolean;
+  model_cached?: boolean;
+  model_ready?: boolean;
+  availability_reason?: string | null;
 }
 
 export interface RagChunk {

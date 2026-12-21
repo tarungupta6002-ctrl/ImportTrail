@@ -89,6 +89,25 @@ class _NoRedirect(HTTPRedirectHandler):
         return None
 
 
+def ollama_available(base_url: str = "http://127.0.0.1:11434", timeout: float = 0.25) -> bool:
+    """Probe the fixed loopback Ollama endpoint without pulling models or raising."""
+    try:
+        resolved, _remote = _valid_base_url(base_url, local_only=True)
+        request = Request(
+            f"{resolved}/api/tags",
+            headers={"Accept": "application/json", "User-Agent": _USER_AGENT},
+            method="GET",
+        )
+        opener = build_opener(ProxyHandler({}), _NoRedirect())
+        with opener.open(request, timeout=timeout) as response:
+            if response.status != 200:
+                return False
+            body = response.read(256_001)
+            return len(body) <= 256_000
+    except (OSError, URLError, ValueError, TimeoutError):
+        return False
+
+
 def _valid_base_url(base_url: str, *, local_only: bool = False) -> tuple[str, bool]:
     parsed = urlparse(base_url)
     local = parsed.hostname in {"localhost", "127.0.0.1", "::1"}

@@ -201,9 +201,9 @@ def test_ml_and_rag_routes_hold_github_snapshot_against_eviction(
     original_status = api_module.index_status
     rag_still_present: list[bool] = []
 
-    def check_rag_hold(root: Path, provider):
+    def check_rag_hold(root: Path, provider, **kwargs):
         rag_still_present.append(expire_and_cleanup())
-        return original_status(root, provider)
+        return original_status(root, provider, **kwargs)
 
     monkeypatch.setattr(api_module, "index_status", check_rag_hold)
     with TestClient(api_module.app, cookies={"it_session": session}) as client:

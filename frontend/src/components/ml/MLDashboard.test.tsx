@@ -114,3 +114,22 @@ it('still accepts initial status if an earlier manual status check fails', async
   expect(await screen.findByText(/2 indexed files/)).toBeInTheDocument();
   expect(screen.getByLabelText('ML model')).toHaveValue('fixture-code');
 });
+
+it('disables model-backed views in hosted mode while keeping anomalies available', async () => {
+  api.mlStatus.mockResolvedValue({
+    indexed: false, state: 'empty', file_count: 0, chunk_count: 0,
+    configuration_stale: false, model: 'fixture-code', revision: 'rev-1',
+    ml_extra_installed: false, model_cached: false, model_ready: false,
+    availability_reason: 'Embedding search and code indexing are not enabled on this hosted server.',
+  });
+  const user = userEvent.setup();
+  render(<MLDashboard root="gh:demo" serverMode="hosted" onSelectFile={vi.fn()} />);
+  expect(await screen.findByText(/Index is empty/)).toBeInTheDocument();
+  expect(screen.getByText(/not enabled on this hosted server/)).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Index code' })).toBeDisabled();
+  expect(screen.getByRole('button', { name: 'Search code' })).toBeDisabled();
+  await user.click(screen.getByRole('tab', { name: 'Anomalies' }));
+  expect(screen.getByRole('button', { name: 'Measure code' })).toBeEnabled();
+  await user.click(screen.getByRole('button', { name: 'Measure code' }));
+  expect(await screen.findByText(/branches: 12/)).toBeInTheDocument();
+});

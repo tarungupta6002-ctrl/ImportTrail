@@ -14,7 +14,7 @@ from importtrail.ml.models import Chunk
 from importtrail.models import ImportRecord
 from importtrail.parser import extract_source
 from importtrail.rag.models import EmbeddingRecord, FileMetadata, IndexMetadata
-from importtrail.rag.storage import SQLiteIndex
+from importtrail.rag.storage import SQLiteIndex, default_index_path
 from importtrail.resolver import resolve_asset_import, resolve_import
 from importtrail.scanner import scan_repository
 
@@ -83,86 +83,99 @@ def index_repository(root: Path | str, provider: EmbeddingProvider, *,
         raise ValueError("Repository root must be a directory")
     exclusions = tuple(sorted(set(exclude)))
     identity = _metadata(repository, exclusions, provider)
-    with SQLiteIndex(identity, database_path) as index, index.transaction():
-        # BEGIN IMMEDIATE serializes this scan, plan, and commit with other
-        # writers to the same repository index.
-        paths = scan_repository(repository, exclusions)
-        available = frozenset(path.as_posix() for path in paths)
-        previous = {} if index.needs_rebuild else {item.path: item for item in index.list_files()}
-        current: dict[str, FileMetadata] = {}
-        for path in paths:
-            absolute = repository / path
-            contents = absolute.read_bytes()
-            stat = absolute.stat()
-            relative = path.as_posix()
-            current[relative] = FileMetadata(relative, sha256(contents).hexdigest(),
-                                             len(contents), stat.st_mtime_ns)
-        old_paths = set(previous)
-        new_paths = set(current)
-        added_paths = sorted(new_paths - old_paths)
-        deleted_paths = sorted(old_paths - new_paths)
-        modified_paths = sorted(path for path in new_paths & old_paths
-                                if current[path].content_hash != previous[path].content_hash)
-        unchanged_paths = sorted(new_paths & old_paths - set(modified_paths))
-        changed_paths = added_paths + modified_paths
-        inventory_changed = bool(added_paths or deleted_paths or index.needs_rebuild)
+    target_path = Path(database_path) if database_path is not None else default_index_path(identity)
+    existed_before = target_path.exists()
+    succeeded = False
+    try:
+        with SQLiteIndex(identity, target_path) as index, index.transaction():
+            # BEGIN IMMEDIATE serializes this scan, plan, and commit with other
+            # writers to the same repository index.
+            paths = scan_repository(repository, exclusions)
+            available = frozenset(path.as_posix() for path in paths)
+            previous = {} if index.needs_rebuild else {item.path: item for item in index.list_files()}
+            current: dict[str, FileMetadata] = {}
+            for path in paths:
+                absolute = repository / path
+                contents = absolute.read_bytes()
+                stat = absolute.stat()
+                relative = path.as_posix()
+                current[relative] = FileMetadata(relative, sha256(contents).hexdigest(),
+                                                 len(contents), stat.st_mtime_ns)
+            old_paths = set(previous)
+            new_paths = set(current)
+            added_paths = sorted(new_paths - old_paths)
+            deleted_paths = sorted(old_paths - new_paths)
+            modified_paths = sorted(path for path in new_paths & old_paths
+                                    if current[path].content_hash != previous[path].content_hash)
+            unchanged_paths = sorted(new_paths & old_paths - set(modified_paths))
+            changed_paths = added_paths + modified_paths
+            inventory_changed = bool(added_paths or deleted_paths or index.needs_rebuild)
 
-        parsed: dict[str, tuple[tuple[Chunk, ...], tuple[ImportRecord, ...]]] = {}
-        for relative in changed_paths:
-            file_path = Path(relative)
-            source = (repository / file_path).read_bytes()
-            raw_imports, _exports, _diagnostics = extract_source(relative, source)
-            chunk_report = _chunk_scanned(repository, [file_path])
-            if sha256((repository / file_path).read_bytes()).hexdigest() != current[relative].content_hash:
-                raise RuntimeError(f"Source changed during indexing: {relative}")
-            imports = tuple(ImportRecord(relative, item.line, item.specifier, item.kind,
-                                         "unresolved") for item in raw_imports)
-            parsed[relative] = (chunk_report.chunks, imports)
+            parsed: dict[str, tuple[tuple[Chunk, ...], tuple[ImportRecord, ...]]] = {}
+            for relative in changed_paths:
+                file_path = Path(relative)
+                source = (repository / file_path).read_bytes()
+                raw_imports, _exports, _diagnostics = extract_source(relative, source)
+                chunk_report = _chunk_scanned(repository, [file_path])
+                if sha256((repository / file_path).read_bytes()).hexdigest() != current[relative].content_hash:
+                    raise RuntimeError(f"Source changed during indexing: {relative}")
+                imports = tuple(ImportRecord(relative, item.line, item.specifier, item.kind,
+                                             "unresolved") for item in raw_imports)
+                parsed[relative] = (chunk_report.chunks, imports)
 
-        chunks = [chunk for relative in changed_paths for chunk in parsed[relative][0]]
-        vectors = encode_vectors(provider, [chunk.text for chunk in chunks]) if chunks else []
-        embeddings = [EmbeddingRecord(chunk.id, tuple(float(value) for value in vector),
-                                      identity.embedding_model, identity.embedding_revision)
-                      for chunk, vector in zip(chunks, vectors, strict=True)]
-        # A provider failure rolls back the whole transaction.
-        cached = {path: index.get_file(path) for path in unchanged_paths}
-        cached_imports = {path: item.imports for path, item in cached.items()
-                          if item is not None and (inventory_changed or any(
-                              record.resolution in ("asset", "unresolved")
-                              for record in item.imports))}
-        reresolved = 0
-        index.reset_for_configuration()
-        for relative in deleted_paths + modified_paths:
-            index.delete_file(relative)
-        for relative in changed_paths:
-            index.put_file(current[relative])
-            file_chunks, raw_imports = parsed[relative]
-            for chunk in file_chunks:
-                index.put_chunk(chunk)
-            resolved = tuple(_resolve(repository, item, available) for item in raw_imports)
-            index.put_imports(relative, resolved)
-            reresolved += len(resolved)
-        for embedding in embeddings:
-            index.put_embedding(embedding)
-        for relative, records in cached_imports.items():
-            if inventory_changed:
-                resolved = tuple(_resolve(repository, item, available) for item in records)
-                reresolved += len(resolved)
-            else:
-                resolved = tuple(_resolve(repository, item, available)
-                                 if item.resolution in ("asset", "unresolved") else item
-                                 for item in records)
-                reresolved += sum(item.resolution in ("asset", "unresolved")
-                                  for item in records)
-            if resolved != records:
+            chunks = [chunk for relative in changed_paths for chunk in parsed[relative][0]]
+            vectors = encode_vectors(provider, [chunk.text for chunk in chunks]) if chunks else []
+            embeddings = [EmbeddingRecord(chunk.id, tuple(float(value) for value in vector),
+                                          identity.embedding_model, identity.embedding_revision)
+                          for chunk, vector in zip(chunks, vectors, strict=True)]
+            # A provider failure rolls back the whole transaction.
+            cached = {path: index.get_file(path) for path in unchanged_paths}
+            cached_imports = {path: item.imports for path, item in cached.items()
+                              if item is not None and (inventory_changed or any(
+                                  record.resolution in ("asset", "unresolved")
+                                  for record in item.imports))}
+            reresolved = 0
+            index.reset_for_configuration()
+            for relative in deleted_paths + modified_paths:
+                index.delete_file(relative)
+            for relative in changed_paths:
+                index.put_file(current[relative])
+                file_chunks, raw_imports = parsed[relative]
+                for chunk in file_chunks:
+                    index.put_chunk(chunk)
+                resolved = tuple(_resolve(repository, item, available) for item in raw_imports)
                 index.put_imports(relative, resolved)
-        for relative, file in current.items():
-            if sha256((repository / relative).read_bytes()).hexdigest() != file.content_hash:
-                raise RuntimeError(f"Source changed during indexing: {relative}")
-        if frozenset(path.as_posix() for path in scan_repository(repository, exclusions)) != available:
-            raise RuntimeError("Repository source inventory changed during indexing")
-        reused = sum(index.get_embedding(chunk.id) is not None
-                     for item in cached.values() if item is not None for chunk in item.chunks)
-    return IndexReport(len(added_paths), len(modified_paths), len(deleted_paths),
-                       len(unchanged_paths), len(embeddings), reused, reresolved,
-                       perf_counter() - started)
+                reresolved += len(resolved)
+            for embedding in embeddings:
+                index.put_embedding(embedding)
+            for relative, records in cached_imports.items():
+                if inventory_changed:
+                    resolved = tuple(_resolve(repository, item, available) for item in records)
+                    reresolved += len(resolved)
+                else:
+                    resolved = tuple(_resolve(repository, item, available)
+                                     if item.resolution in ("asset", "unresolved") else item
+                                     for item in records)
+                    reresolved += sum(item.resolution in ("asset", "unresolved")
+                                      for item in records)
+                if resolved != records:
+                    index.put_imports(relative, resolved)
+            for relative, file in current.items():
+                if sha256((repository / relative).read_bytes()).hexdigest() != file.content_hash:
+                    raise RuntimeError(f"Source changed during indexing: {relative}")
+            if frozenset(path.as_posix() for path in scan_repository(repository, exclusions)) != available:
+                raise RuntimeError("Repository source inventory changed during indexing")
+            reused = sum(index.get_embedding(chunk.id) is not None
+                         for item in cached.values() if item is not None for chunk in item.chunks)
+            succeeded = True
+        return IndexReport(len(added_paths), len(modified_paths), len(deleted_paths),
+                           len(unchanged_paths), len(embeddings), reused, reresolved,
+                           perf_counter() - started)
+    finally:
+        if not succeeded and not existed_before:
+            # Never leave behind an empty SQLite file created by a failed first index.
+            for candidate in (target_path, Path(f"{target_path}-wal"), Path(f"{target_path}-shm")):
+                try:
+                    candidate.unlink(missing_ok=True)
+                except OSError:
+                    pass

@@ -1,11 +1,31 @@
 /** Repository-scoped search and cited codebase conversation. */
 import { useEffect, useRef, useState } from 'react';
-import { providerStatus, ragAsk, ragIndex, ragSearch, ragStatus } from '../api/client';
-import type { AnswerResponse, ChatProvider, ChatTurn, GitHubSnapshot, IndexStatus, SearchResponse } from '../api/types';
+import { providerDetails, providerStatus, ragAsk, ragIndex, ragSearch, ragStatus } from '../api/client';
+import type { AnswerResponse, ChatProvider, ChatTurn, GitHubSnapshot, IndexStatus,
+  ProviderDetail, ProviderAvailabilityState, SearchResponse } from '../api/types';
 import { githubSource } from '../api/client';
 
-interface Props { root: string; sourceFiles: string[]; onSelectFile: (path: string) => void; github?: GitHubSnapshot | null }
+interface Props {
+  root: string;
+  sourceFiles: string[];
+  onSelectFile: (path: string) => void;
+  github?: GitHubSnapshot | null;
+  serverMode?: 'loading' | 'local' | 'hosted' | 'unavailable';
+}
+const ALL_PROVIDERS: ChatProvider[] = ['ollama', 'gemini', 'openai', 'groq', 'openrouter'];
 const REMOTE: ChatProvider[] = ['gemini', 'openai', 'groq', 'openrouter'];
+const STATE_LABEL: Record<ProviderAvailabilityState, string> = {
+  available: 'Available',
+  configured: 'Configured (unverified)',
+  not_configured: 'Not configured',
+  unavailable: 'Unavailable',
+  local_only: 'Local setup required',
+};
+
+function isProviderSelectable(detail: ProviderDetail | undefined): boolean {
+  if (!detail) return false;
+  return detail.state === 'available' || detail.state === 'configured';
+}
 function uniqueCitations(citations: AnswerResponse['citations']) {
   const unique = new Map<string, AnswerResponse['citations'][number]>();
   for (const item of citations) {
@@ -57,9 +77,10 @@ function groupSearchHits(hits: SearchResponse['hits']): GroupedHit[] {
   return groups;
 }
 
-export function CodebaseChat({ root, sourceFiles, onSelectFile, github }: Props) {
+export function CodebaseChat({ root, sourceFiles, onSelectFile, github, serverMode = 'local' }: Props) {
+  const hosted = serverMode === 'hosted';
   const [status, setStatus] = useState<IndexStatus | null>(null);
-  const [providers, setProviders] = useState<Record<ChatProvider, boolean> | null>(null);
+  const [providers, setProviders] = useState<Record<ChatProvider, ProviderDetail> | null>(null);
   const [provider, setProvider] = useState<ChatProvider>('ollama');
   const [model, setModel] = useState('');
   const [consent, setConsent] = useState(false);
@@ -81,13 +102,44 @@ export function CodebaseChat({ root, sourceFiles, onSelectFile, github }: Props)
       if (active && request === statusRequest.current)
         setError(cause instanceof Error ? cause.message : 'Index status unavailable.');
     });
-    void providerStatus().then((nextProviders) => {
-      if (active) setProviders(nextProviders);
+    const loadProviders = typeof providerDetails === 'function'
+      ? providerDetails()
+      : providerStatus().then((legacy) => {
+        const mapped = {} as Record<ChatProvider, ProviderDetail>;
+        for (const item of ALL_PROVIDERS) {
+          const ok = Boolean(legacy[item]);
+          mapped[item] = item === 'ollama'
+            ? { configured: ok, available: ok, state: hosted ? 'local_only' : (ok ? 'available' : 'unavailable') }
+            : { configured: ok, available: ok ? null : false, state: ok ? 'configured' : 'not_configured' };
+        }
+        return mapped;
+      });
+    void loadProviders.then((nextProviders) => {
+      if (!active) return;
+      setProviders(nextProviders);
+      setProvider((current) => {
+        if (isProviderSelectable(nextProviders[current])) return current;
+        const fallback = ALL_PROVIDERS.find((item) => isProviderSelectable(nextProviders[item]));
+        return fallback ?? current;
+      });
     }).catch((cause: unknown) => {
       if (active) setError(cause instanceof Error ? cause.message : 'Provider status unavailable.');
     });
     return () => { active = false; };
-  }, [root]);
+  }, [hosted, root]);
+
+  const modelReady = status ? status.model_ready !== false : false;
+  const indexUsable = Boolean(status?.indexed && modelReady);
+  const selectedDetail = providers?.[provider];
+  const providerUsable = providers ? isProviderSelectable(selectedDetail) : false;
+
+  const indexSummary = (() => {
+    if (!status) return '';
+    if (status.state === 'empty') return 'Index is empty (0 usable chunks).';
+    if (status.state === 'failed') return 'Existing index could not be read.';
+    if (status.indexed) return `${status.file_count} indexed files · ${status.chunk_count} chunks`;
+    return 'No index yet.';
+  })();
 
   async function refreshIndex() {
     const request = ++statusRequest.current;
@@ -110,8 +162,11 @@ export function CodebaseChat({ root, sourceFiles, onSelectFile, github }: Props)
   async function submit(action: 'search' | 'ask') {
     const query = question.trim();
     if (!query) return;
-    if (action === 'ask' && providers && !providers[provider]) {
-      setError(`${provider} is not configured on the backend.`); return;
+    if (!indexUsable) {
+      setError('No usable repository index is available.'); return;
+    }
+    if (action === 'ask' && providers && !providerUsable) {
+      setError(`${provider} is not available (${selectedDetail ? STATE_LABEL[selectedDetail.state] : 'Unavailable'}).`); return;
     }
     if (action === 'ask' && REMOTE.includes(provider) && !consent) {
       setError('Confirm source sharing before using a remote provider.'); return;
@@ -152,46 +207,60 @@ export function CodebaseChat({ root, sourceFiles, onSelectFile, github }: Props)
   return <section className="panel chat-panel space-y-4 p-5" aria-label="Codebase chat">
     <div className="flex flex-wrap items-center justify-between gap-3">
       <div><p className="eyebrow">EVIDENCE WORKSPACE</p><h2 className="text-lg font-semibold">Codebase search and chat</h2>
-        <p className="text-sm text-slate-600">Answers use indexed source evidence from this repository.</p></div>
-      <button type="button" onClick={() => void refreshIndex()} disabled={busy}
+        <p className="text-sm text-slate-600">{hosted
+          ? 'Answers use indexed evidence from this public GitHub snapshot when ML support is enabled on the server.'
+          : 'Answers use indexed source evidence from this repository.'}</p></div>
+      <button type="button" onClick={() => void refreshIndex()} disabled={busy || !status || !modelReady}
         className="button button-secondary">
         {status?.indexed ? 'Refresh index' : 'Index repository'}</button>
     </div>
     {!status && !error && <p role="status">Checking index…</p>}
     {status && <p className="text-sm text-slate-600">
-      {status.indexed ? `${status.file_count} indexed files · ${status.chunk_count} chunks` : 'No index yet.'}
+      {indexSummary}
       {status.configuration_stale && ' · Model or parser changed; refresh the index.'}
+      {status.availability_reason && ` · ${status.availability_reason}`}
     </p>}
     <div className="grid gap-3 sm:grid-cols-3">
       <label className="text-sm">Provider
         <select aria-label="Provider" value={provider} onChange={(event) => {
           setProvider(event.target.value as ChatProvider); setConsent(false);
         }} className="input mt-1 w-full">
-          {(['ollama', ...REMOTE] as ChatProvider[]).map((item) =>
-            <option key={item} value={item}>{item} {item === 'ollama' ? '· local' :
-              providers && (providers[item] ? '· configured' : '· key missing')}</option>)}</select>
+          {ALL_PROVIDERS.map((item) => {
+            const detail = providers?.[item];
+            const disabled = Boolean(providers && !isProviderSelectable(detail));
+            const label = detail
+              ? STATE_LABEL[detail.state]
+              : (item === 'ollama' ? (hosted ? 'Local setup required' : 'Checking…') : 'Checking…');
+            return <option key={item} value={item} disabled={disabled}>{item} · {label}</option>;
+          })}</select>
       </label>
       <label className="text-sm sm:col-span-2">Chat model
-        <input aria-label="Chat model" value={model} onChange={(event) => setModel(event.target.value)}
+        <input aria-label="Chat model" value={model} disabled={!providerUsable && Boolean(providers)}
+          onChange={(event) => setModel(event.target.value)}
           placeholder="Model available in the selected service" className="input mt-1 w-full" /></label>
     </div>
+    {providers && !providerUsable && <p className="text-sm text-amber-700" role="status">
+      {hosted
+        ? 'No chat provider is currently available on this hosted server.'
+        : 'Selected provider is unavailable. Start Ollama locally or configure a provider API key.'}
+    </p>}
     {REMOTE.includes(provider) && <label className="flex gap-2 text-sm">
       <input type="checkbox" checked={consent} onChange={(event) => setConsent(event.target.checked)} />
       I consent to send retrieved source code to {provider} for this question.
     </label>}
     <form onSubmit={(event) => { event.preventDefault(); void submit('ask'); }} className="flex flex-wrap gap-2">
-      <input aria-label="Codebase question" value={question} maxLength={4096} disabled={busy}
+      <input aria-label="Codebase question" value={question} maxLength={4096} disabled={busy || !indexUsable}
         onChange={(event) => setQuestion(event.target.value)}
         placeholder="Ask about this codebase" className="input min-w-0 flex-1" />
       <button type="button" onClick={() => void submit('search')}
-        disabled={busy || !status?.indexed} className="button button-secondary">Search</button>
-      <button type="submit" disabled={busy || !status?.indexed}
+        disabled={busy || !indexUsable} className="button button-secondary">Search</button>
+      <button type="submit" disabled={busy || !indexUsable || (Boolean(providers) && !providerUsable)}
         className="button button-primary">Ask</button>
       <button type="button" disabled={busy}
         onClick={() => { setAnswers([]); setHistory([]); setSearch(null); setQuestion(''); }}
         className="button button-ghost">Reset conversation</button>
     </form>
-    {busy && <p role="status">Working with the local index…</p>}
+    {busy && <p role="status">Working with the repository index…</p>}
     {error && <p role="alert" className="text-red-700">{error}</p>}
     {search && <div className="chat-results"><h3 className="font-semibold">Search results</h3>
       {search.configuration_stale && <p className="text-amber-700">Index configuration changed. Refresh index.</p>}

@@ -4,10 +4,10 @@ import { beforeEach, expect, it, vi } from 'vitest';
 import RootApp from './RootApp';
 import { report } from './test/fixture';
 
-const { analyzeRepository, importGitHub, serverHealth } = vi.hoisted(() => ({
-  analyzeRepository: vi.fn(), importGitHub: vi.fn(), serverHealth: vi.fn(),
+const { analyzeRepository, importGitHub, refreshGitHub, serverHealth } = vi.hoisted(() => ({
+  analyzeRepository: vi.fn(), importGitHub: vi.fn(), refreshGitHub: vi.fn(), serverHealth: vi.fn(),
 }));
-vi.mock('./api/client', () => ({ analyzeRepository, importGitHub, serverHealth }));
+vi.mock('./api/client', () => ({ analyzeRepository, importGitHub, refreshGitHub, serverHealth }));
 vi.mock('./components/CodebaseChat', () => ({ CodebaseChat: () => <div>Codebase chat</div> }));
 vi.mock('./components/ml/MLDashboard', () => ({ MLDashboard: () => <div>ML dashboard</div> }));
 vi.mock('./components/GraphCanvas', () => ({ GraphCanvas: () => <div>Live dependency graph</div> }));
@@ -18,6 +18,7 @@ beforeEach(() => {
   Object.defineProperty(window, 'innerWidth', { writable: true, configurable: true, value: 1440 });
   analyzeRepository.mockReset();
   importGitHub.mockReset();
+  refreshGitHub.mockReset();
   serverHealth.mockReset();
   serverHealth.mockResolvedValue({ status: 'ok', version: '0.6.0', hosted: false });
 });
@@ -190,4 +191,69 @@ it('preserves the retry time on the hosted demo without suggesting a local path'
   await user.click(screen.getByRole('button', { name: /Try a small public GitHub demo/ }));
   expect(await screen.findByText(message)).toBeVisible();
   expect(analyzeRepository).not.toHaveBeenCalled();
+});
+
+it('preserves workspace across ML insights, Docs, and Open Studio buttons, and resets intentionally', async () => {
+  const snapshot = {
+    repository_id: 'gh:persist', owner: 'sindresorhus', repo: 'js-types',
+    commit: 'b'.repeat(40), requested_ref: 'main', file_count: 2,
+    source_url: 'https://github.com/sindresorhus/js-types',
+  };
+  const ghReport = { ...report, root: 'gh:persist', diagnostics: [] };
+  serverHealth.mockResolvedValue({ status: 'ok', version: '0.6.1', hosted: true });
+  importGitHub.mockResolvedValue(snapshot);
+  analyzeRepository.mockResolvedValue(ghReport);
+  window.localStorage.clear();
+  const user = userEvent.setup();
+  render(<RootApp />);
+
+  await user.click(screen.getByRole('button', { name: 'Open Studio ↗' }));
+  expect(await screen.findByText(/public GitHub repositories are processed on this server/i)).toBeInTheDocument();
+  await user.type(screen.getByLabelText('Public GitHub repository URL'), 'https://github.com/sindresorhus/js-types');
+  await user.click(screen.getByRole('button', { name: 'Analyze repository' }));
+  expect(await screen.findByText(/sindresorhus\/js-types/)).toBeInTheDocument();
+
+  // Navigate to ML insights and click Open Studio (must preserve workspace!)
+  await user.click(screen.getByRole('button', { name: 'ML insights' }));
+  expect(await screen.findByText(/enabled on the server/i)).toBeInTheDocument();
+  await user.click(screen.getByRole('button', { name: 'Open Studio' }));
+  expect(await screen.findByText(/sindresorhus\/js-types/)).toBeInTheDocument();
+
+  // Navigate to Documentation and click Open Studio ↗ (must preserve workspace!)
+  await user.click(screen.getByRole('button', { name: 'Documentation' }));
+  expect(await screen.findByText(/analyzes public GitHub repositories on the server/i)).toBeInTheDocument();
+  await user.click(screen.getAllByRole('button', { name: 'Open Studio ↗' })[1]);
+  await user.click(screen.getAllByRole('button', { name: 'Open Studio ↗' })[0]);
+  expect(await screen.findByText(/sindresorhus\/js-types/)).toBeInTheDocument();
+
+  // Verify no sensitive data or snapshot IDs are persisted in localStorage
+  expect(Object.keys(window.localStorage).filter((k) => k !== 'importtrail-theme')).toEqual([]);
+
+  // Intentional New analysis resets cleanly
+  await user.click(screen.getByRole('button', { name: 'New analysis' }));
+  expect(await screen.findByText(/Enter a public GitHub repository URL/)).toBeInTheDocument();
+});
+
+it('handles expired GitHub snapshot gracefully during refresh', async () => {
+  const snapshot = {
+    repository_id: 'gh:expired', owner: 'sindresorhus', repo: 'js-types',
+    commit: 'b'.repeat(40), requested_ref: 'main', file_count: 2,
+    source_url: 'https://github.com/sindresorhus/js-types',
+  };
+  const ghReport = { ...report, root: 'gh:expired', diagnostics: [] };
+  serverHealth.mockResolvedValue({ status: 'ok', version: '0.6.1', hosted: true });
+  importGitHub.mockResolvedValue(snapshot);
+  analyzeRepository.mockResolvedValue(ghReport);
+  refreshGitHub.mockRejectedValue(new Error('Unknown or expired repository snapshot'));
+  const user = userEvent.setup();
+  render(<RootApp />);
+
+  await user.click(screen.getByRole('button', { name: 'Open Studio ↗' }));
+  await user.type(screen.getByLabelText('Public GitHub repository URL'), 'https://github.com/sindresorhus/js-types');
+  await user.click(screen.getByRole('button', { name: 'Analyze repository' }));
+  expect(await screen.findByText(/sindresorhus\/js-types/)).toBeInTheDocument();
+
+  await user.click(screen.getByRole('button', { name: 'Refresh branch' }));
+  expect(await screen.findByRole('alert')).toHaveTextContent(/expired or is no longer available/i);
+  expect(screen.queryByRole('button', { name: 'Refresh branch' })).not.toBeInTheDocument();
 });

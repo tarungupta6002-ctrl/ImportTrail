@@ -24,7 +24,7 @@ it('shows a useful backend validation error', async () => {
 
 it('reports an unreachable backend', async () => {
   vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TypeError('offline')));
-  await expect(analyzeRepository('C:\\sample')).rejects.toThrow('Could not reach the local backend');
+  await expect(analyzeRepository('C:\\sample')).rejects.toThrow('Could not reach the ImportTrail backend');
 });
 
 it('posts a root-relative file to the impact endpoint', async () => {

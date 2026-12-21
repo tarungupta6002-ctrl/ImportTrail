@@ -1,7 +1,7 @@
 /** Public pages and local analysis workspace. */
 import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
 import { serverHealth } from './api/client';
-import type { AnalysisResponse, GitHubSnapshot } from './api/types';
+import type { AnalysisResponse, GitHubSnapshot, ImpactResponse } from './api/types';
 import { Brand } from './components/Brand';
 import { LandingPage } from './LandingPage';
 
@@ -12,6 +12,13 @@ const InsightsPage = lazy(() => import('./InsightsPage').then((module) => ({ def
 type Page = 'home' | 'studio' | 'docs' | 'insights';
 type Theme = 'dark' | 'light';
 export type ServerMode = 'loading' | 'local' | 'hosted' | 'unavailable';
+export interface WorkspaceState {
+  path: string;
+  report: AnalysisResponse | null;
+  github: GitHubSnapshot | null;
+  selectedId: string | null;
+  impact: ImpactResponse | null;
+}
 const PAGES: Page[] = ['home', 'studio', 'docs', 'insights'];
 function pageFromHash(): Page {
   const hash = window.location.hash;
@@ -28,6 +35,8 @@ export default function RootApp() {
   const [studioPath, setStudioPath] = useState('');
   const [previewReport, setPreviewReport] = useState<AnalysisResponse | null>(null);
   const [previewGitHub, setPreviewGitHub] = useState<GitHubSnapshot | null>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [impact, setImpact] = useState<ImpactResponse | null>(null);
   const [studioReady, setStudioReady] = useState(false);
   const [studioSession, setStudioSession] = useState(0);
   const [serverMode, setServerMode] = useState<ServerMode>('loading');
@@ -78,22 +87,45 @@ export default function RootApp() {
     setPage(next);
     window.scrollTo(0, 0);
   }
-  function openStudio(path = '', report: AnalysisResponse | null = null, github: GitHubSnapshot | null = null) {
-    setStudioPath(path); setPreviewReport(report); setPreviewGitHub(github); setStudioReady(Boolean(report));
-    setStudioSession((previous) => previous + 1); navigate('studio');
+  function openStudio(path?: string, report?: AnalysisResponse | null, github?: GitHubSnapshot | null) {
+    if (path !== undefined || report !== undefined || github !== undefined) {
+      setStudioPath(path ?? '');
+      setPreviewReport(report ?? null);
+      setPreviewGitHub(github ?? null);
+      setSelectedId(null);
+      setImpact(null);
+      setStudioReady(Boolean(report));
+      setStudioSession((previous) => previous + 1);
+    }
+    navigate('studio');
   }
-  function updateStudioWorkspace(state: {
-    path: string; report: AnalysisResponse | null; github: GitHubSnapshot | null;
-  }) {
-    setStudioPath(state.path); setPreviewReport(state.report); setPreviewGitHub(state.github);
+  const updateStudioWorkspace = useCallback((state: WorkspaceState) => {
+    setStudioPath(state.path);
+    setPreviewReport(state.report);
+    setPreviewGitHub(state.github);
+    setSelectedId(state.selectedId);
+    setImpact(state.impact);
     setStudioReady(Boolean(state.report));
-  }
+  }, []);
+  const resetWorkspace = useCallback(() => {
+    setStudioPath('');
+    setPreviewReport(null);
+    setPreviewGitHub(null);
+    setSelectedId(null);
+    setImpact(null);
+    setStudioReady(false);
+    setStudioSession((previous) => previous + 1);
+  }, []);
   const nav = (['studio', 'docs', 'insights'] as const).map((item) =>
     <button key={item} type="button" className={page === item ? 'nav-link active' : 'nav-link'}
       aria-current={page === item ? 'page' : undefined}
       onClick={() => navigate(item)}>
       {item === 'insights' ? 'ML insights' : item === 'docs' ? 'Documentation' : 'Studio'}
     </button>);
+
+  const sidebarNote = serverMode === 'hosted'
+    ? 'Hosted mode: public GitHub repositories are processed on this server. Remote AI requires explicit per-question consent.'
+    : 'Local analysis. Source leaves your machine only with explicit remote AI consent.';
 
   return <div className="app-shell" data-theme={theme}>
     <header className="topbar">
@@ -106,7 +138,7 @@ export default function RootApp() {
       </div>
     </header>
     {serverMode === 'unavailable' && <div className="health-banner" role="alert">
-      <span>Backend status unavailable. Start the ImportTrail server and retry.</span>
+      <span>Backend status unavailable. Wait briefly if the hosted server is starting, or start importtrail-serve locally and retry.</span>
       <button type="button" className="button button-secondary" onClick={retryHealth}>Retry connection</button>
     </div>}
     {page === 'home' && <LandingPage onOpenStudio={openStudio} onNavigate={navigate}
@@ -123,21 +155,23 @@ export default function RootApp() {
             .map(([href, icon, label]) => studioReady ?
               <a href={href} key={href}>{icon} <span>{label}</span></a> :
               <span className="sidebar-disabled" aria-disabled="true" key={href}>{icon} <span>{label}</span></span>)}
-          <div className="sidebar-note">Local analysis. Source leaves your machine only with explicit remote AI consent.</div>
+          <div className="sidebar-note">{sidebarNote}</div>
         </>}
       </aside>
       <Suspense fallback={<p role="status" className="panel p-6 text-sm">Loading Studio…</p>}>
-        <StudioPage key={studioSession} initialPath={studioPath} initialReport={previewReport} initialGitHub={previewGitHub}
+        <StudioPage key={studioSession} initialPath={studioPath} initialReport={previewReport}
+          initialGitHub={previewGitHub} initialSelectedId={selectedId} initialImpact={impact}
           serverMode={serverMode} onRetryHealth={retryHealth}
-          onReportChange={setStudioReady} onWorkspaceChange={updateStudioWorkspace} />
+          onReportChange={setStudioReady} onWorkspaceChange={updateStudioWorkspace}
+          onResetWorkspace={resetWorkspace} />
       </Suspense>
     </div>}
     {page === 'docs' && <Suspense fallback={<p role="status" className="panel p-6 text-sm">Loading documentation…</p>}>
-      <DocsPage onOpenStudio={() => openStudio()} />
+      <DocsPage serverMode={serverMode} onOpenStudio={() => openStudio()} />
     </Suspense>}
     {page === 'insights' && <Suspense fallback={<p role="status" className="panel p-6 text-sm">Loading ML insights…</p>}>
-      <InsightsPage onOpenStudio={() => openStudio()} />
+      <InsightsPage serverMode={serverMode} onOpenStudio={() => openStudio()} />
     </Suspense>}
-    <footer className="site-footer"><Brand compact /><span>Understand what your code depends on.</span><span>{serverMode === 'hosted' ? 'Hosted mode · Public GitHub snapshots' : 'Local-first · JavaScript & TypeScript'}</span></footer>
+    <footer className="site-footer"><Brand compact /><span>Understand what your code depends on.</span><span>{serverMode === 'hosted' ? 'Hosted mode · Public GitHub snapshots processed on server' : 'Local-first · JavaScript & TypeScript'}</span></footer>
   </div>;
 }

@@ -11,12 +11,19 @@ import { ImpactPanel } from './components/ImpactPanel';
 const CodebaseChat = lazy(() => import('./components/CodebaseChat').then((module) => ({ default: module.CodebaseChat })));
 const MLDashboard = lazy(() => import('./components/ml/MLDashboard').then((module) => ({ default: module.MLDashboard })));
 
-export function StudioPage({ initialPath = '', initialReport = null, initialGitHub = null, onReportChange,
-  onWorkspaceChange, serverMode = 'local', onRetryHealth }: {
+export function StudioPage({ initialPath = '', initialReport = null, initialGitHub = null,
+  initialSelectedId = null, initialImpact = null, onReportChange,
+  onWorkspaceChange, onResetWorkspace, serverMode = 'local', onRetryHealth }: {
   initialPath?: string; initialReport?: AnalysisResponse | null;
   initialGitHub?: GitHubSnapshot | null;
+  initialSelectedId?: string | null;
+  initialImpact?: ImpactResponse | null;
   onReportChange?: (ready: boolean) => void;
-  onWorkspaceChange?: (state: { path: string; report: AnalysisResponse | null; github: GitHubSnapshot | null }) => void;
+  onWorkspaceChange?: (state: {
+    path: string; report: AnalysisResponse | null; github: GitHubSnapshot | null;
+    selectedId: string | null; impact: ImpactResponse | null;
+  }) => void;
+  onResetWorkspace?: () => void;
   serverMode?: 'loading' | 'local' | 'hosted' | 'unavailable';
   onRetryHealth?: () => void;
 }) {
@@ -27,22 +34,35 @@ export function StudioPage({ initialPath = '', initialReport = null, initialGitH
   const [githubRef, setGithubRef] = useState(initialGitHub?.requested_ref ?? '');
   const [github, setGithub] = useState<GitHubSnapshot | null>(initialGitHub);
   const [report, setReport] = useState<AnalysisResponse | null>(initialReport);
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(initialSelectedId);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [impact, setImpact] = useState<ImpactResponse | null>(null);
+  const [impact, setImpact] = useState<ImpactResponse | null>(initialImpact);
   const [impactLoading, setImpactLoading] = useState(false);
   const [impactError, setImpactError] = useState<string | null>(null);
   const [explorerOpen, setExplorerOpen] = useState(() => window.innerWidth > 900);
-  const [inspectorOpen, setInspectorOpen] = useState(false);
+  const [inspectorOpen, setInspectorOpen] = useState(() => Boolean(initialSelectedId));
   const impactRequestId = useRef(0);
+  const analysisRequestId = useRef(0);
+
+  function friendlySnapshotError(cause: unknown, fallback: string): string {
+    const message = cause instanceof Error ? cause.message : fallback;
+    if (/unknown or expired repository snapshot|unknown repository snapshot/i.test(message)) {
+      return 'This GitHub snapshot has expired or is no longer available on the server. Import the repository again to continue.';
+    }
+    return message;
+  }
 
   useEffect(() => {
     if (hosted && mode === 'local') {
+      analysisRequestId.current += 1;
+      impactRequestId.current += 1;
       setMode('github');
       setReport(null);
+      setGithub(null);
       setSelectedId(null);
       setImpact(null);
+      setInspectorOpen(false);
       onReportChange?.(false);
     }
   }, [hosted, mode, onReportChange]);
@@ -69,7 +89,8 @@ export function StudioPage({ initialPath = '', initialReport = null, initialGitH
     setImpact(null);
     setImpactError(null);
     setImpactLoading(false);
-  }, []);
+    onWorkspaceChange?.({ path, report, github, selectedId: null, impact: null });
+  }, [github, onWorkspaceChange, path, report]);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -92,6 +113,7 @@ export function StudioPage({ initialPath = '', initialReport = null, initialGitH
     setImpact(null);
     setImpactError(null);
     setImpactLoading(false);
+    onWorkspaceChange?.({ path, report, github, selectedId: id, impact: null });
   }
 
   async function runImpact() {
@@ -102,10 +124,13 @@ export function StudioPage({ initialPath = '', initialReport = null, initialGitH
     setImpact(null);
     try {
       const result = await analyzeImpact(report.root, selectedId);
-      if (requestId === impactRequestId.current) setImpact(result);
+      if (requestId === impactRequestId.current) {
+        setImpact(result);
+        onWorkspaceChange?.({ path, report, github, selectedId, impact: result });
+      }
     } catch (cause) {
       if (requestId === impactRequestId.current) {
-        setImpactError(cause instanceof Error ? cause.message : 'Impact analysis failed.');
+        setImpactError(friendlySnapshotError(cause, 'Impact analysis failed.'));
       }
     } finally {
       if (requestId === impactRequestId.current) setImpactLoading(false);
@@ -118,11 +143,14 @@ export function StudioPage({ initialPath = '', initialReport = null, initialGitH
       setError(mode === 'github' ? 'Enter a public GitHub repository URL.' : 'Enter an absolute repository path.');
       return;
     }
+    const requestId = ++analysisRequestId.current;
     setLoading(true);
     setError(null);
     setReport(null);
+    setGithub(null);
+    setInspectorOpen(false);
     onReportChange?.(false);
-    onWorkspaceChange?.({ path, report: null, github: null });
+    onWorkspaceChange?.({ path, report: null, github: null, selectedId: null, impact: null });
     setSelectedId(null);
     impactRequestId.current += 1;
     setImpact(null);
@@ -130,22 +158,26 @@ export function StudioPage({ initialPath = '', initialReport = null, initialGitH
     setImpactLoading(false);
     try {
       const snapshot = mode === 'github' ? await importGitHub(githubUrl.trim(), githubRef.trim()) : null;
+      if (requestId !== analysisRequestId.current) return;
       const target = snapshot?.repository_id ?? path.trim();
       const nextReport = await analyzeRepository(target);
+      if (requestId !== analysisRequestId.current) return;
       setGithub(snapshot);
       setReport(nextReport);
       onReportChange?.(true);
-      onWorkspaceChange?.({ path: target, report: nextReport, github: snapshot });
+      onWorkspaceChange?.({ path: target, report: nextReport, github: snapshot, selectedId: null, impact: null });
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'Analysis failed.');
+      if (requestId !== analysisRequestId.current) return;
+      setError(friendlySnapshotError(cause, 'Analysis failed.'));
       onReportChange?.(false);
     } finally {
-      setLoading(false);
+      if (requestId === analysisRequestId.current) setLoading(false);
     }
   }
 
   async function refresh() {
     if (!github) return;
+    const requestId = ++analysisRequestId.current;
     setLoading(true);
     setError(null);
     impactRequestId.current += 1;
@@ -154,31 +186,73 @@ export function StudioPage({ initialPath = '', initialReport = null, initialGitH
     setImpactLoading(false);
     try {
       const snapshot = await refreshGitHub(github.repository_id);
+      if (requestId !== analysisRequestId.current) return;
       const nextReport = await analyzeRepository(snapshot.repository_id);
+      if (requestId !== analysisRequestId.current) return;
       setGithub(snapshot);
       setReport(nextReport);
       setSelectedId(null);
-      onWorkspaceChange?.({ path: snapshot.repository_id, report: nextReport, github: snapshot });
+      setInspectorOpen(false);
+      onWorkspaceChange?.({
+        path: snapshot.repository_id, report: nextReport, github: snapshot,
+        selectedId: null, impact: null,
+      });
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'GitHub refresh failed.');
-    } finally { setLoading(false); }
+      if (requestId !== analysisRequestId.current) return;
+      const message = friendlySnapshotError(cause, 'GitHub refresh failed.');
+      setError(message);
+      if (/expired|no longer available/i.test(message)) {
+        setGithub(null);
+        setReport(null);
+        setSelectedId(null);
+        setInspectorOpen(false);
+        onReportChange?.(false);
+        onWorkspaceChange?.({ path: '', report: null, github: null, selectedId: null, impact: null });
+      }
+    } finally {
+      if (requestId === analysisRequestId.current) setLoading(false);
+    }
   }
 
   function switchMode(next: 'local' | 'github') {
     if (hosted && next === 'local') return;
     if (loading || next === mode) return;
+    analysisRequestId.current += 1;
+    impactRequestId.current += 1;
     const nextPath = next === 'local' && path.startsWith('gh:') ? '' : path;
     if (nextPath !== path) setPath(nextPath);
-    setMode(next); setReport(null); setSelectedId(null); setImpact(null); setError(null);
+    setMode(next); setReport(null); setGithub(null); setSelectedId(null);
+    setInspectorOpen(false); setImpact(null); setImpactError(null); setError(null);
     onReportChange?.(false);
-    onWorkspaceChange?.({ path: nextPath, report: null, github: null });
+    onWorkspaceChange?.({ path: nextPath, report: null, github: null, selectedId: null, impact: null });
+  }
+
+  function handleReset() {
+    analysisRequestId.current += 1;
+    impactRequestId.current += 1;
+    if (onResetWorkspace) {
+      onResetWorkspace();
+      return;
+    }
+    setPath('');
+    setGithubUrl('');
+    setGithubRef('');
+    setGithub(null);
+    setReport(null);
+    setSelectedId(null);
+    setInspectorOpen(false);
+    setImpact(null);
+    setImpactError(null);
+    setError(null);
+    onReportChange?.(false);
+    onWorkspaceChange?.({ path: '', report: null, github: null, selectedId: null, impact: null });
   }
 
   return (
     <main className="studio-main">
         {serverMode === 'unavailable' ? (
           <div className="panel p-6 text-sm" role="alert">
-            <p>Backend unavailable. Start the ImportTrail server and retry.</p>
+            <p>Backend unavailable. Wait briefly if the hosted server is starting, or start importtrail-serve locally and retry.</p>
             {onRetryHealth && <button type="button" className="button button-secondary mt-3" onClick={onRetryHealth}>Retry connection</button>}
           </div>
         ) : <>
@@ -209,6 +283,8 @@ export function StudioPage({ initialPath = '', initialReport = null, initialGitH
           <button className="button button-primary" type="submit" disabled={loading}>
             {loading ? 'Analyzing…' : 'Analyze repository'}
           </button>
+          {(report || error) && <button className="button button-secondary" type="button" disabled={loading}
+            onClick={handleReset}>New analysis</button>}
         </form>
         {report && github && mode === 'github' && <div className="github-provenance">
           <a href={github.source_url} target="_blank" rel="noopener noreferrer">{github.owner}/{github.repo} @ {github.commit.slice(0, 12)}</a>
@@ -258,9 +334,9 @@ export function StudioPage({ initialPath = '', initialReport = null, initialGitH
           }
           <div id="studio-impact"><ImpactPanel report={impact} loading={impactLoading} error={impactError} /></div>
           <div id="studio-ml"><Suspense fallback={<p role="status" className="panel p-4 text-sm">Loading ML insights…</p>}><MLDashboard key={report.root} root={report.root} github={github}
-            onSelectFile={selectNode} /></Suspense></div>
+            serverMode={serverMode} onSelectFile={selectNode} /></Suspense></div>
           <div id="studio-chat"><Suspense fallback={<p role="status" className="panel p-4 text-sm">Loading codebase chat…</p>}><CodebaseChat key={report.root} root={report.root} github={github}
-            sourceFiles={report.files.map((file) => file.path)} onSelectFile={selectNode} /></Suspense></div>
+            serverMode={serverMode} sourceFiles={report.files.map((file) => file.path)} onSelectFile={selectNode} /></Suspense></div>
           <div id="studio-diagnostics"><DiagnosticsPanel report={report} /></div>
         </>}
         </>}

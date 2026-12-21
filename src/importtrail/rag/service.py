@@ -2,19 +2,49 @@
 
 from collections.abc import Iterable
 from pathlib import Path
+import sqlite3
 from typing import Literal
 import os
 
-from importtrail.ml.embeddings import EmbeddingProvider, MLConfig, SentenceTransformerProvider
+from importtrail.ml.embeddings import (EmbeddingProvider, MLConfig, SentenceTransformerProvider,
+                                       is_model_cached, ml_extra_installed)
 from importtrail.rag.config import KEY_VARIABLES, load_local_env
 from importtrail.rag.graph_retrieval import GraphRetrievalReport, TraversalDirection, retrieve_graph
 from importtrail.rag.indexing import IndexReport, _metadata, index_repository, open_repository_index
-from importtrail.rag.llm import GeminiProvider, LLMProvider, OllamaProvider, OpenAICompatibleProvider
+from importtrail.rag.llm import (GeminiProvider, LLMProvider, OllamaProvider,
+                                 OpenAICompatibleProvider, ollama_available)
 from importtrail.rag.qa import AnswerReport, ConversationTurn, ask_codebase
 from importtrail.rag.retrieval import RetrievalReport, retrieve
 from importtrail.rag.storage import default_index_path
 
 ProviderName = Literal["ollama", "gemini", "openai", "groq", "openrouter"]
+
+
+def _availability(provider: EmbeddingProvider, *, hosted: bool = False) -> dict[str, object]:
+    """Report dependency and local cache readiness without importing torch or downloading."""
+    extra = ml_extra_installed()
+    if isinstance(provider, SentenceTransformerProvider):
+        cached = is_model_cached(provider.config.model, provider.config.revision,
+                                 provider.config.cache_dir)
+        ready = extra and cached
+        if ready:
+            reason: str | None = None
+        elif hosted:
+            reason = "Embedding search and code indexing are not enabled on this hosted server."
+        elif not extra:
+            reason = 'Optional ML dependencies are not installed. Run pip install "importtrail[ml]" locally.'
+        else:
+            reason = "Selected embedding model is not in the local cache. Model downloads are disabled."
+    else:
+        cached = True
+        ready = True
+        reason = None
+    return {
+        "ml_extra_installed": extra,
+        "model_cached": cached,
+        "model_ready": ready,
+        "availability_reason": reason,
+    }
 
 
 def embedding_model(model: str | None = None, revision: str | None = None) -> EmbeddingProvider:
@@ -37,32 +67,70 @@ def chat_provider(name: ProviderName, model: str) -> LLMProvider:
     raise ValueError("Unsupported chat provider")
 
 
-def provider_status() -> dict[str, bool]:
-    """Report key presence only; never return key values."""
+def provider_status(*, hosted: bool = False) -> dict[str, bool]:
+    """Report actual loopback Ollama availability and remote key presence only."""
     load_local_env()
-    return {"ollama": True, **{name: bool(os.environ.get(variable))
-                                 for name, variable in KEY_VARIABLES.items()}}
+    ollama = False if hosted else ollama_available()
+    return {"ollama": ollama, **{name: bool(os.environ.get(variable))
+                                   for name, variable in KEY_VARIABLES.items()}}
+
+
+def provider_details(*, hosted: bool = False) -> dict[str, dict[str, object]]:
+    """Distinguish verified loopback availability from unverified remote key presence."""
+    load_local_env()
+    if hosted:
+        ollama_state: dict[str, object] = {
+            "configured": False, "available": False, "state": "local_only",
+        }
+    elif ollama_available():
+        ollama_state = {"configured": True, "available": True, "state": "available"}
+    else:
+        ollama_state = {"configured": False, "available": False, "state": "unavailable"}
+    details: dict[str, dict[str, object]] = {"ollama": ollama_state}
+    for name, variable in KEY_VARIABLES.items():
+        configured = bool(os.environ.get(variable))
+        details[name] = {
+            "configured": configured,
+            "available": None if configured else False,
+            "state": "configured" if configured else "not_configured",
+        }
+    return details
 
 
 def index_status(root: Path | str, provider: EmbeddingProvider, *,
-                 exclude: Iterable[str] = (), database_path: Path | str | None = None) -> dict[str, object]:
-    """Inspect a repository's index without creating one when absent."""
+                 exclude: Iterable[str] = (), database_path: Path | str | None = None,
+                 hosted: bool = False) -> dict[str, object]:
+    """Inspect a repository's index without creating one or treating empty DBs as ready."""
     repository = Path(root).resolve(strict=True)
     if not repository.is_dir():
         raise ValueError("Repository root must be a directory")
     exclusions = tuple(sorted(set(exclude)))
     path = Path(database_path) if database_path is not None else default_index_path(
         _metadata(repository, exclusions, provider))
+    availability = _availability(provider, hosted=hosted)
+    base = {
+        "model": provider.identity.model,
+        "revision": provider.identity.revision,
+        **availability,
+    }
     if not path.is_file():
-        return {"indexed": False, "file_count": 0, "chunk_count": 0,
-                "configuration_stale": False, "model": provider.identity.model,
-                "revision": provider.identity.revision}
-    with open_repository_index(repository, provider, exclude=exclusions,
-                               database_path=path) as index:
-        return {"indexed": True, "file_count": len(index.list_files()),
-                "chunk_count": len(index.list_chunks()),
-                "configuration_stale": index.needs_rebuild,
-                "model": provider.identity.model, "revision": provider.identity.revision}
+        return {"indexed": False, "state": "missing", "file_count": 0, "chunk_count": 0,
+                "configuration_stale": False, **base}
+    try:
+        with open_repository_index(repository, provider, exclude=exclusions,
+                                   database_path=path) as index, index.snapshot():
+            file_count = len(index.list_files())
+            chunk_count = len(index.list_chunks())
+            stale = index.needs_rebuild
+    except (sqlite3.Error, ValueError, OSError):
+        return {"indexed": False, "state": "failed", "file_count": 0, "chunk_count": 0,
+                "configuration_stale": False, **base}
+    if file_count == 0 or chunk_count == 0:
+        return {"indexed": False, "state": "empty", "file_count": file_count,
+                "chunk_count": chunk_count, "configuration_stale": stale, **base}
+    state = "stale" if stale else "ready"
+    return {"indexed": True, "state": state, "file_count": file_count,
+            "chunk_count": chunk_count, "configuration_stale": stale, **base}
 
 
 def index_codebase(root: Path | str, provider: EmbeddingProvider, *,
