@@ -2,7 +2,12 @@
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+import sqlite3
+import subprocess
+import sys
+import threading
 
 from fastapi.testclient import TestClient
 import pytest
@@ -38,7 +43,7 @@ def _make_repo(root: Path) -> Path:
     return repo
 
 
-def test_failed_initial_index_leaves_no_empty_db_and_reports_missing(
+def test_failed_initial_index_rolls_back_and_reports_empty_not_usable(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "cache"))
@@ -50,12 +55,140 @@ def test_failed_initial_index_leaves_no_empty_db_and_reports_missing(
         index_repository(repo, provider)
 
     db_path = default_index_path(_metadata(repo.resolve(), (), provider))
-    assert not db_path.exists()
+    # Safe rollback leaves an initialized empty database rather than unlinking files.
+    assert db_path.exists()
     status = index_status(repo, provider)
     assert status["indexed"] is False
-    assert status["state"] == "missing"
+    assert status["state"] == "empty"
     assert status["file_count"] == 0
     assert status["chunk_count"] == 0
+
+
+def test_concurrent_success_and_failure_never_deletes_valid_index(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "cache"))
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+    repo = _make_repo(tmp_path)
+    db_path = tmp_path / "shared" / "index.sqlite3"
+    good = _WorkingProvider()
+    winner_committed = threading.Event()
+    loser_entered = threading.Event()
+
+    class _CoordinatedGoodProvider:
+        identity = ModelIdentity("fixture-embed", "rev-1")
+
+        def encode(self, texts: list[str]) -> list[list[float]]:
+            return [[1.0, 0.0] for _ in texts]
+
+    class _WaitingFailingProvider:
+        identity = ModelIdentity("fixture-embed", "rev-1")
+
+        def encode(self, _texts: list[str]) -> list[list[float]]:
+            loser_entered.set()
+            raise RuntimeError("provider failed after winner committed")
+
+    errors: list[BaseException] = []
+
+    def _run_winner() -> None:
+        index_repository(repo, _CoordinatedGoodProvider(), database_path=db_path)
+        winner_committed.set()
+
+    def _run_loser() -> None:
+        assert winner_committed.wait(timeout=10)
+        # Modify source so the loser enters encode() and raises a real failure.
+        (repo / "src" / "main.ts").write_text("export function changed() { return 99; }\n", encoding="utf-8")
+        try:
+            index_repository(repo, _WaitingFailingProvider(), database_path=db_path)
+        except BaseException as exc:  # noqa: BLE001
+            errors.append(exc)
+
+    winner_thread = threading.Thread(target=_run_winner)
+    loser_thread = threading.Thread(target=_run_loser)
+    winner_thread.start()
+    loser_thread.start()
+    winner_thread.join(timeout=10)
+    loser_thread.join(timeout=10)
+
+    assert winner_committed.is_set()
+    assert loser_entered.is_set()
+    assert len(errors) == 1 and isinstance(errors[0], RuntimeError)
+    assert db_path.exists()
+    status = index_status(repo, good, database_path=db_path)
+    assert status["indexed"] is True
+    assert status["state"] == "ready"
+    assert status["file_count"] == 1
+    assert status["chunk_count"] >= 1
+
+
+def test_multiple_concurrent_indexing_threads_and_processes_preserve_wal_index(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "cache"))
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+    repo = _make_repo(tmp_path)
+    db_path = tmp_path / "concurrent" / "index.sqlite3"
+    provider = _WorkingProvider()
+
+    # Multiple threads racing from a brand-new database path.
+    barrier = threading.Barrier(4)
+
+    def _worker(_idx: int) -> None:
+        barrier.wait(timeout=10)
+        index_repository(repo, provider, database_path=db_path)
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        futures = [pool.submit(_worker, i) for i in range(4)]
+        for future in futures:
+            future.result(timeout=15)
+
+    status = index_status(repo, provider, database_path=db_path)
+    assert status["indexed"] is True
+    assert status["state"] == "ready"
+    assert status["file_count"] == 1
+
+    # Verify WAL mode is preserved on the database.
+    conn = sqlite3.connect(db_path)
+    try:
+        mode = conn.execute("PRAGMA journal_mode").fetchone()[0]
+    finally:
+        conn.close()
+    assert str(mode).lower() == "wal"
+
+    # Cross-process concurrent indexing (one succeeding, one failing).
+    proc_db = tmp_path / "crossproc" / "index.sqlite3"
+    script_ok = (
+        "from pathlib import Path\n"
+        "from importtrail.ml.models import ModelIdentity\n"
+        "from importtrail.rag.indexing import index_repository\n"
+        "class P:\n"
+        "    identity = ModelIdentity('fixture-embed', 'rev-1')\n"
+        "    def encode(self, texts): return [[1.0, 0.0] for _ in texts]\n"
+        f"index_repository(Path({str(repo)!r}), P(), database_path=Path({str(proc_db)!r}))\n"
+    )
+    script_fail = (
+        "from pathlib import Path\n"
+        "from importtrail.ml.models import ModelIdentity\n"
+        "from importtrail.rag.indexing import index_repository\n"
+        "class P:\n"
+        "    identity = ModelIdentity('fixture-embed', 'rev-1')\n"
+        "    def encode(self, texts): raise RuntimeError('cross-process failure')\n"
+        "try:\n"
+        f"    index_repository(Path({str(repo)!r}), P(), database_path=Path({str(proc_db)!r}))\n"
+        "except RuntimeError:\n"
+        "    pass\n"
+    )
+    p1 = subprocess.Popen([sys.executable, "-c", script_ok])
+    p2 = subprocess.Popen([sys.executable, "-c", script_fail])
+    assert p1.wait(timeout=20) == 0
+    assert p2.wait(timeout=20) == 0
+    assert proc_db.exists()
+    # A subsequent successful pass after the cross-process race always yields a valid ready DB.
+    index_repository(repo, provider, database_path=proc_db)
+    proc_status = index_status(repo, provider, database_path=proc_db)
+    assert proc_status["indexed"] is True
+    assert proc_status["state"] == "ready"
+    assert proc_status["file_count"] == 1
 
 
 def test_existing_empty_and_corrupt_sqlite_databases_are_not_usable(
@@ -215,14 +348,24 @@ def test_rag_chat_rejects_ollama_in_hosted_mode(
     monkeypatch.setenv("IMPORTTRAIL_HOSTED", "1")
     repo = _make_repo(tmp_path)
     provider = _WorkingProvider()
-    index_repository(repo, provider)
-
     monkeypatch.setattr(api_app, "_validate_root", lambda _p, _r: repo.resolve())
     monkeypatch.setattr(api_app, "embedding_model", lambda *_args: provider)
     client = TestClient(api_app.app)
-    resp = client.post(
+
+    # Without an index, hosted Ollama must still be rejected for being local-only.
+    unindexed = client.post(
         "/api/rag/chat",
         json={"path": str(repo), "question": "hello", "provider": "ollama", "model": "llama3"},
     )
-    assert resp.status_code == 409
-    assert "local" in resp.json()["detail"].lower()
+    assert unindexed.status_code == 409
+    assert "local" in unindexed.json()["detail"].lower()
+    assert "missing" not in unindexed.json()["detail"].lower()
+
+    # With a valid index, hosted Ollama is rejected for the same reason.
+    index_repository(repo, provider)
+    indexed = client.post(
+        "/api/rag/chat",
+        json={"path": str(repo), "question": "hello", "provider": "ollama", "model": "llama3"},
+    )
+    assert indexed.status_code == 409
+    assert "local" in indexed.json()["detail"].lower()

@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import sqlite3
 import struct
+import time
 
 from importtrail.ml.models import Chunk
 from importtrail.models import ImportRecord
@@ -52,7 +53,7 @@ class SQLiteIndex:
         try:
             self._connection.execute("PRAGMA foreign_keys = ON")
             self._connection.execute("PRAGMA busy_timeout = 5000")
-            self._connection.execute("PRAGMA journal_mode = WAL")
+            self._enable_wal()
             self._initialize()
         except BaseException:
             self._connection.close()
@@ -99,69 +100,94 @@ class SQLiteIndex:
         else:
             self._connection.commit()
 
+    def _enable_wal(self) -> None:
+        """Switch to WAL mode, retrying brief SQLite busy errors during concurrent open."""
+        deadline = time.monotonic() + 5.0
+        delay = 0.01
+        while True:
+            try:
+                mode = str(self._connection.execute("PRAGMA journal_mode").fetchone()[0]).lower()
+                if mode == "wal":
+                    return
+                self._connection.execute("PRAGMA journal_mode = WAL")
+                return
+            except sqlite3.OperationalError as error:
+                message = str(error).lower()
+                if ("locked" not in message and "busy" not in message) or time.monotonic() >= deadline:
+                    raise
+                time.sleep(delay)
+                delay = min(delay * 2, 0.1)
+
     def _initialize(self) -> None:
         version = int(self._connection.execute("PRAGMA user_version").fetchone()[0])
-        if version not in (0, SCHEMA_VERSION):
-            raise ValueError(f"Unsupported index schema version: {version}")
         if version == 0:
-            # A nonempty, unversioned database is never silently claimed.
-            objects = self._connection.execute(
-                "SELECT name FROM sqlite_master WHERE name NOT LIKE 'sqlite_%'").fetchall()
-            if objects:
-                raise ValueError("Unversioned database is not an ImportTrail index")
+            self._connection.execute("BEGIN IMMEDIATE")
             try:
-                self._connection.executescript("""
-                    BEGIN IMMEDIATE;
-                    CREATE TABLE metadata (key TEXT PRIMARY KEY, value TEXT NOT NULL);
-                    CREATE TABLE files (
-                        path TEXT PRIMARY KEY, content_hash TEXT NOT NULL,
-                        size_bytes INTEGER NOT NULL, modified_ns INTEGER NOT NULL
-                    );
-                    CREATE TABLE chunks (
-                        id TEXT PRIMARY KEY, file_path TEXT NOT NULL REFERENCES files(path) ON DELETE CASCADE,
-                        kind TEXT NOT NULL, name TEXT, start_line INTEGER NOT NULL,
-                        end_line INTEGER NOT NULL, text TEXT NOT NULL
-                    );
-                    CREATE TABLE embeddings (
-                        chunk_id TEXT PRIMARY KEY REFERENCES chunks(id) ON DELETE CASCADE,
-                        model TEXT NOT NULL, revision TEXT NOT NULL,
-                        dimensions INTEGER NOT NULL, vector BLOB NOT NULL
-                    );
-                    CREATE TABLE imports (
-                        file_path TEXT NOT NULL REFERENCES files(path) ON DELETE CASCADE,
-                        ordinal INTEGER NOT NULL, line INTEGER NOT NULL, specifier TEXT NOT NULL,
-                        kind TEXT NOT NULL, resolution TEXT NOT NULL, target TEXT,
-                        candidates_json TEXT NOT NULL, PRIMARY KEY (file_path, ordinal)
-                    );
-                    CREATE VIRTUAL TABLE chunks_fts USING fts5(chunk_id UNINDEXED, text);
-                    CREATE TRIGGER chunks_insert AFTER INSERT ON chunks BEGIN
-                        INSERT INTO chunks_fts(rowid, chunk_id, text) VALUES (new.rowid, new.id, new.text);
-                    END;
-                    CREATE TRIGGER chunks_delete AFTER DELETE ON chunks BEGIN
-                        DELETE FROM chunks_fts WHERE rowid = old.rowid;
-                    END;
-                    CREATE TRIGGER chunks_update AFTER UPDATE ON chunks BEGIN
-                        DELETE FROM chunks_fts WHERE rowid = old.rowid;
-                        INSERT INTO chunks_fts(rowid, chunk_id, text) VALUES (new.rowid, new.id, new.text);
-                    END;
-                """)
-                self._connection.execute("INSERT INTO metadata VALUES (?, ?)",
-                                         ("identity", json.dumps(self.metadata.to_dict(), sort_keys=True)))
-                self._connection.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
+                # Re-check under the SQLite write lock so concurrent initial
+                # openers serialize cleanly across threads and processes.
+                version = int(self._connection.execute("PRAGMA user_version").fetchone()[0])
+                if version == 0:
+                    # A nonempty, unversioned database is never silently claimed.
+                    objects = self._connection.execute(
+                        "SELECT name FROM sqlite_master WHERE name NOT LIKE 'sqlite_%'").fetchall()
+                    if objects:
+                        raise ValueError("Unversioned database is not an ImportTrail index")
+                    statements = (
+                        "CREATE TABLE metadata (key TEXT PRIMARY KEY, value TEXT NOT NULL)",
+                        """CREATE TABLE files (
+                            path TEXT PRIMARY KEY, content_hash TEXT NOT NULL,
+                            size_bytes INTEGER NOT NULL, modified_ns INTEGER NOT NULL
+                        )""",
+                        """CREATE TABLE chunks (
+                            id TEXT PRIMARY KEY, file_path TEXT NOT NULL REFERENCES files(path) ON DELETE CASCADE,
+                            kind TEXT NOT NULL, name TEXT, start_line INTEGER NOT NULL,
+                            end_line INTEGER NOT NULL, text TEXT NOT NULL
+                        )""",
+                        """CREATE TABLE embeddings (
+                            chunk_id TEXT PRIMARY KEY REFERENCES chunks(id) ON DELETE CASCADE,
+                            model TEXT NOT NULL, revision TEXT NOT NULL,
+                            dimensions INTEGER NOT NULL, vector BLOB NOT NULL
+                        )""",
+                        """CREATE TABLE imports (
+                            file_path TEXT NOT NULL REFERENCES files(path) ON DELETE CASCADE,
+                            ordinal INTEGER NOT NULL, line INTEGER NOT NULL, specifier TEXT NOT NULL,
+                            kind TEXT NOT NULL, resolution TEXT NOT NULL, target TEXT,
+                            candidates_json TEXT NOT NULL, PRIMARY KEY (file_path, ordinal)
+                        )""",
+                        "CREATE VIRTUAL TABLE chunks_fts USING fts5(chunk_id UNINDEXED, text)",
+                        """CREATE TRIGGER chunks_insert AFTER INSERT ON chunks BEGIN
+                            INSERT INTO chunks_fts(rowid, chunk_id, text) VALUES (new.rowid, new.id, new.text);
+                        END""",
+                        """CREATE TRIGGER chunks_delete AFTER DELETE ON chunks BEGIN
+                            DELETE FROM chunks_fts WHERE rowid = old.rowid;
+                        END""",
+                        """CREATE TRIGGER chunks_update AFTER UPDATE ON chunks BEGIN
+                            DELETE FROM chunks_fts WHERE rowid = old.rowid;
+                            INSERT INTO chunks_fts(rowid, chunk_id, text) VALUES (new.rowid, new.id, new.text);
+                        END""",
+                    )
+                    for statement in statements:
+                        self._connection.execute(statement)
+                    self._connection.execute("INSERT INTO metadata VALUES (?, ?)",
+                                             ("identity", json.dumps(self.metadata.to_dict(), sort_keys=True)))
+                    self._connection.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
+                    version = SCHEMA_VERSION
                 self._connection.commit()
             except BaseException:
-                self._connection.rollback()
+                if self._connection.in_transaction:
+                    self._connection.rollback()
                 raise
-        else:
-            row = self._connection.execute("SELECT value FROM metadata WHERE key = 'identity'").fetchone()
-            if row is None:
-                raise ValueError("Index identity is missing")
-            previous = json.loads(row[0])
-            current = self.metadata.to_dict()
-            if any(previous.get(key) != current[key] for key in ("repository_root", "exclusions")):
-                raise ValueError("Index belongs to another repository or exclusion configuration")
-            if previous != current:
-                self.needs_rebuild = True
+        if version != SCHEMA_VERSION:
+            raise ValueError(f"Unsupported index schema version: {version}")
+        row = self._connection.execute("SELECT value FROM metadata WHERE key = 'identity'").fetchone()
+        if row is None:
+            raise ValueError("Index identity is missing")
+        previous = json.loads(row[0])
+        current = self.metadata.to_dict()
+        if any(previous.get(key) != current[key] for key in ("repository_root", "exclusions")):
+            raise ValueError("Index belongs to another repository or exclusion configuration")
+        if previous != current:
+            self.needs_rebuild = True
 
     def _require_transaction(self) -> None:
         if not self._connection.in_transaction:

@@ -300,16 +300,16 @@ async def rag_chat(request: RAGChatRequest, http_request: Request) -> dict[str, 
     try:
         def _run() -> dict[str, object]:
             with _hold_root(request.path, http_request) as root:
-                provider = embedding_model(request.embedding_model, request.embedding_revision)
-                status = index_status(root, provider, hosted=_hosted())
-                if not status["indexed"]:
-                    raise HTTPException(status_code=409,
-                                        detail="Index missing or empty; index this repository first")
                 if request.provider == "ollama" and _hosted():
                     raise HTTPException(
                         status_code=409,
                         detail="Ollama requires a local ImportTrail installation.",
                     )
+                provider = embedding_model(request.embedding_model, request.embedding_revision)
+                status = index_status(root, provider, hosted=_hosted())
+                if not status["indexed"]:
+                    raise HTTPException(status_code=409,
+                                        detail="Index missing or empty; index this repository first")
                 llm = chat_provider(request.provider, request.model)
                 if llm.is_remote and not request.consent_remote_source:
                     raise HTTPException(status_code=403,
