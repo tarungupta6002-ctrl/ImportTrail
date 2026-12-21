@@ -6,6 +6,8 @@ import { MLDashboard } from './MLDashboard';
 const api = vi.hoisted(() => ({
   mlStatus: vi.fn(), mlIndex: vi.fn(), mlSearch: vi.fn(), mlSimilar: vi.fn(),
   mlClusters: vi.fn(), mlAnomalies: vi.fn(), githubSource: vi.fn(),
+  lexicalStatus: vi.fn(), lexicalIndex: vi.fn(),
+  mlLexicalSimilar: vi.fn(), mlLexicalClusters: vi.fn(), mlLexicalChunks: vi.fn(),
 }));
 vi.mock('../../api/client', () => api);
 const chunk = { id: 'a:1', path: 'src/a.ts', kind: 'function' as const, name: 'alpha',
@@ -16,6 +18,26 @@ const status = { indexed: true, file_count: 2, chunk_count: 2,
 
 beforeEach(() => {
   for (const mock of Object.values(api)) mock.mockReset();
+  api.lexicalStatus.mockResolvedValue({
+    indexed: false, state: 'missing', mode: 'lexical', lexical_ready: true,
+    file_count: 0, chunk_count: 0, configuration_stale: false,
+  });
+  api.lexicalIndex.mockResolvedValue({
+    indexed: true, state: 'ready', mode: 'lexical', lexical_ready: true,
+    file_count: 2, chunk_count: 2, configuration_stale: false,
+  });
+  api.mlLexicalSimilar.mockResolvedValue({
+    model: 'lexical-tfidf', revision: 'sparse-1', mode: 'lexical_tfidf', threshold: 0.25,
+    pairs: [{ left: chunk, right: other, score: 0.62, exact_text: false }],
+    warning: 'Lexical TF-IDF similarity reflects shared identifiers and tokens, not semantic or functional equivalence.',
+    stale_files: [],
+  });
+  api.mlLexicalClusters.mockResolvedValue({
+    model: 'lexical-tfidf', revision: 'sparse-1', mode: 'lexical_tfidf',
+    clusters: [{ id: 0, label: 'alpha · beta', top_terms: ['alpha', 'beta'], chunk_ids: ['a:1', 'b:1'], representative_id: 'a:1' }],
+    chunks: { 'a:1': chunk, 'b:1': other }, silhouette: null, insufficient_data: false, message: null, stale_files: [],
+  });
+  api.mlLexicalChunks.mockResolvedValue({ chunks: [chunk, other], stale_files: [], truncated: false, total_available: 2 });
   api.mlStatus.mockResolvedValue(status);
   api.mlIndex.mockResolvedValue(status);
   api.mlSearch.mockResolvedValue({ query: 'alpha', model: 'fixture-code', revision: 'rev-1',
@@ -115,19 +137,43 @@ it('still accepts initial status if an earlier manual status check fails', async
   expect(screen.getByLabelText('ML model')).toHaveValue('fixture-code');
 });
 
-it('disables model-backed views in hosted mode while keeping anomalies available', async () => {
+it('enables lexical similarity, clustering, anomalies, and optional browser semantic search in hosted mode', async () => {
   api.mlStatus.mockResolvedValue({
     indexed: false, state: 'empty', file_count: 0, chunk_count: 0,
     configuration_stale: false, model: 'fixture-code', revision: 'rev-1',
     ml_extra_installed: false, model_cached: false, model_ready: false,
-    availability_reason: 'Embedding search and code indexing are not enabled on this hosted server.',
+    availability_reason: 'Semantic embedding search is not enabled on this hosted server. Keyword search (FTS5 · BM25) and syntax anomalies are available.',
   });
   const user = userEvent.setup();
   render(<MLDashboard root="gh:demo" serverMode="hosted" onSelectFile={vi.fn()} />);
-  expect(await screen.findByText(/Index is empty/)).toBeInTheDocument();
-  expect(screen.getByText(/not enabled on this hosted server/)).toBeInTheDocument();
-  expect(screen.getByRole('button', { name: 'Index code' })).toBeDisabled();
+  expect(await screen.findByText(/No keyword index yet/)).toBeInTheDocument();
+  expect(screen.getByText(/Independent readiness/)).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Find pairs' })).toBeDisabled();
+
+  // Build keyword index -> unlocks Similar code & Clusters immediately without server ML.
+  await user.click(screen.getByRole('button', { name: 'Index repository' }));
+  expect(api.lexicalIndex).toHaveBeenCalledWith('gh:demo');
+  expect(await screen.findByText(/2 indexed files.*FTS5 · BM25/)).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Find pairs' })).toBeEnabled();
+  await user.click(screen.getByRole('button', { name: 'Find pairs' }));
+  expect(api.mlLexicalSimilar).toHaveBeenCalledWith('gh:demo', 0.25, 30);
+  expect(await screen.findByText(/Lexical similarity \(TF-IDF\)/)).toBeInTheDocument();
+  expect(screen.getByText(/0.620/)).toBeInTheDocument();
+
+  // Lexical clusters display meaningful centroid labels.
+  await user.click(screen.getByRole('tab', { name: 'Clusters' }));
+  await user.click(screen.getByRole('button', { name: 'Group code' }));
+  expect(api.mlLexicalClusters).toHaveBeenCalledWith('gh:demo', 3);
+  expect(await screen.findByText(/alpha · beta/)).toBeInTheDocument();
+
+  // Semantic search tab requires explicit user download (never auto-downloads),
+  // and cleanly explains fallback when Web Workers are unavailable (e.g., jsdom).
+  await user.click(screen.getByRole('tab', { name: 'Semantic search' }));
+  expect(screen.getByText(/Xenova\/all-MiniLM-L6-v2/)).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: /Download & load model/i })).toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'Search code' })).toBeDisabled();
+
+  // Anomalies always work without any index or model.
   await user.click(screen.getByRole('tab', { name: 'Anomalies' }));
   expect(screen.getByRole('button', { name: 'Measure code' })).toBeEnabled();
   await user.click(screen.getByRole('button', { name: 'Measure code' }));

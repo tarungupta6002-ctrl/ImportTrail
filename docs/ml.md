@@ -1,5 +1,21 @@
 # Optional ML code intelligence
 
+## Hosted ML Insights (Batch 2C)
+
+When server-side Python ML dependencies are absent (such as on Render's 512 MB hosted tier), **ML insights** keeps every tab independently usable:
+
+- **Similar code (Lexical TF-IDF)** — `POST /api/ml/lexical/similar` runs pure-stdlib sparse TF-IDF cosine similarity with camelCase and `snake_case` tokenization over the separate FTS5 keyword index. Self-matches and overlapping spans in the same file are excluded. Results are clearly labeled as lexical similarity (not semantic equivalence).
+- **Clusters (Lexical TF-IDF)** — `POST /api/ml/lexical/clusters` uses deterministic farthest-first spherical K-means over sparse TF-IDF vectors, producing labeled groups (top centroid terms), representative snippets, and cosine silhouette scores when `2 <= k < chunks`.
+- **Browser-local semantic search (Transformers.js)** — Uses `@huggingface/transformers` (`4.3.2`, Apache-2.0) inside a lazy ES Web Worker with `Xenova/all-MiniLM-L6-v2` (Apache-2.0, `q8` quantized ONNX). Nothing downloads until the user explicitly clicks **Download & load model**, and source code + embeddings remain strictly in browser memory (never sent to any external embedding provider). The ONNX WebAssembly runtime loads from the pinned jsDelivr CDN URL (not bundled in the Python wheel, keeping the package under ~500 KB). Measured first-time download: **`~27.9 MB`** (`22.6 MB` model/tokenizer from Hugging Face + `5.3 MB` ONNX WASM runtime from jsDelivr). Use **Unload model** to free browser memory; if unsupported or offline, use **Keyword search (FTS5 · BM25)** as an honest fallback.
+- **Anomalies** — Syntax-based metrics always run without any model or index.
+
+Hosted limits: `MAX_FILES=300`, `MAX_BYTES=8 MB`, `256 KB`/file, `MAX_CHUNKS=1200`, `MAX_PAIR_CHUNKS=300`, `MAX_CLUSTER_CHUNKS=300`, and bounded browser chunk payload (`<= 300` chunks, `<= 400,000` chars). All `/api/ml/lexical/*` endpoints enforce hosted local-path blocking (`HTTP 403`), session isolation, snapshot expiry (`HTTP 404`), and rate limiting. Verified in Docker under a `512 MiB` memory limit without `torch`, `sentence-transformers`, `numpy`, or `scikit-learn`: `56.4 MiB` idle, `66.4 MiB` after indexing 20 files (106 chunks), `69.4 MiB` after similarity, clustering, and bounded chunk export.
+
+Limitations:
+- Lexical TF-IDF similarity and clustering capture shared identifiers and tokens, not true semantic equivalence.
+- First-time browser semantic search requires network access to Hugging Face and jsDelivr; offline environments or strict outbound firewalls fall back to keyword search.
+- Web Worker WASM memory runs in a separate worker isolate (main-thread JS heap grew from `8.4 MB` to `12.8 MB` when embedding 86 chunks, dropping to `9.8 MB` after **Unload model**). Mobile devices with tight memory may experience slower embedding or browser tab eviction.
+
 ## Studio ML dashboard (Phase 8, Milestone 3)
 
 Analyze a local or public GitHub repository in Studio, then open **ML insights**.

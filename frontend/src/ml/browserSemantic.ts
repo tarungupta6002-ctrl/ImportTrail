@@ -1,0 +1,143 @@
+/** Typed browser-local semantic search client backed by a lazy Web Worker. */
+import type { MLChunk, MLSearchResult } from '../api/types';
+
+export const BROWSER_MODEL_ID = 'Xenova/all-MiniLM-L6-v2';
+export const BROWSER_MODEL_REVISION = 'q8-onnx (Apache-2.0)';
+export const BROWSER_MODEL_ESTIMATED_MB = '~28 MB';
+
+export interface BrowserProgress {
+  status: string;
+  file: string;
+  progress: number | null;
+  loaded: number | null;
+  total: number | null;
+}
+
+export interface BrowserIndexProgress {
+  done: number;
+  total: number;
+}
+
+export function browserSemanticSupported(): boolean {
+  return typeof Worker !== 'undefined' && typeof WebAssembly !== 'undefined';
+}
+
+export class BrowserSemanticEngine {
+  private worker: Worker | null = null;
+  private nextId = 1;
+  private pending = new Map<number, {
+    resolve: (value: unknown) => void;
+    reject: (error: Error) => void;
+    onProgress?: (event: BrowserProgress) => void;
+    onIndexProgress?: (event: BrowserIndexProgress) => void;
+  }>();
+
+  private ensureWorker(): Worker {
+    if (!browserSemanticSupported()) {
+      throw new Error('This browser does not support Web Workers and WebAssembly.');
+    }
+    if (this.worker) return this.worker;
+    const worker = new Worker(new URL('./semanticWorker.ts', import.meta.url), { type: 'module' });
+    worker.onmessage = (event: MessageEvent<Record<string, unknown>>) => {
+      const data = event.data;
+      const id = Number(data.id);
+      const entry = this.pending.get(id);
+      if (!entry) return;
+      if (data.type === 'progress') {
+        entry.onProgress?.({
+          status: String(data.status ?? 'loading'),
+          file: String(data.file ?? ''),
+          progress: typeof data.progress === 'number' ? data.progress : null,
+          loaded: typeof data.loaded === 'number' ? data.loaded : null,
+          total: typeof data.total === 'number' ? data.total : null,
+        });
+        return;
+      }
+      if (data.type === 'index_progress') {
+        entry.onIndexProgress?.({
+          done: Number(data.done ?? 0),
+          total: Number(data.total ?? 0),
+        });
+        return;
+      }
+      this.pending.delete(id);
+      if (data.type === 'error') {
+        entry.reject(new Error(String(data.message ?? 'Browser semantic error.')));
+      } else {
+        entry.resolve(data);
+      }
+    };
+    worker.onerror = (event) => {
+      const err = new Error(event.message || 'Browser semantic worker failed.');
+      for (const entry of this.pending.values()) entry.reject(err);
+      this.pending.clear();
+    };
+    this.worker = worker;
+    return worker;
+  }
+
+  private call(
+    payload: Record<string, unknown>,
+    callbacks?: {
+      onProgress?: (event: BrowserProgress) => void;
+      onIndexProgress?: (event: BrowserIndexProgress) => void;
+    },
+  ): Promise<Record<string, unknown>> {
+    const worker = this.ensureWorker();
+    const id = this.nextId;
+    this.nextId += 1;
+    return new Promise((resolve, reject) => {
+      this.pending.set(id, {
+        resolve: resolve as (value: unknown) => void,
+        reject,
+        onProgress: callbacks?.onProgress,
+        onIndexProgress: callbacks?.onIndexProgress,
+      });
+      worker.postMessage({ ...payload, id });
+    });
+  }
+
+  async loadModel(onProgress?: (event: BrowserProgress) => void): Promise<void> {
+    await this.call({ type: 'load' }, { onProgress });
+  }
+
+  async indexChunks(
+    root: string,
+    chunks: MLChunk[],
+    onIndexProgress?: (event: BrowserIndexProgress) => void,
+    onProgress?: (event: BrowserProgress) => void,
+  ): Promise<number> {
+    const data = await this.call(
+      { type: 'index', root, chunks },
+      { onProgress, onIndexProgress },
+    );
+    return Number(data.count ?? 0);
+  }
+
+  async search(root: string, query: string, limit = 10): Promise<MLSearchResult> {
+    const data = await this.call({ type: 'search', root, query, limit });
+    return {
+      query,
+      model: BROWSER_MODEL_ID,
+      revision: BROWSER_MODEL_REVISION,
+      hits: (data.hits as MLSearchResult['hits']) ?? [],
+      stale_files: [],
+    };
+  }
+
+  async clear(): Promise<void> {
+    if (!this.worker) return;
+    await this.call({ type: 'clear' });
+  }
+
+  async unload(): Promise<void> {
+    if (!this.worker) return;
+    try {
+      await this.call({ type: 'unload' });
+    } finally {
+      this.worker.terminate();
+      this.worker = null;
+      this.pending.clear();
+    }
+  }
+}

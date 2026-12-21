@@ -3,7 +3,26 @@ import react from '@vitejs/plugin-react';
 import { defineConfig } from 'vitest/config';
 
 export default defineConfig({
-  plugins: [react(), tailwindcss()],
+  plugins: [
+    react(),
+    tailwindcss(),
+    {
+      name: 'prune-unused-onnx-wasm',
+      // Transformers.js defaults ONNX_ENV.wasm.wasmPaths to the pinned jsDelivr CDN
+      // release, so Vite's statically detected ort-wasm-*.wasm copy (26+ MB) is unused
+      // and would bloat the staged Studio bundle and PyPI wheel.
+      generateBundle(_, bundle) {
+        for (const key of Object.keys(bundle)) {
+          if (/^assets\/ort-wasm-.*\.wasm$/i.test(key)) {
+            delete bundle[key];
+          }
+        }
+      },
+    },
+  ],
+  worker: {
+    format: 'es',
+  },
   build: {
     rolldownOptions: {
       output: {

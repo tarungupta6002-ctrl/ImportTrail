@@ -121,19 +121,38 @@ export interface MLSearchResult {
 export interface MLSimilarResult {
   model: string;
   revision: string;
+  mode?: 'lexical_tfidf' | 'embedding';
   threshold: number;
   pairs: { left: MLChunk; right: MLChunk; score: number; exact_text: boolean }[];
   warning: string;
   stale_files: string[];
 }
 
+export interface MLClusterGroup {
+  id: number;
+  label?: string;
+  top_terms?: string[];
+  chunk_ids: string[];
+  representative_id: string;
+}
+
 export interface MLClusterResult {
   model: string;
   revision: string;
-  clusters: { id: number; chunk_ids: string[]; representative_id: string }[];
+  mode?: 'lexical_tfidf' | 'embedding';
+  clusters: MLClusterGroup[];
   chunks: Record<string, MLChunk>;
   silhouette: number | null;
+  insufficient_data?: boolean;
+  message?: string | null;
   stale_files: string[];
+}
+
+export interface LexicalChunksResult {
+  chunks: MLChunk[];
+  stale_files: string[];
+  truncated: boolean;
+  total_available: number;
 }
 
 export interface MLAnomalyResult {

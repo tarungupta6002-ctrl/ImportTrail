@@ -138,10 +138,14 @@ def _fresh_paths(root: Path, files: tuple[FileMetadata, ...]) -> tuple[set[str],
     """Compare current source bytes with the indexed hashes without following escapes."""
     valid: set[str] = set()
     stale: set[str] = set()
+    try:
+        resolved_root = root.resolve(strict=True)
+    except (OSError, RuntimeError):
+        return valid, {file.path for file in files}
     for file in files:
-        path = root / file.path
+        path = resolved_root / file.path
         try:
-            if path.resolve(strict=True).relative_to(root) != Path(file.path):
+            if path.resolve(strict=True).relative_to(resolved_root) != Path(file.path):
                 stale.add(file.path)
                 continue
             current_hash = sha256(path.read_bytes()).hexdigest()

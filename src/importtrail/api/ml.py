@@ -11,7 +11,9 @@ from starlette.concurrency import run_in_threadpool
 from importtrail.ml.dashboard import (MLBusyError, MLLimitError, dashboard_anomalies,
                                       dashboard_clusters, dashboard_index,
                                       dashboard_search, dashboard_similar,
-                                      dashboard_status)
+                                      dashboard_status, lexical_dashboard_chunks,
+                                      lexical_dashboard_clusters,
+                                      lexical_dashboard_similar)
 from importtrail.rag.service import embedding_model
 
 
@@ -35,6 +37,22 @@ class MLSimilarRequest(MLRepositoryRequest):
 
 class MLClusterRequest(MLRepositoryRequest):
     count: int = Field(default=3, ge=2, le=20)
+
+
+class LexicalSimilarRequest(BaseModel):
+    path: str = Field(min_length=1)
+    threshold: float = Field(default=0.25, ge=0.0, le=1.0)
+    limit: int = Field(default=30, ge=1, le=50)
+
+
+class LexicalClusterRequest(BaseModel):
+    path: str = Field(min_length=1)
+    count: int = Field(default=3, ge=2, le=20)
+
+
+class LexicalChunksRequest(BaseModel):
+    path: str = Field(min_length=1)
+    limit: int = Field(default=300, ge=1, le=300)
 
 
 def _error(error: Exception, *, hosted: bool = False) -> HTTPException:
@@ -127,6 +145,36 @@ def create_ml_router(
                     return dashboard_clusters(root,
                                               embedding_model(payload.model, payload.revision),
                                               payload.count)
+            return await run_in_threadpool(_run)
+        except (OSError, ValueError, RuntimeError, RecursionError) as error:
+            raise _error(error, hosted=_hosted()) from error
+
+    @router.post("/lexical/similar")
+    async def lexical_similar(payload: LexicalSimilarRequest, request: Request) -> dict[str, object]:
+        try:
+            def _run() -> dict[str, object]:
+                with _root_ctx(payload.path, request) as root:
+                    return lexical_dashboard_similar(root, payload.threshold, payload.limit)
+            return await run_in_threadpool(_run)
+        except (OSError, ValueError, RuntimeError, RecursionError) as error:
+            raise _error(error, hosted=_hosted()) from error
+
+    @router.post("/lexical/clusters")
+    async def lexical_clusters(payload: LexicalClusterRequest, request: Request) -> dict[str, object]:
+        try:
+            def _run() -> dict[str, object]:
+                with _root_ctx(payload.path, request) as root:
+                    return lexical_dashboard_clusters(root, payload.count)
+            return await run_in_threadpool(_run)
+        except (OSError, ValueError, RuntimeError, RecursionError) as error:
+            raise _error(error, hosted=_hosted()) from error
+
+    @router.post("/lexical/chunks")
+    async def lexical_chunks(payload: LexicalChunksRequest, request: Request) -> dict[str, object]:
+        try:
+            def _run() -> dict[str, object]:
+                with _root_ctx(payload.path, request) as root:
+                    return lexical_dashboard_chunks(root, payload.limit)
             return await run_in_threadpool(_run)
         except (OSError, ValueError, RuntimeError, RecursionError) as error:
             raise _error(error, hosted=_hosted()) from error

@@ -1,6 +1,6 @@
 /** Fetch real analysis data from the local FastAPI backend. */
 import type { AnalysisResponse, AnswerResponse, ChatConfig, ChatProvider, ChatTurn, GitHubSnapshot,
-  LexicalSearchResponse, LexicalStatus,
+  LexicalChunksResult, LexicalSearchResponse, LexicalStatus,
   MLAnomalyResult, MLClusterResult, MLSearchResult, MLSimilarResult, MLStatus,
   ImpactResponse, IndexStatus, ProviderDetail, SearchResponse, ServerHealth } from './types';
 
@@ -44,6 +44,18 @@ export function mlClusters(path: string, count: number, model?: string, revision
 
 export function mlAnomalies(path: string): Promise<MLAnomalyResult> {
   return postJson('/api/ml/anomalies', { path });
+}
+
+export function mlLexicalSimilar(path: string, threshold: number, limit = 30): Promise<MLSimilarResult> {
+  return postJson('/api/ml/lexical/similar', { path, threshold, limit });
+}
+
+export function mlLexicalClusters(path: string, count: number): Promise<MLClusterResult> {
+  return postJson('/api/ml/lexical/clusters', { path, count });
+}
+
+export function mlLexicalChunks(path: string, limit = 300): Promise<LexicalChunksResult> {
+  return postJson('/api/ml/lexical/chunks', { path, limit });
 }
 
 export function githubSource(snapshot: GitHubSnapshot, path: string, line?: number, endLine?: number): string {

@@ -10,6 +10,7 @@ from typing import Iterator
 from importtrail.ml.chunking import chunk_repository
 from importtrail.ml.clustering import cluster_code
 from importtrail.ml.embeddings import EmbeddingProvider
+from importtrail.ml.lexical import cluster_lexical, find_similar_lexical
 from importtrail.ml.metrics import detect_code_anomalies
 from importtrail.ml.models import Chunk, ModelIdentity
 from importtrail.ml.search import find_similar_code
@@ -217,6 +218,62 @@ def dashboard_clusters(root: Path, provider: EmbeddingProvider, count: int = 3
                           clusters=count)
     return {**report.to_dict(), "chunks": {chunk.id: chunk.to_dict() for chunk in chunks},
             "stale_files": list(stale)}
+
+
+def _lexical_chunks_for_ml(root: Path, limit: int) -> tuple[tuple[Chunk, ...], tuple[str, ...]]:
+    """Load fresh, bounded chunks from the separate lexical FTS5 index."""
+    status = lexical_index_status(root)
+    if not status["indexed"]:
+        raise ValueError("Keyword index is missing or empty; index this repository first")
+    with open_lexical_index(root) as index, index.snapshot():
+        files = index.list_files()
+        if len(files) > MAX_FILES or sum(file.size_bytes for file in files) > MAX_BYTES:
+            raise MLLimitError("Keyword index exceeds the repository processing budget")
+        valid, stale = _fresh_paths(root, files)
+        all_chunks = [chunk for chunk in index.list_chunks() if chunk.path in valid]
+        if len(all_chunks) > MAX_CHUNKS:
+            raise MLLimitError(f"Keyword index exceeds {MAX_CHUNKS} chunks")
+        selected = [chunk for chunk in all_chunks if chunk.kind != "module"] or all_chunks
+        if len(selected) > limit:
+            raise MLLimitError(f"Operation supports at most {limit} chunks")
+    return tuple(sorted(selected, key=lambda chunk: chunk.id)), tuple(sorted(stale))
+
+
+def lexical_dashboard_similar(root: Path, threshold: float = 0.25, limit: int = 30) -> dict[str, object]:
+    """Find non-overlapping lexically similar code pairs without heavy ML deps."""
+    chunks, stale = _lexical_chunks_for_ml(root, MAX_PAIR_CHUNKS)
+    return {**find_similar_lexical(chunks, threshold=threshold, limit=limit), "stale_files": list(stale)}
+
+
+def lexical_dashboard_clusters(root: Path, count: int = 3) -> dict[str, object]:
+    """Cluster indexed code chunks using sparse TF-IDF spherical K-means."""
+    chunks, stale = _lexical_chunks_for_ml(root, MAX_CLUSTER_CHUNKS)
+    return {**cluster_lexical(chunks, count=count), "stale_files": list(stale)}
+
+
+def lexical_dashboard_chunks(root: Path, limit: int = MAX_PAIR_CHUNKS) -> dict[str, object]:
+    """Return bounded fresh code chunks for browser-local embedding computation."""
+    capped = max(1, min(limit, MAX_PAIR_CHUNKS))
+    chunks, stale = _lexical_chunks_for_ml(root, MAX_CHUNKS)
+    # Enforce both chunk count and total character payload bounds for mobile browsers.
+    max_total_chars = 400_000
+    selected: list[dict[str, object]] = []
+    used = 0
+    for chunk in chunks:
+        if len(selected) >= capped:
+            break
+        text = chunk.text[:4000]
+        if used + len(text) > max_total_chars and selected:
+            break
+        used += len(text)
+        selected.append({**chunk.to_dict(), "text": text})
+    truncated = len(selected) < len(chunks)
+    return {
+        "chunks": selected,
+        "stale_files": list(stale),
+        "truncated": truncated,
+        "total_available": len(chunks),
+    }
 
 
 def dashboard_anomalies(root: Path) -> dict[str, object]:

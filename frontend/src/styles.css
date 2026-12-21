@@ -274,6 +274,14 @@ code, pre, .preview-path, .react-flow__node, .studio-main .font-mono { font-fami
 
 /* ML workspace: compact editorial controls, measured results, no inferred graph edges. */
 .ml-workspace { min-width: 0; margin-top: 1rem; border: 1px solid #c7c9c9; background: var(--surface); }
+.ml-browser-model { padding: .85rem 1.2rem; border-bottom: 1px solid #c7c9c9; background: var(--surface-2); display: grid; gap: .6rem; }
+.ml-browser-model .ml-model-bar { padding: 0; border-top: 0; align-items: center; }
+.ml-browser-model .ml-notice { margin: 0; }
+.ml-model-bar .ml-index-state { padding: 0; min-width: 180px; }
+.ml-progress { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem; font-size: .85rem; }
+.ml-progress progress { flex: 1 1 160px; height: .65rem; accent-color: var(--accent); }
+.ml-compare pre, .ml-selected-chunk pre, .ml-result-row pre { max-width: 100%; overflow-x: auto; padding: .7rem .85rem; border-radius: .6rem; background: var(--surface-2); border: 1px solid var(--line); font-size: .84rem; line-height: 1.5; }
+[data-theme='dark'] .ml-browser-model { border-color: var(--line); }
 .ml-heading { display: flex; align-items: baseline; justify-content: space-between; gap: 1rem; padding: 1rem 1.2rem .65rem; }
 .ml-heading h2 { margin: 0; font: 600 1.45rem 'Space Grotesk',sans-serif; letter-spacing: -.035em; }
 .ml-heading p { margin: .2rem 0 0; color: var(--muted); font-size: .8rem; }
@@ -306,6 +314,7 @@ code, pre, .preview-path, .react-flow__node, .studio-main .font-mono { font-fami
 .ml-reference button { padding: 0; border: 0; background: transparent; font: inherit; }
 .ml-results pre { max-height: 180px; overflow: auto; margin: .55rem 0 0; padding: .65rem; border-left: 2px solid #c9cbd0; background: var(--surface-2); color: var(--text); font-size: .7rem; line-height: 1.55; }
 .ml-notice { margin: .45rem 0; color: var(--muted); font-size: .75rem; }
+.ml-workspace > .ml-notice { padding: 0 1.2rem .45rem; }
 .ml-error { padding: .55rem 1.2rem; color: var(--danger); font-size: .8rem; }
 .ml-pair-list { display: flex; gap: .35rem; overflow-x: auto; padding: .5rem 0; }
 .ml-pair-list button { display: flex; gap: .8rem; align-items: center; flex: none; padding: .5rem .65rem; border: 1px solid #c7c9c9; background: transparent; color: var(--text); font-size: .72rem; }
@@ -323,7 +332,7 @@ code, pre, .preview-path, .react-flow__node, .studio-main .font-mono { font-fami
 .ml-selected-chunk { margin-top: .8rem; padding-top: .7rem; border-top: 1px solid #c7c9c9; }
 .ml-metric-filter { display: inline-flex; align-items: center; gap: .5rem; margin: .4rem 0; color: var(--muted); font-size: .75rem; }
 .ml-metric-filter select { min-height: 30px; }
-@media (max-width: 760px) { .ml-heading { display: block; }.ml-model-badge { display: block; margin-top: .5rem; }.ml-model-bar, .ml-action-bar, .ml-results, .ml-heading { padding-left: .7rem; padding-right: .7rem; }.ml-model-bar label:first-child, .ml-model-bar label:nth-child(2) { flex: 1 1 100%; min-width: 0; }.ml-model-bar .input { width: 100%; min-width: 0; }.ml-tabs button { flex: 1 1 50%; }.ml-compare { grid-template-columns: 1fr; } }
+@media (max-width: 760px) { .ml-heading { display: block; }.ml-model-badge { display: block; margin-top: .5rem; }.ml-model-bar, .ml-action-bar, .ml-results, .ml-heading, .ml-browser-model { padding-left: .7rem; padding-right: .7rem; }.ml-workspace > .ml-notice { padding-left: .7rem; padding-right: .7rem; }.ml-model-bar .ml-index-state { flex: 1 1 100%; }.ml-model-bar label:first-child, .ml-model-bar label:nth-child(2) { flex: 1 1 100%; min-width: 0; }.ml-model-bar .input { width: 100%; min-width: 0; }.ml-tabs button { flex: 1 1 50%; }.ml-compare { grid-template-columns: 1fr; } }
 [data-theme='dark'] .ml-workspace, [data-theme='dark'] .ml-model-bar, [data-theme='dark'] .ml-action-bar, [data-theme='dark'] .ml-tabs, [data-theme='dark'] .ml-tabs button, [data-theme='dark'] .ml-results, [data-theme='dark'] .ml-result-row, [data-theme='dark'] .ml-anomaly-row { border-color: var(--line); }
 .graph-reset-button { height: 29px; padding: 0 .55rem; border: 1px solid var(--line); border-radius: 3px; background: var(--surface); color: var(--text); font-size: .72rem; font-weight: 600; white-space: nowrap; }
 .graph-reset-button:hover { border-color: var(--interactive); color: var(--interactive); }
