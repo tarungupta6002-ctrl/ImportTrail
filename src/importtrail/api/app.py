@@ -11,6 +11,7 @@ from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
+from starlette.types import Scope
 
 from importtrail.analysis import analyze_repository
 from importtrail.api.graph_view import graph_payload
@@ -329,6 +330,23 @@ async def rag_chat(request: RAGChatRequest, http_request: Request) -> dict[str, 
         raise _rag_error(error) from error
 
 
+class _StudioFiles(StaticFiles):
+    """Revalidate Studio's entry page while leaving hashed assets cacheable."""
+
+    def file_response(
+        self,
+        full_path: str | os.PathLike[str],
+        stat_result: os.stat_result,
+        scope: Scope,
+        status_code: int = 200,
+    ) -> Response:
+        response = super().file_response(full_path, stat_result, scope, status_code)
+        # Both / and /index.html refer to the same file, including on a 304.
+        if Path(full_path).name == "index.html":
+            response.headers["Cache-Control"] = "no-cache, must-revalidate"
+        return response
+
+
 def _resolve_static_dir() -> Path | None:
     """Resolve explicit IMPORTTRAIL_STATIC_DIR or fall back to bundled Studio assets."""
     configured = os.environ.get("IMPORTTRAIL_STATIC_DIR", "").strip()
@@ -345,4 +363,4 @@ app.include_router(create_ml_router(_validate_root, hold_root=_hold_root, is_hos
 
 _static_dir = _resolve_static_dir()
 if _static_dir is not None:
-    app.mount("/", StaticFiles(directory=str(_static_dir), html=True), name="static")
+    app.mount("/", _StudioFiles(directory=str(_static_dir), html=True), name="static")

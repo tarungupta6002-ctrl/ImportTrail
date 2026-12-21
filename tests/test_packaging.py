@@ -8,6 +8,7 @@ import tarfile
 import zipfile
 
 import pytest
+from fastapi.testclient import TestClient
 
 from importtrail import __version__
 from importtrail.api import app as api_app
@@ -24,6 +25,40 @@ def _load_script(name: str):
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
+
+
+@pytest.mark.parametrize("url", ["/", "/index.html"])
+def test_studio_revalidates_entry_page_after_deploy(tmp_path: Path, url: str) -> None:
+    entry = tmp_path / "index.html"
+    entry.write_text('<script src="/assets/app-old.js"></script>', encoding="utf-8")
+    client = TestClient(api_app._StudioFiles(directory=tmp_path, html=True))
+    policy = "no-cache, must-revalidate"
+
+    first = client.get(url)
+    assert first.status_code == 200
+    assert first.headers["cache-control"] == policy
+    assert client.head(url).headers["cache-control"] == policy
+
+    validator = {"If-None-Match": first.headers["etag"]}
+    unchanged = client.get(url, headers=validator)
+    assert unchanged.status_code == 304
+    assert unchanged.headers["cache-control"] == policy
+
+    entry.write_text('<script src="/assets/app-updated.js"></script>', encoding="utf-8")
+    updated = client.get(url, headers=validator)
+    assert updated.status_code == 200
+    assert updated.headers["cache-control"] == policy
+    assert "app-updated.js" in updated.text
+
+
+def test_studio_entry_cache_policy_excludes_assets(tmp_path: Path) -> None:
+    assets = tmp_path / "assets"
+    assets.mkdir()
+    (assets / "app-Ab123456.js").write_text("export {};", encoding="utf-8")
+    client = TestClient(api_app._StudioFiles(directory=tmp_path, html=True))
+    response = client.get("/assets/app-Ab123456.js")
+    assert response.status_code == 200
+    assert "no-cache" not in response.headers.get("cache-control", "")
 
 
 def test_resolve_static_dir_prefers_env_override(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

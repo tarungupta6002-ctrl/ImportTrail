@@ -13,7 +13,7 @@ ImportTrail analyzes local code on your machine without running it. Check for ci
 
 ![Studio highlights the files that depend on src/api/client.ts and shows its imports and exports in the Inspector](docs/images/studio-impact-dark.png)
 
-*In ImportTrail’s own frontend, Studio flags 15 files for review after running impact analysis on `src/api/client.ts`. The highlighted paths show why each file might be affected. Run the relevant tests to confirm the actual impact.*
+*The screenshot shows an earlier revision. At [commit a52d7df](https://github.com/tarungupta6002-ctrl/ImportTrail/tree/a52d7df4e39bd1bfd3a4816254dd2263a55f1f3a/frontend), Studio flags **17 files** for review when you select `src/api/client.ts` in ImportTrail’s frontend. **7** import it directly and **10** depend on it indirectly. Follow the highlighted paths to decide which tests to run.*
 
 ## Quick start
 
