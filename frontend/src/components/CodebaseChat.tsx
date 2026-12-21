@@ -16,6 +16,11 @@ interface Props {
   onSelectFile: (path: string) => void;
   github?: GitHubSnapshot | null;
   serverMode?: 'loading' | 'local' | 'hosted' | 'unavailable';
+  sharedLexicalStatus?: LexicalStatus | null;
+  sharedLexicalBusy?: boolean;
+  sharedLexicalVersion?: number;
+  onRunLexicalIndex?: (root: string) => Promise<LexicalStatus>;
+  onLexicalStatusChange?: (root: string, status: LexicalStatus | null) => void;
 }
 const ALL_PROVIDERS: ChatProvider[] = ['ollama', 'gemini', 'openai', 'groq', 'openrouter'];
 const REMOTE: ChatProvider[] = ['gemini', 'openai', 'groq', 'openrouter'];
@@ -82,12 +87,18 @@ function groupSearchHits(hits: SearchResponse['hits']): GroupedHit[] {
   return groups;
 }
 
-export function CodebaseChat({ root, sourceFiles, onSelectFile, github, serverMode = 'local' }: Props) {
+export function CodebaseChat({
+  root, sourceFiles, onSelectFile, github, serverMode = 'local',
+  sharedLexicalStatus, sharedLexicalBusy = false, sharedLexicalVersion = 0,
+  onRunLexicalIndex, onLexicalStatusChange,
+}: Props) {
+  const usesSharedLexical = Boolean(onRunLexicalIndex);
   const hosted = serverMode === 'hosted';
   const [searchMode, setSearchMode] = useState<SearchMode>(hosted ? 'keyword' : 'semantic');
   const modeChosen = useRef(false);
   const [status, setStatus] = useState<IndexStatus | null>(null);
-  const [lexStatus, setLexStatus] = useState<LexicalStatus | null>(null);
+  const [localLexStatus, setLocalLexStatus] = useState<LexicalStatus | null>(null);
+  const lexStatus = usesSharedLexical ? (sharedLexicalStatus ?? null) : localLexStatus;
   const [chatConfig, setChatConfig] = useState<ChatConfig | null>(null);
   const [providers, setProviders] = useState<Record<ChatProvider, ProviderDetail> | null>(null);
   const [provider, setProvider] = useState<ChatProvider>('ollama');
@@ -110,14 +121,16 @@ export function CodebaseChat({ root, sourceFiles, onSelectFile, github, serverMo
     setSearchMode(hosted ? 'keyword' : 'semantic');
     const request = ++statusRequest.current;
     const lexRequest = ++lexStatusRequest.current;
-    setStatus(null); setLexStatus(null); setProviders(null); setError(null);
+    setStatus(null); if (!usesSharedLexical) setLocalLexStatus(null); setProviders(null); setError(null);
     setSearch(null); setLexSearch(null); setAnswers([]); setHistory([]);
     setLastFailedQuestion(null); setConsent(false);
-    void lexicalStatus(root).then((nextLex) => {
-      if (active && lexRequest === lexStatusRequest.current) setLexStatus(nextLex);
-    }).catch(() => {
-      // Keep semantic/provider UI usable if lexical status fails transiently.
-    });
+    if (!usesSharedLexical) {
+      void lexicalStatus(root).then((nextLex) => {
+        if (active && lexRequest === lexStatusRequest.current) setLocalLexStatus(nextLex);
+      }).catch(() => {
+        // Keep semantic/provider UI usable if lexical status fails transiently.
+      });
+    }
     if (typeof lexicalChatConfig === 'function') {
       void lexicalChatConfig().then((cfg) => {
         if (!active) return;
@@ -177,7 +190,15 @@ export function CodebaseChat({ root, sourceFiles, onSelectFile, github, serverMo
       if (active) setError(cause instanceof Error ? cause.message : 'Provider status unavailable.');
     });
     return () => { active = false; };
-  }, [hosted, root]);
+  }, [hosted, root, usesSharedLexical]);
+
+  useEffect(() => {
+    if (!usesSharedLexical || sharedLexicalVersion === 0) return;
+    setLexSearch(null);
+    setAnswers([]);
+    setHistory([]);
+    setLastFailedQuestion(null);
+  }, [sharedLexicalVersion, usesSharedLexical]);
 
   const modelReady = status ? status.model_ready !== false : false;
   const semanticIndexUsable = Boolean(status?.indexed && modelReady);
@@ -214,20 +235,24 @@ export function CodebaseChat({ root, sourceFiles, onSelectFile, github, serverMo
   })();
 
   async function refreshIndex() {
+    if (busy || (isKeyword && usesSharedLexical && sharedLexicalBusy)) return;
     setBusy(true); setError(null);
     if (isKeyword) {
       const request = ++lexStatusRequest.current;
       try {
-        const nextLex = await lexicalIndex(root);
-        if (request === lexStatusRequest.current) setLexStatus(nextLex);
+        const nextLex = onRunLexicalIndex ? await onRunLexicalIndex(root) : await lexicalIndex(root);
+        if (!usesSharedLexical && request === lexStatusRequest.current) setLocalLexStatus(nextLex);
+        else onLexicalStatusChange?.(root, nextLex);
         setLexSearch(null); setAnswers([]); setHistory([]); setLastFailedQuestion(null);
       } catch (cause) {
         setError(cause instanceof Error ? cause.message : 'Keyword indexing failed.');
-        try {
-          const currentLex = await lexicalStatus(root);
-          if (request === lexStatusRequest.current) setLexStatus(currentLex);
-        } catch {
-          // Keep the indexing error visible if status recovery also fails.
+        if (!usesSharedLexical) {
+          try {
+            const currentLex = await lexicalStatus(root);
+            if (request === lexStatusRequest.current) setLocalLexStatus(currentLex);
+          } catch {
+            // Keep the indexing error visible if status recovery also fails.
+          }
         }
       } finally { setBusy(false); }
       return;
@@ -348,7 +373,7 @@ export function CodebaseChat({ root, sourceFiles, onSelectFile, github, serverMo
           : hosted
           ? 'Semantic / GraphRAG uses embedding vectors when enabled on the server. Keyword search remains available on the Keyword & AI chat tab.'
           : 'Answers use indexed source evidence from this repository.'}</p></div>
-      <button type="button" onClick={() => void refreshIndex()} disabled={busy || !canIndex}
+      <button type="button" onClick={() => void refreshIndex()} disabled={busy || (isKeyword && sharedLexicalBusy) || !canIndex}
         className="button button-secondary">
         {(isKeyword ? lexStatus?.indexed : status?.indexed) ? 'Refresh index' : 'Index repository'}</button>
     </div>

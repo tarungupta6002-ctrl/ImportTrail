@@ -40,6 +40,10 @@ interface Props {
   github?: GitHubSnapshot | null;
   serverMode?: 'loading' | 'local' | 'hosted' | 'unavailable';
   onSelectFile: (path: string) => void;
+  sharedLexicalStatus?: LexicalStatus | null;
+  sharedLexicalBusy?: boolean;
+  sharedLexicalVersion?: number;
+  onRunLexicalIndex?: (root: string) => Promise<LexicalStatus>;
 }
 const VIEWS: { id: View; label: string }[] = [
   { id: 'search', label: 'Semantic search' },
@@ -48,11 +52,16 @@ const VIEWS: { id: View; label: string }[] = [
   { id: 'anomalies', label: 'Anomalies' },
 ];
 
-export function MLDashboard({ root, github, serverMode = 'local', onSelectFile }: Props) {
+export function MLDashboard({
+  root, github, serverMode = 'local', onSelectFile,
+  sharedLexicalStatus, sharedLexicalBusy = false, sharedLexicalVersion = 0, onRunLexicalIndex,
+}: Props) {
+  const usesSharedLexical = Boolean(onRunLexicalIndex);
   const hosted = serverMode === 'hosted';
   const [view, setView] = useState<View>('similar');
   const [status, setStatus] = useState<MLStatus | null>(null);
-  const [lexStatus, setLexStatus] = useState<LexicalStatus | null>(null);
+  const [localLexStatus, setLocalLexStatus] = useState<LexicalStatus | null>(null);
+  const lexStatus = usesSharedLexical ? (sharedLexicalStatus ?? null) : localLexStatus;
   const [model, setModel] = useState('');
   const [revision, setRevision] = useState('');
   const [query, setQuery] = useState('');
@@ -104,9 +113,9 @@ export function MLDashboard({ root, github, serverMode = 'local', onSelectFile }
     }
     setBrowserState('idle');
 
-    if (typeof lexicalStatus === 'function') {
+    if (!usesSharedLexical && typeof lexicalStatus === 'function') {
       void lexicalStatus(root).then((result) => {
-        if (active && lVersion === lexVersion.current) setLexStatus(result);
+        if (active && lVersion === lexVersion.current) setLocalLexStatus(result);
       }).catch(() => {
         // Keep ML status and anomalies usable if lexical status fails transiently.
       });
@@ -127,7 +136,26 @@ export function MLDashboard({ root, github, serverMode = 'local', onSelectFile }
       }
     });
     return () => { active = false; };
-  }, [hosted, root]);
+  }, [hosted, root, usesSharedLexical]);
+
+  useEffect(() => {
+    if (!usesSharedLexical || sharedLexicalVersion === 0) return;
+    // Invalidate derived lexical outputs & browser embeddings when either panel re-indexes.
+    setSimilar(null);
+    setClusters(null);
+    setBrowserEmbeddedCount(0);
+    setBrowserTruncated(false);
+    setBrowserError(null);
+    setBrowserProgress(null);
+    setBrowserFile('');
+    browserOpVersion.current += 1;
+    if (engineRef.current) {
+      const old = engineRef.current;
+      engineRef.current = null;
+      void old.unload();
+    }
+    setBrowserState('idle');
+  }, [sharedLexicalVersion, usesSharedLexical]);
 
   useEffect(() => {
     return () => {
@@ -165,12 +193,13 @@ export function MLDashboard({ root, github, serverMode = 'local', onSelectFile }
   })();
 
   async function ensureLexicalIndex() {
+    if (busy || (usesSharedLexical && sharedLexicalBusy)) return;
     setBusy(true);
     setError(null);
     const lVersion = ++lexVersion.current;
     try {
-      const next = await lexicalIndex(root);
-      if (lVersion === lexVersion.current) setLexStatus(next);
+      const next = onRunLexicalIndex ? await onRunLexicalIndex(root) : await lexicalIndex(root);
+      if (!usesSharedLexical && lVersion === lexVersion.current) setLocalLexStatus(next);
       setSimilar(null);
       setClusters(null);
       setBrowserEmbeddedCount(0);
@@ -368,7 +397,7 @@ export function MLDashboard({ root, github, serverMode = 'local', onSelectFile }
           <strong>Keyword index:</strong> {lexicalSummary}
           {lexStatus?.configuration_stale && ' · Parser changed; refresh index.'}
         </span>
-        <button type="button" className="button button-primary" disabled={busy}
+        <button type="button" className="button button-primary" disabled={busy || sharedLexicalBusy}
           onClick={() => void ensureLexicalIndex()}>
           {lexStatus?.indexed ? 'Refresh keyword index' : 'Index repository'}</button>
       </div>

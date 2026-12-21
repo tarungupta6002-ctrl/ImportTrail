@@ -1,8 +1,8 @@
 /** Repository workspace backed by the existing analysis, impact, and RAG APIs. */
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
-import { analyzeImpact, analyzeRepository, importGitHub, refreshGitHub } from './api/client';
-import type { AnalysisResponse, GitHubSnapshot, ImpactResponse } from './api/types';
+import { analyzeImpact, analyzeRepository, importGitHub, lexicalIndex, lexicalStatus, refreshGitHub } from './api/client';
+import type { AnalysisResponse, GitHubSnapshot, ImpactResponse, LexicalStatus } from './api/types';
 import { DetailsPanel } from './components/DetailsPanel';
 import { DiagnosticsPanel } from './components/DiagnosticsPanel';
 import { GraphCanvas } from './components/GraphCanvas';
@@ -42,8 +42,17 @@ export function StudioPage({ initialPath = '', initialReport = null, initialGitH
   const [impactError, setImpactError] = useState<string | null>(null);
   const [explorerOpen, setExplorerOpen] = useState(() => window.innerWidth > 900);
   const [inspectorOpen, setInspectorOpen] = useState(() => Boolean(initialSelectedId));
+  const [lexicalState, setLexicalState] = useState<{
+    root: string | null; status: LexicalStatus | null; busy: boolean; version: number;
+  }>({ root: null, status: null, busy: false, version: 0 });
   const impactRequestId = useRef(0);
   const analysisRequestId = useRef(0);
+  const lexicalRequestId = useRef(0);
+  const lexicalBusyRef = useRef(false);
+  const activeReportRoot = report?.root ?? null;
+  const activeLexicalStatus = activeReportRoot && lexicalState.root === activeReportRoot ? lexicalState.status : null;
+  const activeLexicalBusy = Boolean(activeReportRoot && lexicalState.root === activeReportRoot && lexicalState.busy);
+  const activeLexicalVersion = activeReportRoot && lexicalState.root === activeReportRoot ? lexicalState.version : 0;
 
   function friendlySnapshotError(cause: unknown, fallback: string): string {
     const message = cause instanceof Error ? cause.message : fallback;
@@ -80,6 +89,79 @@ export function StudioPage({ initialPath = '', initialReport = null, initialGitH
       window.removeEventListener('resize', onResize);
       window.removeEventListener('orientationchange', onResize);
     };
+  }, []);
+
+  useEffect(() => {
+    const requestId = ++lexicalRequestId.current;
+    lexicalBusyRef.current = false;
+    if (!activeReportRoot) {
+      setLexicalState({ root: null, status: null, busy: false, version: 0 });
+      return;
+    }
+    setLexicalState({ root: activeReportRoot, status: null, busy: false, version: 0 });
+    if (typeof lexicalStatus !== 'function') return;
+    let active = true;
+    void lexicalStatus(activeReportRoot).then((nextStatus) => {
+      if (active && requestId === lexicalRequestId.current) {
+        setLexicalState((prev) => (prev.root === activeReportRoot
+          ? { ...prev, status: nextStatus } : prev));
+      }
+    }).catch(() => {
+      // Panels remain usable (e.g., anomalies/local ML) if lexical status fails transiently.
+    });
+    return () => { active = false; };
+  }, [activeReportRoot]);
+
+  const runSharedLexicalIndex = useCallback(async (targetRoot: string): Promise<LexicalStatus> => {
+    if (activeReportRoot !== targetRoot) {
+      throw new Error('Repository changed before indexing started.');
+    }
+    if (lexicalBusyRef.current) {
+      throw new Error('Keyword indexing is already in progress for this repository.');
+    }
+    lexicalBusyRef.current = true;
+    const requestId = ++lexicalRequestId.current;
+    setLexicalState((prev) => ({
+      root: targetRoot,
+      status: prev.root === targetRoot ? prev.status : null,
+      busy: true,
+      version: prev.root === targetRoot ? prev.version : 0,
+    }));
+    try {
+      const next = await lexicalIndex(targetRoot);
+      if (requestId === lexicalRequestId.current) {
+        lexicalBusyRef.current = false;
+        setLexicalState((prev) => (prev.root === targetRoot
+          ? { root: targetRoot, status: next, busy: false, version: prev.version + 1 } : prev));
+      }
+      return next;
+    } catch (cause) {
+      if (requestId === lexicalRequestId.current) {
+        try {
+          if (typeof lexicalStatus === 'function') {
+            const current = await lexicalStatus(targetRoot);
+            if (requestId === lexicalRequestId.current) {
+              lexicalBusyRef.current = false;
+              setLexicalState((prev) => (prev.root === targetRoot
+                ? { ...prev, status: current, busy: false } : prev));
+            }
+          } else {
+            lexicalBusyRef.current = false;
+            setLexicalState((prev) => (prev.root === targetRoot ? { ...prev, busy: false } : prev));
+          }
+        } catch {
+          if (requestId === lexicalRequestId.current) {
+            lexicalBusyRef.current = false;
+            setLexicalState((prev) => (prev.root === targetRoot ? { ...prev, busy: false } : prev));
+          }
+        }
+      }
+      throw cause;
+    }
+  }, [activeReportRoot]);
+
+  const updateSharedLexicalStatus = useCallback((targetRoot: string, next: LexicalStatus | null) => {
+    setLexicalState((prev) => (prev.root === targetRoot ? { ...prev, status: next } : prev));
   }, []);
 
   const clearSelection = useCallback(() => {
@@ -334,9 +416,18 @@ export function StudioPage({ initialPath = '', initialReport = null, initialGitH
           }
           <div id="studio-impact"><ImpactPanel report={impact} loading={impactLoading} error={impactError} /></div>
           <div id="studio-ml"><Suspense fallback={<p role="status" className="panel p-4 text-sm">Loading ML insights…</p>}><MLDashboard key={report.root} root={report.root} github={github}
-            serverMode={serverMode} onSelectFile={selectNode} /></Suspense></div>
+            serverMode={serverMode} onSelectFile={selectNode}
+            sharedLexicalStatus={activeLexicalStatus}
+            sharedLexicalBusy={activeLexicalBusy}
+            sharedLexicalVersion={activeLexicalVersion}
+            onRunLexicalIndex={runSharedLexicalIndex} /></Suspense></div>
           <div id="studio-chat"><Suspense fallback={<p role="status" className="panel p-4 text-sm">Loading codebase chat…</p>}><CodebaseChat key={report.root} root={report.root} github={github}
-            serverMode={serverMode} sourceFiles={report.files.map((file) => file.path)} onSelectFile={selectNode} /></Suspense></div>
+            serverMode={serverMode} sourceFiles={report.files.map((file) => file.path)} onSelectFile={selectNode}
+            sharedLexicalStatus={activeLexicalStatus}
+            sharedLexicalBusy={activeLexicalBusy}
+            sharedLexicalVersion={activeLexicalVersion}
+            onRunLexicalIndex={runSharedLexicalIndex}
+            onLexicalStatusChange={updateSharedLexicalStatus} /></Suspense></div>
           <div id="studio-diagnostics"><DiagnosticsPanel report={report} /></div>
         </>}
         </>}

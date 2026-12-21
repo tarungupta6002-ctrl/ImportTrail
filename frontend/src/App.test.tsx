@@ -8,6 +8,11 @@ const { analyzeRepository, analyzeImpact, importGitHub, refreshGitHub } = vi.hoi
   analyzeRepository: vi.fn(), analyzeImpact: vi.fn(), importGitHub: vi.fn(), refreshGitHub: vi.fn(),
 }));
 vi.mock('./api/client', () => ({ analyzeRepository, analyzeImpact, importGitHub, refreshGitHub,
+  lexicalStatus: vi.fn().mockResolvedValue({
+    indexed: false, state: 'missing', file_count: 0, chunk_count: 0,
+    configuration_stale: false, mode: 'lexical', lexical_ready: true,
+  }),
+  lexicalIndex: vi.fn(),
   githubSource: (_snapshot: object, path: string) => `https://github.com/example/demo/blob/${'b'.repeat(40)}/${path}` }));
 vi.mock('./components/CodebaseChat', () => ({ CodebaseChat: () => <div>Codebase chat</div> }));
 vi.mock('./components/ml/MLDashboard', () => ({ MLDashboard: () => <div>ML dashboard</div> }));

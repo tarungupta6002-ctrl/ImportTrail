@@ -7,7 +7,12 @@ import { report } from './test/fixture';
 const { analyzeRepository, importGitHub, refreshGitHub, serverHealth } = vi.hoisted(() => ({
   analyzeRepository: vi.fn(), importGitHub: vi.fn(), refreshGitHub: vi.fn(), serverHealth: vi.fn(),
 }));
-vi.mock('./api/client', () => ({ analyzeRepository, importGitHub, refreshGitHub, serverHealth }));
+vi.mock('./api/client', () => ({ analyzeRepository, importGitHub, refreshGitHub, serverHealth,
+  lexicalStatus: vi.fn().mockResolvedValue({
+    indexed: false, state: 'missing', file_count: 0, chunk_count: 0,
+    configuration_stale: false, mode: 'lexical', lexical_ready: true,
+  }),
+  lexicalIndex: vi.fn() }));
 vi.mock('./components/CodebaseChat', () => ({ CodebaseChat: () => <div>Codebase chat</div> }));
 vi.mock('./components/ml/MLDashboard', () => ({ MLDashboard: () => <div>ML dashboard</div> }));
 vi.mock('./components/GraphCanvas', () => ({ GraphCanvas: () => <div>Live dependency graph</div> }));
