@@ -35,7 +35,7 @@ body:
     id: environment
     attributes:
       label: Environment
-      placeholder: "e.g. Windows 11, Python 3.12, Node 22, commit/version 0.6.1"
+      placeholder: "e.g. Windows 11, Python 3.12, Node 22, commit/version 0.6.2"
   - type: textarea
     id: logs
     attributes:

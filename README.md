@@ -2,9 +2,9 @@
 
 **Follow the imports. See what a change could affect.**
 
-ImportTrail is an open-source tool that maps dependencies in JavaScript and TypeScript projects. Open a local project or a public GitHub repository in Studio, select a file, and follow its imports in an interactive graph. You can trace a change back to the components and tests that depend on that file, even through several layers of imports.
+ImportTrail is an open-source codebase intelligence and change-impact analysis tool for JavaScript and TypeScript projects. Open a local folder or a public GitHub repository in Studio, select a file, and trace every direct and indirect dependent in an interactive graph. Add zero-ML keyword search, lightweight TF-IDF similarity and clustering, opt-in browser-local semantic search, or cited AI chat when you need deeper exploration.
 
-ImportTrail analyzes local code on your machine without running it. Check for circular imports from the command line or build reports with the Python SDK. Optional search and chat tools help you find related implementations and check answers against specific files and lines.
+Try the **hosted live demo**: **[https://importtrail.onrender.com/](https://importtrail.onrender.com/)** *(public GitHub repositories only; cold starts may take a few seconds on Render's free tier).*
 
 [![Python 3.12+](https://img.shields.io/badge/python-3.12%2B-265fbb.svg)](https://www.python.org/downloads/)
 [![PyPI version](https://img.shields.io/pypi/v/importtrail.svg)](https://pypi.org/project/importtrail/)
@@ -13,88 +13,80 @@ ImportTrail analyzes local code on your machine without running it. Check for ci
 
 ![Studio highlights the files that depend on src/api/client.ts and shows its imports and exports in the Inspector](docs/images/studio-impact-dark.png)
 
-*The screenshot shows an earlier revision. At [commit a52d7df](https://github.com/tarungupta6002-ctrl/ImportTrail/tree/a52d7df4e39bd1bfd3a4816254dd2263a55f1f3a/frontend), Studio flags **17 files** for review when you select `src/api/client.ts` in ImportTrail’s frontend. **7** import it directly and **10** depend on it indirectly. Follow the highlighted paths to decide which tests to run.*
+*At [commit a52d7df](https://github.com/tarungupta6002-ctrl/ImportTrail/tree/a52d7df4e39bd1bfd3a4816254dd2263a55f1f3a/frontend), Studio flags **17 files** for review when you select `src/api/client.ts` in ImportTrail’s frontend (**7** direct, **10** indirect).*
 
 ## Quick start
 
-Install [ImportTrail from PyPI](https://pypi.org/project/importtrail/) in a Python 3.12+ virtual environment. The package includes Studio, so you can run it without Node.js or Docker.
+Install [ImportTrail from PyPI](https://pypi.org/project/importtrail/) in a Python 3.12+ virtual environment. The package bundles the built React Studio, so no Node.js, npm, or Docker is required.
 
 ```bash
 pip install importtrail
 importtrail-cli serve
 ```
 
-Open [Studio at http://127.0.0.1:8000](http://127.0.0.1:8000). Choose **Local repository**, enter the full path to a JavaScript or TypeScript project, and select **Analyze repository**. Select a file, then choose **Analyze Impact** to see which files depend on it.
+Open [Studio at http://127.0.0.1:8000](http://127.0.0.1:8000) (or pass `--port 8080`). Choose **Local repository**, enter a full path to a JS/TS project, and click **Analyze repository**. Select a file and click **Analyze Impact** to inspect dependents.
 
-## What to check before a refactor
+For optional local Python ML embeddings (`sentence-transformers`, NumPy, scikit-learn):
 
-Suppose you want to change the response returned by `serverHealth` in `src/api/client.ts`. Which files should you open first?
+```bash
+pip install "importtrail[ml]"
+```
 
-1. **Start with the caller.** `RootApp.tsx` imports `serverHealth` directly. Check how it handles the response.
-2. **Follow the next dependency.** `App.tsx` re-exports `RootApp.tsx`. Studio can trace that connection even though `App.tsx` never mentions `serverHealth`.
-3. **Choose tests to run.** Review the highlighted test files and check which ones exercise the changed behavior.
+## What's new in 0.6.2
 
-ImportTrail traces dependencies at the **file level**. For example, `StudioPage.tsx` imports other functions from the same client. It can appear in the impact report even if it never calls `serverHealth`.
+- **Live hosted demo:** [importtrail.onrender.com](https://importtrail.onrender.com/) (512 MB hosted container, zero heavy server ML dependencies).
+- **Lightweight FTS5 / BM25 keyword search:** Index public GitHub snapshots or local projects without embeddings or API keys, returning ranked snippets, line ranges, and commit-pinned GitHub citations.
+- **Hosted AI codebase chat:** Grounded answers over lexical evidence using backend-configured Gemini, Groq, OpenAI, or OpenRouter allowlists, strict citation verification, outbound token caps, daily quotas, and explicit per-question consent.
+- **Hosted ML insights (independent readiness):** Pure-stdlib sparse TF-IDF **Similar code** (camelCase / `snake_case` tokenization, overlap exclusion) and deterministic **Clusters** (centroid labels, module-only files retained), plus offline **Anomalies**.
+- **Opt-in browser-local semantic search:** `@huggingface/transformers` (`4.3.2`, Apache-2.0) running pinned `Xenova/all-MiniLM-L6-v2` (`q8-onnx@751bff37182d`, Apache-2.0) inside a Web Worker — **`~28 MB`** first-time download (`22.6 MB` model/tokenizer + `5.3 MB` ONNX WASM runtime). Code and embeddings stay in browser memory only.
+- **Live index sync & workspace persistence:** Indexing or refreshing in **ML insights** or **Codebase search and chat** updates both panels immediately with one shared status fetch and no duplicate indexing; selected file and impact state persist across navigation.
+- **Hardened GitHub snapshot importer:** Skips unnecessary binary/non-source asset downloads (preserving asset import resolution), caches verified public blobs, and respects rate-limit `Retry-After` headers.
+
+See [docs/releases/0.6.2.md](docs/releases/0.6.2.md) for the full changelog.
 
 ## What can I use it for?
 
 | Task | Where to start |
 | --- | --- |
-| Onboard to a project | Open a local folder or public GitHub snapshot and follow imports from an entry point. |
-| Review a pull request | Select a changed file, trace its dependents and inspect the tests along those paths. |
-| Debug a circular import | Toggle **Cycles only** to isolate loops, then inspect the imports in each file. |
-| Find related implementations | Compare similar functions side by side or look for groups of related code in **ML insights**. |
-| Investigate a code path | Search by intent and follow source citations across connected files in **AI chat**. |
+| Onboard to a project | Open a local folder or public GitHub snapshot and trace imports from entry points. |
+| Review a pull request | Select a changed file, trace direct and indirect dependents, and pick tests to run. |
+| Debug circular imports | Toggle **Cycles only** to isolate loops, or fail CI with `importtrail-cli cycles . --fail-on-cycles`. |
+| Search without API keys | Build the FTS5/BM25 keyword index for ranked snippets and commit-pinned citations. |
+| Find related code | Compare TF-IDF **Similar code** pairs side by side or review sparse **Clusters**. |
+| Search by intent privately | Opt in to **Browser-local semantic search** (`~28 MB` download, runs inside your browser). |
+| Ask cited questions | Opt in per question to send up to 6 retrieved excerpts to a configured LLM provider. |
 
-## Run from source or Docker
+## Explore Studio
 
-### Run from a source checkout
-
-Use Python 3.12+ and Node.js 22+ for development. From the repository root in Windows PowerShell, create a virtual environment and start the API.
-
-```powershell
-py -3.12 -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -e ".[dev]"
-.\.venv\Scripts\python.exe -m importtrail.api.serve
-```
-
-In a second PowerShell window, start the frontend from the repository root.
-
-```powershell
-cd frontend
-npm ci
-npm run dev
-```
-
-Open [Studio on the development server](http://127.0.0.1:5173). Vite forwards API requests to `127.0.0.1:8000`. Choose **Local repository**, enter the absolute path to `frontend/`, and select **Analyze repository**. Select `client.ts` and choose **Analyze Impact** to try the example above.
-
-For the CLI and ML commands below, activate the same environment in another terminal with `.\.venv\Scripts\Activate.ps1`.
-
-### Docker
-
-```bash
-docker compose up --build
-```
-
-Docker defaults to hosted mode for public GitHub snapshots. The container runs as a non-root user with a read-only root filesystem and a persistent cache. See the [deployment guide](docs/deployment.md) to mount a trusted local workspace.
-
-## Explore the dependency graph
-
-### Find your way around a new project
-
-Search for a filename, then follow its connections to local files and external packages. The badges distinguish TypeScript, JavaScript, JSX, TSX, and packages. Hide packages to focus on your own code, or filter for cycles when investigating a circular import.
+### Dependency graph & GitHub snapshots
 
 ![Light theme with the source tree, file type badges, package nodes and connections between frontend modules](docs/images/studio-graph-light.png)
 
-### Review a public GitHub snapshot
-
-Enter a public GitHub URL and choose a branch or commit. ImportTrail pins the snapshot and its source links to a specific commit, so you can return to the exact code you reviewed. The landing page demo uses [sindresorhus/js-types](https://github.com/sindresorhus/js-types).
+Enter a public GitHub URL and optional branch or commit. Snapshots and source links stay pinned to the exact commit SHA analyzed.
 
 ![The public js-types demo showing test.js importing index.js and the ava package](docs/images/landing-github-demo.png)
 
-## Python SDK and command line
+### Keyword search (FTS5 · BM25) & synced chat
 
-The examples below assume you are in the repository root and the file under review is `src/api/client.ts`. Substitute a path relative to your project, or run these examples from ImportTrail’s `frontend/` directory.
+Build the lightweight keyword index from **either** ML insights or Codebase search and chat — both panels stay synchronized live without reloading or navigating away.
+
+![FTS5/BM25 keyword search results with line numbers and clickable GitHub source citations in dark mode](docs/images/studio-keyword-search.png)
+
+### Hosted TF-IDF similarity, clusters & browser semantic search
+
+**Similar code** highlights non-overlapping lexical pairs side by side with an explicit disclaimer that TF-IDF reflects shared tokens rather than semantic equivalence.
+
+![Hosted dark-mode TF-IDF similar code comparison showing lexicalAsk and ragAsk side by side](docs/images/studio-ml-hosted-similar.png)
+
+**Clusters** groups chunks (including module-only files like `App.tsx`, `api/types.ts`, and `main.tsx`) deterministically with readable centroid labels and cosine silhouette scores.
+
+![Hosted sparse TF-IDF clusters showing four balanced labeled groups and representative snippets](docs/images/studio-ml-hosted-clusters.png)
+
+**Semantic search** in hosted mode downloads the pinned quantized model (`~28 MB`) **only when you click Download & load model**. Embeddings stay strictly in browser memory, and **Unload model** (or switching repositories) terminates the Web Worker.
+
+![Browser-local semantic search finding serverHealth for a natural-language query](docs/images/studio-ml-browser-semantic.png)
+
+## Python SDK and CLI
 
 ```python
 from importtrail import analyze_impact, analyze_repository, export_graph, find_cycles
@@ -105,8 +97,6 @@ print(analyze_impact(".", "src/api/client.ts").to_dict())
 export_graph(report, "graph.graphml", "graphml")
 ```
 
-Use the CLI to inspect the same project or make circular imports fail a CI check.
-
 ```bash
 importtrail-cli scan . --json
 importtrail-cli analyze .
@@ -115,91 +105,78 @@ importtrail-cli cycles . --fail-on-cycles
 importtrail-cli export . --format graphml --output dependencies.graphml
 ```
 
-The cycles command exits with code `3` when it finds a cycle with `--fail-on-cycles` enabled. Exports protect existing files by default.
+`cycles --fail-on-cycles` exits with code `3` when cycles exist. Exports protect existing files by default.
 
-## How it works
-
-1. **Parse the repository.** Tree-sitter reads imports, re-exports, exports, and direct `require("./utils")` calls. Review diagnostics for dynamic, ambiguous, or unresolved imports. Missing connections can make an impact report incomplete.
-2. **Build the graph.** Each edge points from an importing file to its dependency. Impact analysis walks local edges in reverse to find direct and indirect dependents. Cycle detection finds paths that lead back to the original file.
-3. **Index code when needed.** SQLite stores source chunks and supports full-text search through FTS5. Optional embeddings support semantic search. The index reuses unchanged chunks when refreshed.
+## Architecture
 
 ```mermaid
 flowchart LR
     A["JS / TS Repository<br/>(Local or Public GitHub Snapshot)"] --> B["Scanner & Tree-sitter Core<br/>(parse · resolve · assets · cycles)"]
     B --> C["NetworkX DiGraph<br/>& Impact Analyzer"]
-    B --> D["SQLite + FTS5 Index<br/>(SHA-256 incremental cache)"]
-    D --> E["Optional ML Embeddings<br/>(local cache only)"]
-    C --> F["FastAPI Backend<br/>(rate limits · headers · snapshot holds)"]
+    B --> D["SQLite FTS5 Lexical Index<br/>(SHA-256 incremental cache)"]
+    B --> E["Optional Local Embeddings<br/>(separate SQLite index)"]
+    D --> F["FastAPI Backend<br/>(rate limits · quotas · snapshot holds)"]
     E --> F
-    D --> F
-    F --> G["React + React Flow Studio<br/>(Dagre memoized layout)"]
+    C --> F
+    F --> G["React + React Flow Studio<br/>(synced state · lazy Web Worker ONNX)"]
     C --> H["Python SDK & Typer CLI<br/>(JSON / GraphML export)"]
 ```
 
-## Search the codebase and ask questions
+## Run from source or Docker
 
-Consider a question about a sample TypeScript shop. **Where does checkout validate the token?** The handler passes the request to a checkout service, which imports helpers from `src/auth/token.ts`. Following imports helps you find the authentication code even when the handler contains very little detail.
+### Source checkout (Python 3.12+ and Node.js 22+)
 
-- **Search** combines keyword matches and code embeddings. It can return source excerpts without calling a language model.
-- **GraphRAG** follows resolved local imports from the search results to bring in related files, such as the checkout service and token helpers.
-- **Ask** uses retrieval-augmented generation (RAG). A configured language model receives selected excerpts and answers with file and line references. ImportTrail checks the citation IDs against those excerpts. Review the cited code to confirm the answer.
-
-![Search results linking the request handler, token helpers, checkout service and subtotal calculation](docs/images/studio-chat.png)
-
-*This example shows retrieved evidence from five sample TypeScript files. No AI answer was generated.*
-
-### Privacy and model setup
-
-Install the optional ML dependencies described below, choose a cached embedding model, then select **Index repository** in **AI chat** before searching. For generated answers, configure a local provider such as Ollama or opt in to a remote provider. Sending source excerpts to a remote provider requires consent for each question. Review the [retrieval guide](docs/rag.md) and [provider settings](docs/provider-env.md) before sharing code.
-
-## Find related code
-
-Core analysis, impact tracing, cycle detection, and syntax metrics work without a model. For semantic search, similarity comparisons, and clustering, install the optional ML dependencies in the same environment as Studio.
-
-```bash
-pip install "importtrail[ml]"
+```powershell
+py -3.12 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -e ".[dev]"
+.\.venv\Scripts\python.exe -m importtrail.api.serve
 ```
 
-If you are developing from a source checkout, use the following command from the repository root instead.
+In a second terminal:
 
-```bash
-python -m pip install -e ".[dev,ml]"
+```powershell
+cd frontend
+npm ci
+npm run dev
 ```
 
-In **ML insights**, choose a model and revision already in your local cache, then select **Index code**. Studio does not download model weights. See the [ML guide](docs/ml.md) for setup.
+Open [http://127.0.0.1:5173](http://127.0.0.1:5173) (Vite proxies `/api` to `127.0.0.1:8000`).
 
-### Compare similar implementations
+### Docker (hosted mode by default)
 
-In a sample shop, `calculateInvoiceTotal` and `calculateSubtotal` both multiply item quantities by unit prices. Their similarity score of `0.887` makes them worth comparing. Check edge cases before merging them. Clustering can also group related code for a broader review.
+```bash
+docker compose up --build
+```
 
-![Side-by-side TypeScript implementations of calculateInvoiceTotal and calculateSubtotal with a cosine score of 0.887](docs/images/studio-ml-similar.png)
+Runs as a non-root user with a read-only root filesystem, health checks, and persistent cache volume. Verified under a **512 MiB** limit: `50.7 MiB` idle, `61.9 MiB` under concurrent multi-session indexing and ML lexical load. See [docs/deployment.md](docs/deployment.md).
 
-### Spot unusually large or complex code
+## Local vs. hosted feature availability
 
-The **Anomalies** tab flags code that crosses thresholds for metrics such as line count and branch count. Use these hints to prioritize a review. A long function can still be correct.
-
-![Offline syntax metrics listing branch and line counts with links to source locations](docs/images/studio-ml-anomalies.png)
-
-### Search by intent
-
-Try `calculate order subtotal with discount` when you do not know the function name. The sample shop returns ranked snippets with paths and line numbers. The first result calculates a total, so inspect the discount helpers too.
-
-![Ranked matches for a subtotal and discount query in a five-file TypeScript shop](docs/images/studio-ml-search.png)
-
-## Local vs. Hosted Mode
-
-Use local mode only on a trusted machine. Hosted mode isolates each session’s public GitHub snapshots and blocks arbitrary filesystem paths. The API also applies request size limits, security headers and in-process rate limits. Keep provider keys in backend environment variables.
-
-| Capability | Local Mode (`IMPORTTRAIL_HOSTED=0` / unset) | Hosted Mode (`IMPORTTRAIL_HOSTED=1`) |
+| Feature | Local (`IMPORTTRAIL_HOSTED=0` / unset) | Hosted (`IMPORTTRAIL_HOSTED=1`) |
 | --- | :---: | :---: |
 | Public GitHub snapshot analysis | Yes | Yes |
 | Local filesystem path analysis | Yes | Blocked (`HTTP 403`) |
-| Analysis file/byte budgets | Unlimited by default (configurable) | Enforced (`1000` files / `32 MB` default) |
-| ML & RAG indexing budgets | Enforced on API routes (`300` files / `8 MB` / `1,200` chunks) | Enforced |
+| Keyword search (FTS5 · BM25) | Yes | Yes |
+| TF-IDF similar code & clustering | Yes | Yes |
+| Syntax anomaly metrics | Yes | Yes |
+| Browser-local semantic search (`~28 MB`) | Yes (opt-in) | Yes (opt-in) |
+| Server-side Python ML (`importtrail[ml]`) | Yes (local cache only) | Not installed (512 MB tier) |
+| Ollama local AI chat | Yes (when running locally) | Local setup required |
+| Hosted AI chat (Gemini/Groq/OpenAI/OpenRouter) | Optional (with consent) | When server allowlist configured (with consent) |
 | Session cookie `Secure` flag | Off (loopback HTTP) | On (HTTPS) |
-| Remote AI source sharing | Explicit per-question consent | Explicit per-question consent |
 
----
+## Privacy, resource limits & known limitations
+
+- **No code execution:** Static analysis uses Tree-sitter only; imported repository code is never executed.
+- **Browser semantic privacy:** Source code and embeddings stay in browser memory inside a Web Worker and are never sent to an external embedding provider.
+- **Remote AI consent:** Excerpts (up to 6 chunks, capped by server limits) are sent to a remote LLM **only** when the user explicitly consents for that specific question.
+- **Hosted budgets:** Analysis defaults to `1,000` files / `32 MB`; lexical/ML/RAG APIs enforce `300` files, `256 KB`/source file, `8 MB` total source, `1,200` chunks, `300` chunks for similarity/clustering/browser export, and `400,000` chars max browser chunk payload.
+- **Known limitations:**
+  - Lexical TF-IDF similarity/clustering measures token overlap, not semantic equivalence (silhouette on `frontend/src` is `0.107`).
+  - Browser semantic search requires outbound access to Hugging Face and jsDelivr on first load (falls back to keyword search when offline or blocked).
+  - Hosted deployments enforce `IMPORTTRAIL_WORKERS=1` for in-memory sessions, snapshot holds, quotas, and rate limiting.
+  - Dynamic/computed imports can leave gaps in file-level impact reports; always review diagnostics.
+  - Prompt-injection defenses (framing, sanitization, citation verification, secret redaction) are defense-in-depth, not a guarantee.
 
 ## Retrieval benchmark
 
@@ -212,53 +189,21 @@ From one local Windows run ([docs/evaluation-milestone7.md](docs/evaluation-mile
 | Hybrid | 0.9167 | 1.0000 | 1.0000 | 28.954 | 32.412 |
 | GraphRAG | 0.9167 | 1.0000 | 1.0000 | 37.769 | 40.045 |
 
-**Limitations:** This is a small, simple fixture whose wording closely matches the queries. It does not predict performance on unfamiliar repositories. GraphRAG did not improve retrieval over Hybrid on this fixture and added ~9 ms median latency. Live LLM answer accuracy was not measured.
-
-Run the frontend graph layout benchmark from the repository root.
-
-```bash
-cd frontend
-npm run bench
-```
-
----
+*Small fixture limitation: do not generalize these numbers to unfamiliar repositories; live LLM answer accuracy was not measured.*
 
 ## Documentation
 
 | Guide | Contents |
 | --- | --- |
+| [docs/releases/0.6.2.md](docs/releases/0.6.2.md) | 0.6.2 changelog and known limitations |
 | [docs/sdk.md](docs/sdk.md) | Typed Python SDK reference & examples |
 | [docs/cli.md](docs/cli.md) | CLI commands, formats, and exit codes |
 | [docs/github.md](docs/github.md) | Public GitHub snapshot security model & limits |
-| [docs/ml.md](docs/ml.md) | Optional ML extra, embeddings, similarity, clustering, anomalies |
+| [docs/ml.md](docs/ml.md) | Hosted TF-IDF, browser semantic search, and optional local ML |
 | [docs/rag.md](docs/rag.md) | Incremental SQLite indexing, retrieval, and cited Q&A |
 | [docs/provider-env.md](docs/provider-env.md) | Configuring optional local/remote LLM provider keys |
 | [docs/deployment.md](docs/deployment.md) | Docker setup, environment variables, security notes |
 | [docs/evaluation-milestone7.md](docs/evaluation-milestone7.md) | Benchmark methodology, raw metrics, and limitations |
-
----
-
-## Roadmap
-
-- Shared external store/locking for multi-worker hosted deployments (Redis / distributed rate limits)
-- Expanded TypeScript path-alias (`tsconfig.json`) resolution
-- Deeper multi-repository evaluation benchmark suite
-
----
-
-## Verification
-
-Run these checks from the repository root in PowerShell. Install the test and build dependencies in the development environment first.
-
-```powershell
-.\.venv\Scripts\python.exe -m pip install "setuptools>=77" wheel "scikit-learn>=1.5,<2"
-.\.venv\Scripts\python.exe -m pytest --basetemp=.pytest_cache/tmp
-.\.venv\Scripts\python.exe -m build --no-isolation
-cd frontend
-npm test
-npm run typecheck
-npm run build
-```
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) and [SECURITY.md](SECURITY.md) for guidelines.
 

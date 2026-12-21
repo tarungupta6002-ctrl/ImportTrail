@@ -29,8 +29,8 @@ PyPI API tokens are stored in the repository.
 ## Pre-Release Checklist
 
 1. Ensure `pyproject.toml`, `frontend/package.json`, and `README.pypi.md` image/doc URLs
-   match the release version (for example, `0.6.1` and tag `v0.6.1`).
-2. Create and push the matching Git tag (for example, `v0.6.1`) **before** publishing to
+   match the release version (for example, `0.6.2` and tag `v0.6.2`).
+2. Create and push the matching Git tag (for example, `v0.6.2`) **before** publishing to
    PyPI so tag-pinned screenshot and documentation URLs in `README.pypi.md` resolve.
 3. Confirm CI passes on the commit being tagged.
 
@@ -77,7 +77,7 @@ pip install "tree-sitter>=0.25,<0.28" "tree-sitter-javascript>=0.25,<0.26" \
   "uvicorn>=0.30,<1" "typer>=0.15,<1" "rich>=13,<16"
 
 pip install --index-url https://test.pypi.org/simple/ \
-  --no-deps --only-binary=:all: "importtrail==0.6.1"
+  --no-deps --only-binary=:all: "importtrail==0.6.2"
 
 importtrail-cli serve
 ```

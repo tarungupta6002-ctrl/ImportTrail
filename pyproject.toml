@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "importtrail"
-version = "0.6.1"
+version = "0.6.2"
 description = "Local-first JavaScript and TypeScript dependency graph, static change-impact, and evidence-grounded code search SDK, CLI, and Studio"
 readme = "README.pypi.md"
 requires-python = ">=3.12"
@@ -54,7 +54,7 @@ Homepage = "https://github.com/tarungupta6002-ctrl/ImportTrail"
 Repository = "https://github.com/tarungupta6002-ctrl/ImportTrail"
 Documentation = "https://github.com/tarungupta6002-ctrl/ImportTrail#documentation"
 Issues = "https://github.com/tarungupta6002-ctrl/ImportTrail/issues"
-Changelog = "https://github.com/tarungupta6002-ctrl/ImportTrail/blob/v0.6.1/docs/releases/0.6.1.md"
+Changelog = "https://github.com/tarungupta6002-ctrl/ImportTrail/blob/v0.6.2/docs/releases/0.6.2.md"
 
 [project.scripts]
 importtrail = "importtrail.cli:main"

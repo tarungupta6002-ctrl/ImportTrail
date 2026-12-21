@@ -2,7 +2,7 @@
 
 ## Supported Version
 
-ImportTrail is currently at version **`0.6.1`** (release preparation on `main`; `0.6.0` was uploaded to TestPyPI only). Security fixes are applied to the `main` branch and released in the latest `0.6.x` version.
+ImportTrail is currently at version **`0.6.2`** (release preparation on `main`; `0.6.1` is published on PyPI and `0.6.0` was uploaded to TestPyPI only). Security fixes are applied to the `main` branch and released in the latest `0.6.x` version.
 
 ## Reporting a Vulnerability
 
