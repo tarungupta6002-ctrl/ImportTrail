@@ -1,8 +1,8 @@
 /** Repository-scoped search and cited codebase conversation. */
 import { useEffect, useRef, useState } from 'react';
-import { lexicalIndex, lexicalSearch, lexicalStatus, providerDetails, providerStatus,
-  ragAsk, ragIndex, ragSearch, ragStatus } from '../api/client';
-import type { AnswerResponse, ChatProvider, ChatTurn, GitHubSnapshot, IndexStatus,
+import { lexicalAsk, lexicalChatConfig, lexicalIndex, lexicalSearch, lexicalStatus,
+  providerDetails, providerStatus, ragAsk, ragIndex, ragSearch, ragStatus } from '../api/client';
+import type { AnswerResponse, ChatConfig, ChatProvider, ChatTurn, GitHubSnapshot, IndexStatus,
   LexicalSearchResponse, LexicalStatus,
   ProviderDetail, ProviderAvailabilityState, SearchResponse } from '../api/types';
 import { githubSource } from '../api/client';
@@ -88,11 +88,13 @@ export function CodebaseChat({ root, sourceFiles, onSelectFile, github, serverMo
   const modeChosen = useRef(false);
   const [status, setStatus] = useState<IndexStatus | null>(null);
   const [lexStatus, setLexStatus] = useState<LexicalStatus | null>(null);
+  const [chatConfig, setChatConfig] = useState<ChatConfig | null>(null);
   const [providers, setProviders] = useState<Record<ChatProvider, ProviderDetail> | null>(null);
   const [provider, setProvider] = useState<ChatProvider>('ollama');
   const [model, setModel] = useState('');
   const [consent, setConsent] = useState(false);
   const [question, setQuestion] = useState('');
+  const [lastFailedQuestion, setLastFailedQuestion] = useState<string | null>(null);
   const [history, setHistory] = useState<ChatTurn[]>([]);
   const [answers, setAnswers] = useState<AnswerResponse[]>([]);
   const [search, setSearch] = useState<SearchResponse | null>(null);
@@ -110,16 +112,39 @@ export function CodebaseChat({ root, sourceFiles, onSelectFile, github, serverMo
     const lexRequest = ++lexStatusRequest.current;
     setStatus(null); setLexStatus(null); setProviders(null); setError(null);
     setSearch(null); setLexSearch(null); setAnswers([]); setHistory([]);
+    setLastFailedQuestion(null); setConsent(false);
     void lexicalStatus(root).then((nextLex) => {
       if (active && lexRequest === lexStatusRequest.current) setLexStatus(nextLex);
     }).catch(() => {
       // Keep semantic/provider UI usable if lexical status fails transiently.
     });
+    if (typeof lexicalChatConfig === 'function') {
+      void lexicalChatConfig().then((cfg) => {
+        if (!active) return;
+        setChatConfig(cfg);
+        const firstUsable = cfg.providers.find(
+          (item) => item.state === 'available' || item.state === 'configured',
+        );
+        if (firstUsable) {
+          setProvider((current) => {
+            const match = cfg.providers.find((item) => item.id === current);
+            return match && (match.state === 'available' || match.state === 'configured')
+              ? current : firstUsable.id;
+          });
+          if (firstUsable.models.length > 0) {
+            setModel((current) => (current && firstUsable.models.includes(current))
+              ? current : firstUsable.models[0]);
+          }
+        }
+      }).catch(() => {
+        // Leave chat config null if endpoint is unavailable; keyword search still works.
+      });
+    }
     void ragStatus(root).then((nextStatus) => {
       if (active && request === statusRequest.current) {
         setStatus(nextStatus);
         if (!modeChosen.current) {
-          setSearchMode(nextStatus.model_ready === false ? 'keyword' : 'semantic');
+          setSearchMode(hosted || nextStatus.model_ready === false ? 'keyword' : 'semantic');
         }
       }
     }).catch((cause: unknown) => {
@@ -141,11 +166,13 @@ export function CodebaseChat({ root, sourceFiles, onSelectFile, github, serverMo
     void loadProviders.then((nextProviders) => {
       if (!active) return;
       setProviders(nextProviders);
-      setProvider((current) => {
-        if (isProviderSelectable(nextProviders[current])) return current;
-        const fallback = ALL_PROVIDERS.find((item) => isProviderSelectable(nextProviders[item]));
-        return fallback ?? current;
-      });
+      if (!hosted) {
+        setProvider((current) => {
+          if (isProviderSelectable(nextProviders[current])) return current;
+          const fallback = ALL_PROVIDERS.find((item) => isProviderSelectable(nextProviders[item]));
+          return fallback ?? current;
+        });
+      }
     }).catch((cause: unknown) => {
       if (active) setError(cause instanceof Error ? cause.message : 'Provider status unavailable.');
     });
@@ -160,7 +187,16 @@ export function CodebaseChat({ root, sourceFiles, onSelectFile, github, serverMo
   const indexUsable = isKeyword ? lexicalIndexUsable : semanticIndexUsable;
   const canIndex = isKeyword ? lexicalReady : Boolean(status && modelReady);
   const selectedDetail = providers?.[provider];
-  const providerUsable = providers ? isProviderSelectable(selectedDetail) : false;
+  const configProvider = chatConfig?.providers.find((item) => item.id === provider);
+  const allowlistedModels = configProvider?.models ?? [];
+  const mustPickAllowlisted = Boolean(isKeyword && hosted && chatConfig);
+  const providerUsable = isKeyword && chatConfig
+    ? Boolean(chatConfig.enabled && configProvider &&
+        (configProvider.state === 'available' || configProvider.state === 'configured'))
+    : (providers ? isProviderSelectable(selectedDetail) : false);
+  const maxContextChars = chatConfig?.limits.max_context_chars ?? (hosted ? 8000 : 12000);
+  const maxHistoryTurns = chatConfig?.limits.max_history_turns ?? (hosted ? 6 : 20);
+  const maxQuestionChars = chatConfig?.limits.max_question_chars ?? 4096;
 
   const indexSummary = (() => {
     if (isKeyword) {
@@ -184,7 +220,7 @@ export function CodebaseChat({ root, sourceFiles, onSelectFile, github, serverMo
       try {
         const nextLex = await lexicalIndex(root);
         if (request === lexStatusRequest.current) setLexStatus(nextLex);
-        setLexSearch(null);
+        setLexSearch(null); setAnswers([]); setHistory([]); setLastFailedQuestion(null);
       } catch (cause) {
         setError(cause instanceof Error ? cause.message : 'Keyword indexing failed.');
         try {
@@ -212,8 +248,8 @@ export function CodebaseChat({ root, sourceFiles, onSelectFile, github, serverMo
     } finally { setBusy(false); }
   }
 
-  async function submit(action: 'search' | 'ask') {
-    const query = question.trim();
+  async function submit(action: 'search' | 'ask', overrideQuery?: string) {
+    const query = (overrideQuery ?? question).trim();
     if (!query) return;
     if (action === 'search' && isKeyword) {
       if (!lexicalIndexUsable) {
@@ -225,6 +261,40 @@ export function CodebaseChat({ root, sourceFiles, onSelectFile, github, serverMo
       } catch (cause) {
         setError(cause instanceof Error ? cause.message : 'Keyword search failed.');
       } finally { setBusy(false); }
+      return;
+    }
+    if (action === 'ask' && isKeyword) {
+      if (!lexicalIndexUsable) {
+        setError('No usable keyword index is available.'); return;
+      }
+      if (!providerUsable) {
+        const stateLabel = configProvider ? STATE_LABEL[configProvider.state] : 'Unavailable';
+        setError(`${provider} is not available (${stateLabel}).`); return;
+      }
+      if (REMOTE.includes(provider) && !consent) {
+        setError('Confirm source sharing before using a remote provider.'); return;
+      }
+      const chosenModel = mustPickAllowlisted ? (allowlistedModels.includes(model) ? model : allowlistedModels[0] ?? '') : model.trim();
+      if (!chosenModel) {
+        setError(mustPickAllowlisted ? 'No allowlisted model is configured for this provider.' : 'Enter a chat model name.'); return;
+      }
+      setBusy(true); setError(null); setLastFailedQuestion(null);
+      try {
+        const boundedHistory = history.slice(-Math.max(0, maxHistoryTurns));
+        const result = await lexicalAsk(root, query, provider, chosenModel, boundedHistory, consent);
+        setAnswers((previous) => [...previous, result]);
+        if (result.status === 'answered' && result.answer.length <= 4096 && maxHistoryTurns > 0) {
+          setHistory((previous) => [...previous, { role: 'user' as const, content: query },
+            { role: 'assistant' as const, content: result.answer }].slice(-maxHistoryTurns));
+        }
+        setQuestion('');
+      } catch (cause) {
+        setLastFailedQuestion(query);
+        setError(cause instanceof Error ? cause.message : 'AI chat request failed.');
+      } finally {
+        if (REMOTE.includes(provider)) setConsent(false);
+        setBusy(false);
+      }
       return;
     }
     if (!semanticIndexUsable) {
@@ -239,7 +309,7 @@ export function CodebaseChat({ root, sourceFiles, onSelectFile, github, serverMo
     if (action === 'ask' && !model.trim()) {
       setError('Enter a chat model name.'); return;
     }
-    setBusy(true); setError(null);
+    setBusy(true); setError(null); setLastFailedQuestion(null);
     try {
       if (action === 'search') {
         setSearch(await ragSearch(root, query));
@@ -253,6 +323,7 @@ export function CodebaseChat({ root, sourceFiles, onSelectFile, github, serverMo
       }
       setQuestion('');
     } catch (cause) {
+      if (action === 'ask') setLastFailedQuestion(query);
       setError(cause instanceof Error ? cause.message : 'Request failed.');
     } finally {
       if (action === 'ask' && REMOTE.includes(provider)) setConsent(false);
@@ -273,9 +344,9 @@ export function CodebaseChat({ root, sourceFiles, onSelectFile, github, serverMo
     <div className="flex flex-wrap items-center justify-between gap-3">
       <div><p className="eyebrow">EVIDENCE WORKSPACE</p><h2 className="text-lg font-semibold">Codebase search and chat</h2>
         <p className="text-sm text-slate-600">{isKeyword
-          ? 'Keyword search uses SQLite FTS5 and BM25 over AST chunks. No embedding model, API key, or AI generation is used.'
+          ? 'Keyword search uses SQLite FTS5 and BM25 without embeddings or API keys. Optional AI answers send only retrieved code excerpts after per-question consent.'
           : hosted
-          ? 'Answers use indexed evidence from this public GitHub snapshot when ML support is enabled on the server.'
+          ? 'Semantic / GraphRAG uses embedding vectors when enabled on the server. Keyword search remains available on the Keyword & AI chat tab.'
           : 'Answers use indexed source evidence from this repository.'}</p></div>
       <button type="button" onClick={() => void refreshIndex()} disabled={busy || !canIndex}
         className="button button-secondary">
@@ -295,15 +366,18 @@ export function CodebaseChat({ root, sourceFiles, onSelectFile, github, serverMo
       {(isKeyword ? lexStatus?.configuration_stale : status?.configuration_stale) && ' · Model or parser changed; refresh the index.'}
       {!isKeyword && status?.availability_reason && ` · ${status.availability_reason}`}
     </p>}
-    {!isKeyword && <>
     <div className="grid gap-3 sm:grid-cols-3">
       <label className="text-sm">Provider
         <select aria-label="Provider" value={provider} onChange={(event) => {
-          setProvider(event.target.value as ChatProvider); setConsent(false);
+          const next = event.target.value as ChatProvider;
+          setProvider(next); setConsent(false);
+          const nextCfg = chatConfig?.providers.find((item) => item.id === next);
+          if (nextCfg && nextCfg.models.length > 0) setModel(nextCfg.models[0]);
         }} className="input mt-1 w-full">
           {ALL_PROVIDERS.map((item) => {
-            const detail = providers?.[item];
-            const disabled = Boolean(providers && !isProviderSelectable(detail));
+            const cfgItem = isKeyword ? chatConfig?.providers.find((entry) => entry.id === item) : undefined;
+            const detail = cfgItem ? { state: cfgItem.state } : providers?.[item];
+            const disabled = Boolean(detail && detail.state !== 'available' && detail.state !== 'configured');
             const label = detail
               ? STATE_LABEL[detail.state]
               : (item === 'ollama' ? (hosted ? 'Local setup required' : 'Checking…') : 'Checking…');
@@ -311,35 +385,48 @@ export function CodebaseChat({ root, sourceFiles, onSelectFile, github, serverMo
           })}</select>
       </label>
       <label className="text-sm sm:col-span-2">Chat model
-        <input aria-label="Chat model" value={model} disabled={!providerUsable && Boolean(providers)}
-          onChange={(event) => setModel(event.target.value)}
-          placeholder="Model available in the selected service" className="input mt-1 w-full" /></label>
+        {mustPickAllowlisted && allowlistedModels.length > 0 ? (
+          <select aria-label="Chat model" value={allowlistedModels.includes(model) ? model : allowlistedModels[0]}
+            disabled={!providerUsable} onChange={(event) => setModel(event.target.value)}
+            className="input mt-1 w-full">
+            {allowlistedModels.map((entry) => <option key={entry} value={entry}>{entry}</option>)}
+          </select>
+        ) : (
+          <input aria-label="Chat model" value={model} disabled={(!providerUsable && Boolean(providers || chatConfig)) || mustPickAllowlisted}
+            onChange={(event) => setModel(event.target.value)}
+            placeholder={mustPickAllowlisted ? 'Server allowlist required' : 'Model available in the selected service'}
+            className="input mt-1 w-full" />
+        )}</label>
     </div>
-    {providers && !providerUsable && <p className="text-sm text-amber-700" role="status">
+    {(isKeyword ? Boolean(chatConfig) : Boolean(providers)) && !providerUsable && <p className="text-sm text-amber-700" role="status">
       {hosted
-        ? 'No chat provider is currently available on this hosted server.'
+        ? 'No hosted AI chat provider and model allowlist are currently configured. Keyword search works without API keys.'
         : 'Selected provider is unavailable. Start Ollama locally or configure a provider API key.'}
     </p>}
     {REMOTE.includes(provider) && <label className="flex gap-2 text-sm">
       <input type="checkbox" checked={consent} onChange={(event) => setConsent(event.target.checked)} />
-      I consent to send retrieved source code to {provider} for this question.
+      I consent to send up to 6 retrieved code excerpts (up to {maxContextChars} chars) from this repository to {provider} for this question.
     </label>}
-    </>}
-    <form onSubmit={(event) => { event.preventDefault(); void submit(isKeyword ? 'search' : 'ask'); }} className="flex flex-wrap gap-2">
-      <input aria-label="Codebase question" value={question} maxLength={4096} disabled={busy || !indexUsable}
+    <form onSubmit={(event) => { event.preventDefault(); void submit('ask'); }} className="flex flex-wrap gap-2">
+      <input aria-label="Codebase question" value={question} maxLength={maxQuestionChars} disabled={busy || !indexUsable}
         onChange={(event) => setQuestion(event.target.value)}
-        placeholder={isKeyword ? 'Search identifiers or keywords (e.g., serverHealth)' : 'Ask about this codebase'}
+        placeholder={isKeyword ? 'Search keywords or ask a question (e.g., How is change impact calculated?)' : 'Ask about this codebase'}
         className="input min-w-0 flex-1" />
       <button type="button" onClick={() => void submit('search')}
         disabled={busy || !indexUsable} className="button button-secondary">Search</button>
-      {!isKeyword && <button type="submit" disabled={busy || !semanticIndexUsable || (Boolean(providers) && !providerUsable)}
-        className="button button-primary">Ask</button>}
+      {(!isKeyword || Boolean(chatConfig)) && <button type="submit"
+        disabled={busy || !indexUsable || ((isKeyword ? Boolean(chatConfig) : Boolean(providers)) && !providerUsable)}
+        className="button button-primary">{isKeyword ? 'Ask AI' : 'Ask'}</button>}
       <button type="button" disabled={busy}
-        onClick={() => { setAnswers([]); setHistory([]); setSearch(null); setLexSearch(null); setQuestion(''); }}
-        className="button button-ghost">{isKeyword ? 'Clear results' : 'Reset conversation'}</button>
+        onClick={() => { setAnswers([]); setHistory([]); setSearch(null); setLexSearch(null); setQuestion(''); setLastFailedQuestion(null); }}
+        className="button button-ghost">{isKeyword ? 'Reset chat & results' : 'Reset conversation'}</button>
     </form>
     {busy && <p role="status">Working with the repository index…</p>}
-    {error && <p role="alert" className="text-red-700">{error}</p>}
+    {error && <div role="alert" className="text-red-700 flex flex-wrap items-center gap-2">
+      <span>{error}</span>
+      {lastFailedQuestion && !busy && <button type="button" className="button button-secondary"
+        onClick={() => void submit('ask', lastFailedQuestion)}>Retry question</button>}
+    </div>}
     {isKeyword && lexSearch && <div className="chat-results">
       <h3 className="font-semibold">Keyword search results <span className="text-sm font-normal text-slate-600">· FTS5 / BM25 (no AI answer)</span></h3>
       {lexSearch.configuration_stale && <p className="text-amber-700">Index configuration changed. Refresh index.</p>}
@@ -370,7 +457,11 @@ export function CodebaseChat({ root, sourceFiles, onSelectFile, github, serverMo
         {group.evidence.map((step, index) => <p key={index} className="text-slate-600">
           {step.dependency_source}:{step.line} → {step.dependency_target} ({step.specifier})</p>)}
       </li>)}</ul></div>}
-    {!isKeyword && answers.map((answer, index) => <article key={index} className="chat-answer text-sm">
+    {answers.map((answer, index) => <article key={index} className="chat-answer text-sm">
+      <p className="text-xs uppercase tracking-wide text-slate-500">
+        {answer.retrieval === 'lexical' ? 'AI answer · grounded on keyword search (FTS5 · BM25)' : `AI answer · ${answer.retrieval}`}
+        {' · '}{answer.provider}{answer.model ? `/${answer.model}` : ''}
+      </p>
       <p className="chat-question">{answer.question}</p><p className="chat-response whitespace-pre-wrap">{answer.answer}</p>
       {answer.message && <p className="text-amber-700">{answer.message}</p>}
       {answer.stale_files.length > 0 && <p className="text-amber-700">Stale files: {answer.stale_files.join(', ')}</p>}

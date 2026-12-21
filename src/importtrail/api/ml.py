@@ -50,7 +50,8 @@ def _error(error: Exception, *, hosted: bool = False) -> HTTPException:
             if hosted:
                 return HTTPException(
                     status_code=409,
-                    detail="Embedding search and code indexing are not enabled on this hosted server.",
+                    detail=("Semantic embedding search is not enabled on this hosted server. "
+                            "Keyword search (FTS5 · BM25) and syntax anomalies are available."),
                 )
             return HTTPException(status_code=409, detail=str(error))
     return HTTPException(status_code=422, detail=str(error))

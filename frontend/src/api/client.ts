@@ -1,5 +1,5 @@
 /** Fetch real analysis data from the local FastAPI backend. */
-import type { AnalysisResponse, AnswerResponse, ChatProvider, ChatTurn, GitHubSnapshot,
+import type { AnalysisResponse, AnswerResponse, ChatConfig, ChatProvider, ChatTurn, GitHubSnapshot,
   LexicalSearchResponse, LexicalStatus,
   MLAnomalyResult, MLClusterResult, MLSearchResult, MLSimilarResult, MLStatus,
   ImpactResponse, IndexStatus, ProviderDetail, SearchResponse, ServerHealth } from './types';
@@ -80,6 +80,18 @@ export function lexicalIndex(path: string): Promise<LexicalStatus> {
 
 export function lexicalSearch(path: string, query: string, limit = 10): Promise<LexicalSearchResponse> {
   return postJson('/api/lexical/search', { path, query, limit });
+}
+
+export async function lexicalChatConfig(): Promise<ChatConfig> {
+  const response = await fetch('/api/lexical/chat/config');
+  if (!response.ok) throw new Error('Could not load AI chat configuration.');
+  return (await response.json()) as ChatConfig;
+}
+
+export function lexicalAsk(path: string, question: string, provider: ChatProvider, model: string,
+  history: ChatTurn[], consentRemoteSource: boolean, limit = 6): Promise<AnswerResponse> {
+  return postJson('/api/lexical/chat', { path, question, provider, model, history,
+    consent_remote_source: consentRemoteSource, limit });
 }
 
 export function ragStatus(path: string): Promise<IndexStatus> {

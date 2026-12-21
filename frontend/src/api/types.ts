@@ -246,6 +246,33 @@ export interface LexicalSearchResponse {
   missing_embeddings: number;
 }
 
+export interface ChatConfigProvider {
+  id: ChatProvider;
+  state: ProviderAvailabilityState;
+  models: string[];
+  remote: boolean;
+  requires_allowlist: boolean;
+}
+
+export interface ChatConfigLimits {
+  session_daily: number;
+  ip_daily: number;
+  global_daily: number;
+  max_concurrent: number;
+  timeout_seconds: number;
+  max_question_chars: number;
+  max_context_chars: number;
+  max_history_turns: number;
+  max_output_chars: number;
+}
+
+export interface ChatConfig {
+  hosted: boolean;
+  enabled: boolean;
+  providers: ChatConfigProvider[];
+  limits: ChatConfigLimits;
+}
+
 export interface SearchResponse {
   query: string;
   hits: SearchHit[];
@@ -272,7 +299,7 @@ export interface AnswerResponse {
   citations: AnswerCitation[];
   provider: string;
   model: string;
-  retrieval: 'graph' | 'hybrid';
+  retrieval: 'graph' | 'hybrid' | 'lexical';
   evidence_count: number;
   stale_files: string[];
   message: string | null;

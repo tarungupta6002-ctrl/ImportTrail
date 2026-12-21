@@ -14,6 +14,68 @@ from importtrail.rag.storage import SQLiteIndex
 
 RetrievalMode = Literal["lexical", "semantic", "hybrid"]
 _QUERY_TERMS = re.compile(r"\w+", re.UNICODE)
+_CAMEL_BOUNDARY = re.compile(r"([a-z0-9])([A-Z])|([A-Z]+)([A-Z][a-z])")
+_STOP_WORDS = frozenset({
+    "a", "about", "an", "and", "app", "application", "are", "as", "at", "be",
+    "been", "being", "by", "can", "code", "codebase", "could", "did", "do",
+    "does", "done", "file", "files", "find", "for", "from", "get", "got",
+    "had", "has", "have", "how", "implemented", "in", "into", "is", "it",
+    "its", "make", "makes", "me", "not", "of", "on", "or", "our", "repo",
+    "repository", "should", "show", "tell", "that", "the", "these", "this",
+    "those", "to", "us", "used", "using", "was", "we", "were", "what",
+    "when", "where", "which", "who", "why", "will", "with", "work", "works",
+    "would", "you", "your",
+})
+_KIND_BONUS = {"function": 1.35, "method": 1.3, "class": 1.25, "module": 0.9}
+
+
+def _split_identifier(token: str) -> list[str]:
+    """Split camelCase, PascalCase, and snake_case tokens into lowercase words."""
+    spaced = _CAMEL_BOUNDARY.sub(lambda m: f"{m.group(1) or m.group(3)} {m.group(2) or m.group(4)}", token)
+    parts = [part.lower() for part in spaced.replace("_", " ").split() if part]
+    return parts or ([token.lower()] if token else [])
+
+
+def extract_query_terms(query: str) -> tuple[str, ...]:
+    """Extract deduplicated search terms, splitting identifiers and dropping stop words."""
+    raw = _QUERY_TERMS.findall(query)
+    if not raw:
+        return ()
+    ordered: list[str] = []
+    seen: set[str] = set()
+    for token in raw:
+        low = token.lower()
+        if low in _STOP_WORDS:
+            continue
+        if len(low) >= 2 and low not in seen:
+            seen.add(low)
+            ordered.append(token)
+        for part in _split_identifier(token):
+            if part not in _STOP_WORDS and len(part) >= 2 and part not in seen:
+                seen.add(part)
+                ordered.append(part)
+        if len(ordered) >= 32:
+            break
+    if not ordered:
+        # Pure stop-word queries should yield no terms for lexical QA gating.
+        return ()
+    return tuple(ordered[:32])
+
+
+def _chunk_tokens(chunk: Chunk) -> set[str]:
+    tokens: set[str] = set()
+    for raw in _QUERY_TERMS.findall(f"{chunk.name or ''} {chunk.path} {chunk.text}"):
+        tokens.add(raw.lower())
+        tokens.update(_split_identifier(raw))
+    return tokens
+
+
+def _min_lexical_matches(raw_term_count: int) -> int:
+    if raw_term_count <= 1:
+        return 1
+    if raw_term_count <= 3:
+        return min(2, raw_term_count)
+    return max(2, (raw_term_count + 1) // 2)
 
 
 @dataclass(frozen=True, slots=True)
@@ -55,9 +117,10 @@ class RetrievalReport:
                 "missing_embeddings": self.missing_embeddings}
 
 
-def _fts_query(query: str) -> str:
+def _fts_query(query: str, *, terms: tuple[str, ...] | None = None) -> str:
     """Turn user text into literal FTS terms, never into FTS syntax."""
-    return " OR ".join(f'"{term}"' for term in _QUERY_TERMS.findall(query)[:32])
+    selected = terms if terms is not None else tuple(_QUERY_TERMS.findall(query)[:32])
+    return " OR ".join(f'"{term}"' for term in selected[:32])
 
 
 def _cosine(left: list[float], right: tuple[float, ...]) -> float:
@@ -94,7 +157,8 @@ def _fresh_paths(root: Path, files: tuple[FileMetadata, ...]) -> tuple[set[str],
 
 def retrieve(index: SQLiteIndex, query: str, *, mode: RetrievalMode = "hybrid",
              provider: EmbeddingProvider | None = None, limit: int = 10,
-             rrf_k: int = 60) -> RetrievalReport:
+             rrf_k: int = 60, filter_stop_words: bool = False,
+             require_coverage: bool = False) -> RetrievalReport:
     """Search stored chunks; never re-index or embed repository source.
 
     Semantic modes encode only the query with the explicitly supplied provider.
@@ -121,10 +185,65 @@ def retrieve(index: SQLiteIndex, query: str, *, mode: RetrievalMode = "hybrid",
         chunks = {chunk.id: chunk for chunk in index.list_chunks() if chunk.path in valid_paths}
         lexical: list[tuple[str, float]] = []
         if mode in ("lexical", "hybrid"):
-            match = _fts_query(query)
+            terms = extract_query_terms(query) if (filter_stop_words or mode == "lexical") else None
+            match = _fts_query(query, terms=terms)
+            fts_scores: dict[str, float] = {}
             if match:
-                lexical = [(chunk_id, score) for chunk_id, score in index.lexical_matches(match)
-                           if chunk_id in chunks]
+                fts_scores = {
+                    chunk_id: score for chunk_id, score in index.lexical_matches(match)
+                    if chunk_id in chunks
+                }
+            if mode == "lexical" and filter_stop_words:
+                term_set = tuple(dict.fromkeys(t.lower() for t in (terms or ())))
+                # Also match split camelCase/snake_case identifiers for natural questions.
+                if term_set:
+                    # Distinct root concepts (don't double-count "serverHealth" + "server" + "health").
+                    raw_concepts = tuple(dict.fromkeys(
+                        tok.lower() for tok in _QUERY_TERMS.findall(query)
+                        if tok.lower() not in _STOP_WORDS and len(tok) >= 2
+                    ))
+                    concept_groups = [
+                        {tok, *_split_identifier(tok)} - _STOP_WORDS
+                        for tok in raw_concepts
+                    ] or [{t} for t in term_set]
+                    min_needed = _min_lexical_matches(len(concept_groups)) if require_coverage else 1
+                    ranked: list[tuple[str, float]] = []
+                    for chunk_id, chunk in chunks.items():
+                        toks = _chunk_tokens(chunk)
+                        matched_concepts = sum(1 for group in concept_groups if group & toks)
+                        if matched_concepts < min_needed:
+                            continue
+                        name_toks = (
+                            {chunk.name.lower(), *_split_identifier(chunk.name)}
+                            if chunk.name else set()
+                        )
+                        name_hits = sum(1 for group in concept_groups if group & name_toks)
+                        coverage = matched_concepts / len(concept_groups)
+                        bm25_val = max(0.0, fts_scores.get(chunk_id, 0.0))
+                        kind_mult = _KIND_BONUS.get(chunk.kind, 1.0)
+                        if chunk.kind == "module" and len(chunk.text) > 1500:
+                            kind_mult *= 0.65
+                        elif len(chunk.text) > 4000:
+                            # Prefer focused functions/classes over huge component bodies.
+                            kind_mult *= 0.6
+                        # Prefer direct file source over test files when otherwise similar.
+                        lower_path = chunk.path.lower()
+                        is_test = (
+                            ".test." in lower_path or ".spec." in lower_path
+                            or lower_path.startswith("tests/") or "/tests/" in lower_path
+                        )
+                        test_mult = 0.72 if is_test else 1.0
+                        combined = (
+                            (bm25_val + 2.0 * coverage + 1.5 * name_hits + 0.5 * matched_concepts)
+                            * kind_mult
+                            * test_mult
+                        )
+                        if combined > 0:
+                            ranked.append((chunk_id, combined))
+                    ranked.sort(key=lambda item: (-item[1], item[0]))
+                    lexical = ranked
+            elif fts_scores:
+                lexical = sorted(fts_scores.items(), key=lambda item: (-item[1], item[0]))
         semantic: list[tuple[str, float]] = []
         missing = 0
         vectors: dict[str, tuple[float, ...]] = {}

@@ -172,19 +172,30 @@ class LexicalSearchRequest(LexicalRepositoryRequest):
     limit: int = Field(default=10, ge=1, le=30)
 
 
+class ChatTurnData(BaseModel):
+    """One conversation turn scoped by the caller to a repository."""
+
+    role: Literal["user", "assistant"]
+    content: str = Field(min_length=1, max_length=4096)
+
+
+class LexicalChatRequest(LexicalRepositoryRequest):
+    """Ask an evidence-grounded question over the lexical FTS5/BM25 index."""
+
+    question: str = Field(min_length=1, max_length=4096)
+    provider: Literal["ollama", "gemini", "openai", "groq", "openrouter"]
+    model: str = Field(min_length=1, max_length=200)
+    consent_remote_source: bool = False
+    limit: int = Field(default=6, ge=1, le=12)
+    history: list[ChatTurnData] = Field(default_factory=list, max_length=20)
+
+
 class RAGSearchRequest(RAGRepositoryRequest):
     """Search one indexed repository."""
 
     query: str = Field(min_length=1)
     graph: bool = False
     limit: int = Field(default=10, ge=1, le=50)
-
-
-class ChatTurnData(BaseModel):
-    """One conversation turn scoped by the caller to a repository."""
-
-    role: Literal["user", "assistant"]
-    content: str = Field(min_length=1, max_length=4096)
 
 
 class RAGChatRequest(RAGRepositoryRequest):

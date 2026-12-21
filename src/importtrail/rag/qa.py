@@ -1,5 +1,6 @@
 """Evidence-grounded codebase answers over local retrieval and explicit LLMs."""
 
+from collections.abc import Callable
 from dataclasses import dataclass
 import json
 import os
@@ -86,7 +87,7 @@ class AnswerReport:
     citations: tuple[AnswerCitation, ...]
     provider: str
     model: str
-    retrieval: Literal["hybrid", "graph"]
+    retrieval: Literal["hybrid", "graph", "lexical"]
     evidence_count: int
     stale_files: tuple[str, ...]
     message: str | None = None
@@ -142,11 +143,30 @@ def _validated_answer(raw: str, available: dict[str, AnswerCitation]) -> tuple[s
     return rendered, ordered
 
 
+def _dedupe_overlapping(
+    candidates: tuple[tuple[Any, str, tuple[GraphStep, ...], tuple[str, ...]], ...]
+) -> list[tuple[Any, str, tuple[GraphStep, ...], tuple[str, ...]]]:
+    """Keep focused, non-overlapping spans per file while preserving rank order."""
+    kept: list[tuple[Any, str, tuple[GraphStep, ...], tuple[str, ...]]] = []
+    for item in candidates:
+        chunk = item[0]
+        overlaps = any(
+            existing[0].path == chunk.path
+            and not (chunk.end_line < existing[0].start_line or chunk.start_line > existing[0].end_line)
+            for existing in kept
+        )
+        if not overlaps:
+            kept.append(item)
+    return kept
+
+
 def ask_codebase(
-        index: SQLiteIndex, question: str, embedding_provider: EmbeddingProvider,
-        llm_provider: LLMProvider, *, retrieval: Literal["hybrid", "graph"] = "graph",
+        index: SQLiteIndex, question: str, embedding_provider: EmbeddingProvider | None,
+        llm_provider: LLMProvider, *, retrieval: Literal["hybrid", "graph", "lexical"] = "graph",
         history: tuple[ConversationTurn, ...] = (), consent_remote_source: bool = False,
         limit: int = 6, max_context_chars: int = 12_000,
+        max_output_chars: int | None = None,
+        before_generate: Callable[[], None] | None = None,
         direction: TraversalDirection = "both", max_hops: int = 2,
         seed_limit: int = 5, context_limit: int = 20, file_limit: int = 50) -> AnswerReport:
     """Retrieve local evidence and request a cited answer from an explicit LLM.
@@ -156,8 +176,10 @@ def ask_codebase(
     """
     if not question.strip() or len(question) > 4096:
         raise ValueError("Question must be nonempty and at most 4096 characters")
-    if retrieval not in ("hybrid", "graph") or limit < 1 or max_context_chars < 1:
+    if retrieval not in ("hybrid", "graph", "lexical") or limit < 1 or max_context_chars < 1:
         raise ValueError("Invalid retrieval mode or context limit")
+    if retrieval != "lexical" and embedding_provider is None:
+        raise ValueError("Semantic retrieval requires an embedding provider")
     if len(history) > 20 or any(turn.role not in ("user", "assistant") or
                                 not turn.content.strip() or len(turn.content) > 4096
                                 for turn in history):
@@ -172,7 +194,15 @@ def ask_codebase(
                             llm_provider.model, retrieval, evidence_count, stale_files, safe_message)
 
     try:
-        if retrieval == "graph":
+        if retrieval == "lexical":
+            result = retrieve(index, question, mode="lexical", provider=None,
+                              limit=max(limit * 3, 12), filter_stop_words=True,
+                              require_coverage=True)
+            raw_candidates = tuple((hit.chunk, "lexical_match", (), (hit.chunk.path,))
+                                   for hit in result.hits)
+            candidates = tuple(_dedupe_overlapping(raw_candidates)[:limit])
+        elif retrieval == "graph":
+            assert embedding_provider is not None
             result = retrieve_graph(index, question, embedding_provider, direction=direction,
                                     max_hops=max_hops, seed_limit=seed_limit,
                                     context_limit=context_limit, file_limit=file_limit,
@@ -180,6 +210,7 @@ def ask_codebase(
             candidates = tuple((hit.chunk, hit.reason, hit.evidence,
                                 hit.dependency_path) for hit in result.hits)
         else:
+            assert embedding_provider is not None
             result = retrieve(index, question, provider=embedding_provider, limit=limit)
             candidates = tuple((hit.chunk, "hybrid_seed", (), (hit.chunk.path,))
                                for hit in result.hits)
@@ -194,23 +225,44 @@ def ask_codebase(
     citations: dict[str, AnswerCitation] = {}
     remaining = max_context_chars
     for chunk, reason, steps, path in candidates:
-        if len(chunk.text) > remaining:
-            continue
+        chunk_text = chunk.text
+        start_line = chunk.start_line
+        end_line = chunk.end_line
+        if len(chunk_text) > remaining:
+            if retrieval == "lexical" and remaining >= 400 and len(evidence) < 2:
+                # Keep a bounded line-aligned excerpt so large components remain citable.
+                lines = chunk_text.splitlines(keepends=True)
+                budget = min(remaining, 2400)
+                kept_lines: list[str] = []
+                used_chars = 0
+                for line in lines:
+                    if used_chars + len(line) > budget:
+                        break
+                    kept_lines.append(line)
+                    used_chars += len(line)
+                if not kept_lines:
+                    continue
+                chunk_text = "".join(kept_lines)
+                end_line = start_line + len(kept_lines) - 1
+            else:
+                continue
         identifier = f"E{len(evidence) + 1}"
-        citations[identifier] = AnswerCitation(identifier, chunk.path, chunk.start_line,
-                                               chunk.end_line, chunk.id, reason, steps)
+        citations[identifier] = AnswerCitation(identifier, chunk.path, start_line,
+                                               end_line, chunk.id, reason, steps)
         evidence.append({"id": identifier, "path": _sanitize_prompt_text(chunk.path),
-                         "start_line": chunk.start_line, "end_line": chunk.end_line,
-                         "code": chunk.text, "reason": reason,
+                         "start_line": start_line, "end_line": end_line,
+                         "code": chunk_text, "reason": reason,
                          "dependency_path": [_sanitize_prompt_text(step_path) for step_path in path],
                          "graph_evidence": [step.to_dict() for step in steps]})
-        remaining -= len(chunk.text)
+        remaining -= len(chunk_text)
     if not evidence:
         return report("insufficient_evidence", _INSUFFICIENT,
                       stale_files=result.stale_files, message="Context limit excluded all code chunks")
     if llm_provider.is_remote and not consent_remote_source:
         raise PermissionError("Explicit consent is required before sending repository source to a remote LLM")
 
+    if before_generate is not None:
+        before_generate()
     messages = (LLMMessage("system", _SYSTEM),
                 *(LLMMessage(turn.role, _HISTORY_FRAME + turn.content) for turn in history),
                 LLMMessage("user", json.dumps({"question": question, "evidence": evidence},
@@ -229,5 +281,9 @@ def ask_codebase(
                       stale_files=result.stale_files,
                       message="Provider answer lacked verifiable citations")
     answer, used = validated
+    if max_output_chars is not None and len(answer) > max_output_chars:
+        return report("provider_error", "", evidence_count=len(evidence),
+                      stale_files=result.stale_files,
+                      message="Provider answer exceeded the configured output limit")
     return report("answered", answer, citations=used, evidence_count=len(evidence),
                   stale_files=result.stale_files)

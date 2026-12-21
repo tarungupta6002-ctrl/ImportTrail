@@ -147,8 +147,8 @@ export function MLDashboard({ root, github, serverMode = 'local', onSelectFile }
       {' '}Model downloads are disabled.</p>
     {status && !modelReady && <p className="ml-notice" role="status">
       {hosted
-        ? 'Semantic search, similar code, and clusters are unavailable on this hosted server. Syntax-based Anomalies remain available below.'
-        : 'Model-backed views are disabled until optional ML dependencies and a cached model are ready. Syntax-based Anomalies remain available below.'}
+        ? 'Semantic embedding search, similar code, and clusters are unavailable on this hosted server. Keyword search (FTS5 · BM25) and syntax-based Anomalies remain available.'
+        : 'Model-backed views are disabled until optional ML dependencies and a cached model are ready. Keyword search (FTS5 · BM25) and syntax-based Anomalies remain available.'}
     </p>}
     <div className="ml-tabs" role="tablist" aria-label="ML analysis views">
       {VIEWS.map((item) => <button key={item.id} role="tab" type="button"

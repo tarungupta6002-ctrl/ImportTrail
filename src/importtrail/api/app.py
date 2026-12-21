@@ -18,7 +18,8 @@ from importtrail.api.graph_view import graph_payload
 from importtrail.api.ml import create_ml_router
 from importtrail.api.schemas import (AnalyzeRequest, AnalyzeResponse, GitHubImportRequest,
                                      GitHubRefreshRequest, ImpactRequest,
-                                     ImpactResponse, LexicalRepositoryRequest,
+                                     ImpactResponse, LexicalChatRequest,
+                                     LexicalRepositoryRequest,
                                      LexicalSearchRequest, RAGChatRequest,
                                      RAGRepositoryRequest, RAGSearchRequest)
 from importtrail.api.security import (RequestLimitMiddleware, SecurityHeadersMiddleware,
@@ -27,8 +28,12 @@ from importtrail.github import GitHubError, SnapshotStore
 from importtrail.impact import UnscannedFileError, analyze_impact
 from importtrail.ml.dashboard import (MLBusyError, MLLimitError, index_codebase_once,
                                       lexical_dashboard_index, lexical_dashboard_search)
+from importtrail.rag.hosted_chat import (ChatQuotaError, HostedChatGuard, chat_limits,
+                                         public_chat_config, validate_hosted_chat_choice)
+from importtrail.rag.llm import ollama_available
 from importtrail.rag.qa import ConversationTurn
-from importtrail.rag.service import (answer_codebase, chat_provider, embedding_model,
+from importtrail.rag.service import (answer_codebase, answer_codebase_lexical,
+                                      chat_provider, embedding_model,
                                       index_status, lexical_index_status,
                                       provider_details, provider_status,
                                       search_codebase)
@@ -44,6 +49,7 @@ _DEFAULT_HOSTED_MAX_BYTES = 32_000_000
 
 app = FastAPI(title="ImportTrail", version=_VERSION)
 _rate_limiter = SlidingWindowRateLimiter()
+_chat_guard = HostedChatGuard()
 app.add_middleware(SecurityHeadersMiddleware)
 app.add_middleware(RequestLimitMiddleware, limiter=_rate_limiter)
 _cors_origins = parse_cors_origins()
@@ -226,7 +232,8 @@ def _rag_error(error: Exception) -> HTTPException:
             if _hosted():
                 return HTTPException(
                     status_code=409,
-                    detail="Embedding search and code indexing are not enabled on this hosted server.",
+                    detail=("Semantic embedding search is not enabled on this hosted server. "
+                            "Keyword search (FTS5 · BM25) and syntax anomalies are available."),
                 )
             return HTTPException(status_code=409, detail=str(error))
     return HTTPException(status_code=422, detail=str(error))
@@ -287,6 +294,81 @@ async def lexical_search(request: LexicalSearchRequest, http_request: Request) -
             raise HTTPException(status_code=409, detail=str(error)) from error
         raise HTTPException(status_code=422, detail=str(error)) from error
     except (OSError, RuntimeError) as error:
+        raise _rag_error(error) from error
+
+
+@app.get("/api/lexical/chat/config")
+async def lexical_chat_config() -> dict[str, object]:
+    """Return secret-free provider/model allowlists and chat limits."""
+    def _run() -> dict[str, object]:
+        hosted = _hosted()
+        ollama_ready = False if hosted else ollama_available()
+        return public_chat_config(hosted=hosted, ollama_ready=ollama_ready)
+    return await run_in_threadpool(_run)
+
+
+@app.post("/api/lexical/chat")
+async def lexical_chat(request: LexicalChatRequest, http_request: Request) -> dict[str, object]:
+    """Ask an evidence-grounded question over the lexical FTS5/BM25 index."""
+    try:
+        def _run() -> dict[str, object]:
+            hosted = _hosted()
+            limits = chat_limits(hosted=hosted)
+            if len(request.question) > limits.max_question_chars:
+                raise HTTPException(
+                    status_code=422,
+                    detail=f"Question must be at most {limits.max_question_chars} characters.",
+                )
+            if len(request.history) > limits.max_history_turns:
+                raise HTTPException(
+                    status_code=422,
+                    detail=f"Conversation history supports at most {limits.max_history_turns} turns.",
+                )
+            with _hold_root(request.path, http_request) as root:
+                if hosted:
+                    validate_hosted_chat_choice(request.provider, request.model)
+                status = lexical_index_status(root)
+                if not status["indexed"]:
+                    raise HTTPException(
+                        status_code=409,
+                        detail="Keyword index missing or empty; index this repository first.",
+                    )
+                llm = chat_provider(request.provider, request.model, timeout=limits.timeout_seconds)
+                if llm.is_remote and not request.consent_remote_source:
+                    raise HTTPException(
+                        status_code=403,
+                        detail="Explicit source-sharing consent is required.",
+                    )
+                session_key = _session(http_request)[:16]
+                ip_key = http_request.client.host if http_request.client else "unknown"
+                history = tuple(ConversationTurn(turn.role, turn.content)
+                                for turn in request.history)
+
+                with _chat_guard.concurrency_slot(limits.max_concurrent):
+                    def _consume_quota() -> None:
+                        if hosted:
+                            _chat_guard.check_and_consume(
+                                session_key=session_key, ip_key=ip_key, limits=limits
+                            )
+
+                    report = answer_codebase_lexical(
+                        root,
+                        request.question,
+                        llm,
+                        history=history,
+                        consent_remote_source=request.consent_remote_source,
+                        limit=request.limit,
+                        max_context_chars=limits.max_context_chars,
+                        max_output_chars=limits.max_output_chars,
+                        before_generate=_consume_quota,
+                    )
+                    return report.to_dict()
+        return await run_in_threadpool(_run)
+    except ChatQuotaError as error:
+        raise HTTPException(status_code=error.status_code, detail=str(error)) from error
+    except HTTPException:
+        raise
+    except (OSError, ValueError, RuntimeError, PermissionError) as error:
         raise _rag_error(error) from error
 
 

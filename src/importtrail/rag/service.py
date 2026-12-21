@@ -1,6 +1,6 @@
 """Public repository-scoped entry points shared by the SDK, CLI, and API."""
 
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from pathlib import Path
 import sqlite3
 from typing import Literal
@@ -32,7 +32,8 @@ def _availability(provider: EmbeddingProvider, *, hosted: bool = False) -> dict[
         if ready:
             reason: str | None = None
         elif hosted:
-            reason = "Embedding search and code indexing are not enabled on this hosted server."
+            reason = ("Semantic embedding search is not enabled on this hosted server. "
+                      "Keyword search (FTS5 · BM25) and syntax anomalies are available.")
         elif not extra:
             reason = 'Optional ML dependencies are not installed. Run pip install "importtrail[ml]" locally.'
         else:
@@ -57,15 +58,15 @@ def embedding_model(model: str | None = None, revision: str | None = None) -> Em
                                                 allow_download=False))
 
 
-def chat_provider(name: ProviderName, model: str) -> LLMProvider:
+def chat_provider(name: ProviderName, model: str, *, timeout: float = 60.0) -> LLMProvider:
     """Construct a configured chat adapter without contacting the service."""
     load_local_env()
     if name == "ollama":
-        return OllamaProvider(model)
+        return OllamaProvider(model, timeout=timeout)
     if name == "gemini":
-        return GeminiProvider(model)
+        return GeminiProvider(model, timeout=timeout)
     if name in ("openai", "groq", "openrouter"):
-        return OpenAICompatibleProvider(name, model)
+        return OpenAICompatibleProvider(name, model, timeout=timeout)
     raise ValueError("Unsupported chat provider")
 
 
@@ -194,6 +195,28 @@ def search_codebase_lexical(root: Path | str, query: str, *,
     """Search the separate lexical FTS5/BM25 index without any ML model."""
     with open_lexical_index(root, exclude=exclude, database_path=database_path) as index:
         return retrieve(index, query, mode="lexical", provider=None, limit=limit)
+
+
+def answer_codebase_lexical(root: Path | str, question: str, llm: LLMProvider, *,
+                            history: tuple[ConversationTurn, ...] = (),
+                            consent_remote_source: bool = False,
+                            limit: int = 6, max_context_chars: int = 8_000,
+                            max_output_chars: int | None = 4_000,
+                            before_generate: Callable[[], None] | None = None,
+                            exclude: Iterable[str] = (),
+                            database_path: Path | str | None = None) -> AnswerReport:
+    """Ask over lexical FTS5/BM25 evidence without any embedding model."""
+    with open_lexical_index(root, exclude=exclude, database_path=database_path) as index:
+        return ask_codebase(
+            index, question, None, llm,
+            retrieval="lexical",
+            history=history,
+            consent_remote_source=consent_remote_source,
+            limit=limit,
+            max_context_chars=max_context_chars,
+            max_output_chars=max_output_chars,
+            before_generate=before_generate,
+        )
 
 
 def answer_codebase(root: Path | str, question: str, provider: EmbeddingProvider,

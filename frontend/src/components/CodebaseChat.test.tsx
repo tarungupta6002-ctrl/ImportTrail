@@ -5,6 +5,7 @@ import { CodebaseChat } from './CodebaseChat';
 
 const api = vi.hoisted(() => ({
   lexicalStatus: vi.fn(), lexicalIndex: vi.fn(), lexicalSearch: vi.fn(),
+  lexicalChatConfig: vi.fn(), lexicalAsk: vi.fn(),
   ragStatus: vi.fn(), providerStatus: vi.fn(), providerDetails: vi.fn(), ragIndex: vi.fn(),
   ragSearch: vi.fn(), ragAsk: vi.fn(), githubSource: vi.fn(),
 }));
@@ -29,6 +30,29 @@ beforeEach(() => {
       rank: 1, score: 1 / 61, lexical_rank: 1, lexical_score: 4.25,
       semantic_rank: null, semantic_score: null,
     }],
+  });
+  api.lexicalChatConfig.mockResolvedValue({
+    hosted: false, enabled: true,
+    providers: [
+      { id: 'ollama', state: 'available', models: [], remote: false, requires_allowlist: false },
+      { id: 'gemini', state: 'not_configured', models: [], remote: true, requires_allowlist: false },
+      { id: 'openai', state: 'configured', models: [], remote: true, requires_allowlist: false },
+      { id: 'groq', state: 'not_configured', models: [], remote: true, requires_allowlist: false },
+      { id: 'openrouter', state: 'not_configured', models: [], remote: true, requires_allowlist: false },
+    ],
+    limits: {
+      session_daily: 0, ip_daily: 0, global_daily: 0, max_concurrent: 16,
+      timeout_seconds: 60, max_question_chars: 4096, max_context_chars: 12000,
+      max_history_turns: 20, max_output_chars: 16000,
+    },
+  });
+  api.lexicalAsk.mockResolvedValue({
+    question: 'How does server health work?', status: 'answered',
+    answer: 'Checks /api/health [src/api/client.ts:L6-L10].',
+    citations: [{ id: 'E1', path: 'src/api/client.ts', start_line: 6, end_line: 10,
+      chunk_id: 'lex-1', reason: 'lexical_match', graph_evidence: [] }],
+    provider: 'gemini', model: 'gemini-2.0-flash', retrieval: 'lexical',
+    evidence_count: 1, stale_files: [], message: null,
   });
   api.ragStatus.mockResolvedValue({ indexed: true, state: 'ready', file_count: 1, chunk_count: 1,
     configuration_stale: false, model: 'fixture', revision: 'r1',
@@ -151,11 +175,26 @@ it('recovers index status after indexing fails', async () => {
 });
 
 it('enables keyword search in hosted mode while keeping semantic and AI chat disabled', async () => {
+  api.lexicalChatConfig.mockResolvedValue({
+    hosted: true, enabled: false,
+    providers: [
+      { id: 'ollama', state: 'local_only', models: [], remote: false, requires_allowlist: false },
+      { id: 'gemini', state: 'not_configured', models: [], remote: true, requires_allowlist: true },
+      { id: 'openai', state: 'not_configured', models: [], remote: true, requires_allowlist: true },
+      { id: 'groq', state: 'not_configured', models: [], remote: true, requires_allowlist: true },
+      { id: 'openrouter', state: 'not_configured', models: [], remote: true, requires_allowlist: true },
+    ],
+    limits: {
+      session_daily: 10, ip_daily: 20, global_daily: 200, max_concurrent: 4,
+      timeout_seconds: 25, max_question_chars: 1000, max_context_chars: 8000,
+      max_history_turns: 6, max_output_chars: 4000,
+    },
+  });
   api.ragStatus.mockResolvedValue({
     indexed: false, state: 'empty', file_count: 0, chunk_count: 0,
     configuration_stale: false, model: 'fixture', revision: 'r1',
     ml_extra_installed: false, model_cached: false, model_ready: false,
-    availability_reason: 'Embedding search and code indexing are not enabled on this hosted server.',
+    availability_reason: 'Semantic embedding search is not enabled on this hosted server. Keyword search (FTS5 · BM25) and syntax anomalies are available.',
   });
   api.providerDetails.mockResolvedValue({
     ollama: { configured: false, available: false, state: 'local_only' },
@@ -171,7 +210,8 @@ it('enables keyword search in hosted mode while keeping semantic and AI chat dis
   expect(await screen.findByText(/No keyword index yet/)).toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'Index repository' })).toBeEnabled();
   expect(screen.getByRole('button', { name: 'Search' })).toBeDisabled();
-  expect(screen.queryByRole('button', { name: 'Ask' })).not.toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Ask AI' })).toBeDisabled();
+  expect(screen.getByText(/Keyword search works without API keys/)).toBeInTheDocument();
 
   // Index and search using FTS5/BM25 keyword mode without any ML model or API key.
   await user.click(screen.getByRole('button', { name: 'Index repository' }));
@@ -192,13 +232,72 @@ it('enables keyword search in hosted mode while keeping semantic and AI chat dis
   // Semantic / AI chat tab stays accurately gated on ML and provider availability.
   await user.click(screen.getByRole('tab', { name: /Semantic \/ AI chat/i }));
   expect(await screen.findByText(/Index is empty/)).toBeInTheDocument();
-  expect(screen.getByText(/not enabled on this hosted server/)).toBeInTheDocument();
-  expect(screen.getByText(/No chat provider is currently available/)).toBeInTheDocument();
+  expect(screen.getByText(/Semantic embedding search is not enabled on this hosted server/)).toBeInTheDocument();
+  expect(screen.getByText(/No hosted AI chat provider and model allowlist are currently configured/)).toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'Index repository' })).toBeDisabled();
   expect(screen.getByRole('button', { name: 'Search' })).toBeDisabled();
   expect(screen.getByRole('button', { name: 'Ask' })).toBeDisabled();
   expect(screen.getByRole('option', { name: /ollama.*Local setup required/i })).toBeDisabled();
   expect(screen.getByRole('option', { name: /gemini.*Not configured/i })).toBeDisabled();
+});
+
+it('supports hosted lexical AI chat with allowlisted model, consent, citations, and retry', async () => {
+  api.lexicalStatus.mockResolvedValue({
+    indexed: true, state: 'ready', mode: 'lexical', lexical_ready: true,
+    file_count: 1, chunk_count: 2, configuration_stale: false,
+  });
+  api.lexicalChatConfig.mockResolvedValue({
+    hosted: true, enabled: true,
+    providers: [
+      { id: 'ollama', state: 'local_only', models: [], remote: false, requires_allowlist: false },
+      { id: 'gemini', state: 'configured', models: ['gemini-2.0-flash'], remote: true, requires_allowlist: true },
+      { id: 'openai', state: 'not_configured', models: [], remote: true, requires_allowlist: true },
+      { id: 'groq', state: 'not_configured', models: [], remote: true, requires_allowlist: true },
+      { id: 'openrouter', state: 'not_configured', models: [], remote: true, requires_allowlist: true },
+    ],
+    limits: {
+      session_daily: 10, ip_daily: 20, global_daily: 200, max_concurrent: 4,
+      timeout_seconds: 25, max_question_chars: 1000, max_context_chars: 8000,
+      max_history_turns: 6, max_output_chars: 4000,
+    },
+  });
+  api.lexicalAsk
+    .mockRejectedValueOnce(new Error('Temporary provider error'))
+    .mockResolvedValueOnce({
+      question: 'How does server health work?', status: 'answered',
+      answer: 'Checks /api/health [src/api/client.ts:L6-L10].',
+      citations: [{ id: 'E1', path: 'src/api/client.ts', start_line: 6, end_line: 10,
+        chunk_id: 'lex-1', reason: 'lexical_match', graph_evidence: [] }],
+      provider: 'gemini', model: 'gemini-2.0-flash', retrieval: 'lexical',
+      evidence_count: 1, stale_files: [], message: null,
+    });
+  const user = userEvent.setup();
+  render(<CodebaseChat root="gh:demo" sourceFiles={['src/api/client.ts']} onSelectFile={vi.fn()} serverMode="hosted"
+    github={{ repository_id: 'gh:demo', owner: 'example', repo: 'demo', commit: 'b'.repeat(40),
+      requested_ref: 'main', file_count: 1, source_url: 'https://github.com/example/demo' }} />);
+  expect(await screen.findByText(/1 indexed files.*FTS5 · BM25/)).toBeInTheDocument();
+  expect(await screen.findByRole('option', { name: 'gemini-2.0-flash' })).toBeInTheDocument();
+  await user.type(screen.getByLabelText('Codebase question'), 'How does server health work?');
+  // Missing consent blocks call.
+  await user.click(screen.getByRole('button', { name: 'Ask AI' }));
+  expect(screen.getByRole('alert')).toHaveTextContent('Confirm source sharing');
+  expect(api.lexicalAsk).not.toHaveBeenCalled();
+
+  // Grant consent -> first call fails -> Retry succeeds after fresh consent.
+  await user.click(screen.getByRole('checkbox'));
+  await user.click(screen.getByRole('button', { name: 'Ask AI' }));
+  expect(await screen.findByText('Temporary provider error')).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Retry question' })).toBeInTheDocument();
+  await user.click(screen.getByRole('checkbox'));
+  await user.click(screen.getByRole('button', { name: 'Retry question' }));
+  expect(await screen.findByText(/grounded on keyword search/i)).toBeInTheDocument();
+  expect(screen.getByRole('link', { name: 'E1 ↗' })).toHaveAttribute(
+    'href',
+    `https://github.com/example/demo/blob/${'b'.repeat(40)}/src/api/client.ts#L6-L10`,
+  );
+  expect(api.lexicalAsk).toHaveBeenLastCalledWith(
+    'gh:demo', 'How does server health work?', 'gemini', 'gemini-2.0-flash', [], true,
+  );
 });
 
 it('requires remote consent, supports follow-up history and reset', async () => {
