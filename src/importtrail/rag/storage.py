@@ -7,6 +7,7 @@ import json
 import math
 import os
 from pathlib import Path
+import shutil
 import sqlite3
 import struct
 import time
@@ -20,18 +21,88 @@ LEXICAL_MODEL = "lexical-fts5"
 LEXICAL_REVISION = "bm25-1"
 
 
+def _cache_root() -> Path:
+    cache = os.environ.get("LOCALAPPDATA") if os.name == "nt" else os.environ.get("XDG_CACHE_HOME")
+    return (Path(cache) if cache else Path.home() / ".cache") / "ImportTrail"
+
+
+def _index_digest(repository_root: str, exclusions: tuple[str, ...]) -> str:
+    scope = {"repository_root": repository_root, "exclusions": exclusions}
+    return sha256(json.dumps(scope, sort_keys=True).encode("utf-8")).hexdigest()
+
+
 def default_index_path(metadata: IndexMetadata) -> Path:
     """Choose a local cache database isolated by repository, exclusions, and mode."""
-    cache = os.environ.get("LOCALAPPDATA") if os.name == "nt" else os.environ.get("XDG_CACHE_HOME")
-    base = Path(cache) if cache else Path.home() / ".cache"
-    scope = {"repository_root": metadata.repository_root, "exclusions": metadata.exclusions}
-    digest = sha256(json.dumps(scope, sort_keys=True).encode("utf-8")).hexdigest()
+    digest = _index_digest(metadata.repository_root, metadata.exclusions)
     is_lexical = (
         metadata.embedding_model == LEXICAL_MODEL
         and metadata.embedding_revision == LEXICAL_REVISION
     )
     folder = "lexical-indexes" if is_lexical else "indexes"
-    return base / "ImportTrail" / folder / digest / "index.sqlite3"
+    return _cache_root() / folder / digest / "index.sqlite3"
+
+
+def remove_index_dirs_for_root(source_root: Path, *, allowed_parent: Path) -> None:
+    """Remove lexical and embedding index dirs strictly bound to an evicted snapshot root."""
+    resolved_parent = allowed_parent.resolve()
+    resolved_source = source_root.resolve()
+    if not resolved_source.is_relative_to(resolved_parent):
+        return
+    digest = _index_digest(str(resolved_source), ())
+    root = _cache_root()
+    for folder in ("lexical-indexes", "indexes"):
+        target = root / folder / digest
+        if target.is_dir() and target.resolve().is_relative_to((root / folder).resolve()):
+            try:
+                shutil.rmtree(target)
+            except OSError:
+                pass
+
+
+def cleanup_orphaned_snapshot_indexes(snapshots_base: Path, active_folders: set[Path]) -> None:
+    """Sweep orphaned index dirs whose metadata proves they belong to missing snapshots."""
+    resolved_base = snapshots_base.resolve()
+    resolved_active = {folder.resolve() for folder in active_folders}
+    root = _cache_root()
+    for folder in ("lexical-indexes", "indexes"):
+        container = root / folder
+        if not container.is_dir():
+            continue
+        resolved_container = container.resolve()
+        for entry in container.iterdir():
+            if not entry.is_dir():
+                continue
+            db_path = entry / "index.sqlite3"
+            if not db_path.is_file():
+                continue
+            try:
+                conn = sqlite3.connect(f"{db_path.resolve().as_uri()}?mode=ro", uri=True, timeout=1.0)
+                try:
+                    row = conn.execute(
+                        "SELECT value FROM metadata WHERE key = 'identity'"
+                    ).fetchone()
+                finally:
+                    conn.close()
+                if row is None:
+                    continue
+                payload = json.loads(row[0])
+                repo_root_raw = payload.get("repository_root")
+                if not isinstance(repo_root_raw, str) or not repo_root_raw:
+                    continue
+                repo_root = Path(repo_root_raw).resolve()
+            except (sqlite3.Error, ValueError, OSError, TypeError):
+                continue
+            # Fail closed: never touch local repository indexes or non-snapshot paths.
+            if not repo_root.is_relative_to(resolved_base):
+                continue
+            snapshot_folder = (repo_root.parent if repo_root.name == "source" else repo_root).resolve()
+            if snapshot_folder in resolved_active or repo_root.is_dir():
+                continue
+            if entry.resolve().is_relative_to(resolved_container):
+                try:
+                    shutil.rmtree(entry)
+                except OSError:
+                    pass
 
 
 class SQLiteIndex:

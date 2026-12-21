@@ -269,3 +269,140 @@ def test_lexical_concurrent_threads_and_processes_preserve_wal(
     assert status["indexed"] is True and status["state"] == "ready"
     res = search_codebase_lexical(repo, "alphaHelper", database_path=db_path)
     assert res.hits
+
+
+def test_expired_and_orphaned_snapshot_indexes_cleaned_without_touching_active_or_local(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import json
+    import time
+    from importtrail.github.snapshots import SnapshotStore
+
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "cache"))
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+    gh_base = tmp_path / "cache" / "ImportTrail" / "github"
+    store = SnapshotStore(base=gh_base)
+
+    def _make_snapshot(name: str, created_at: float) -> Path:
+        folder = gh_base / name
+        source = folder / "source"
+        source.mkdir(parents=True)
+        (source / "index.ts").write_text(
+            f"export function fn_{name}() {{ return '{name}'; }}\n", encoding="utf-8"
+        )
+        manifest = {
+            "token": "gh:" + "a" * 47 + ("1" if name == "expired" else "2" if name == "active" else "3"),
+            "session": "s" * 64,
+            "owner": "example",
+            "repo": name,
+            "commit": "b" * 40,
+            "requested_ref": "main",
+            "created_at": created_at,
+            "file_count": 1,
+        }
+        (folder / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+        return source
+
+    now = time.time()
+    old = now - (8 * 24 * 3600)
+    expired_src = _make_snapshot("expired", old)
+    active_src = _make_snapshot("active", old)
+    orphan_src = _make_snapshot("orphan", old)
+    local_repo = _make_repo(tmp_path)
+
+    provider = _WorkingProvider()
+    expired_lex = default_index_path(_lexical_metadata(expired_src.resolve(), ()))
+    expired_emb = default_index_path(_metadata(expired_src.resolve(), (), provider))
+    active_lex = default_index_path(_lexical_metadata(active_src.resolve(), ()))
+    orphan_lex = default_index_path(_lexical_metadata(orphan_src.resolve(), ()))
+    local_lex = default_index_path(_lexical_metadata(local_repo.resolve(), ()))
+    local_emb = default_index_path(_metadata(local_repo.resolve(), (), provider))
+
+    index_repository_lexical(expired_src)
+    index_repository(expired_src, provider)
+    index_repository_lexical(active_src)
+    index_repository_lexical(orphan_src)
+    index_repository_lexical(local_repo)
+    index_repository(local_repo, provider)
+
+    # Simulate an already-removed snapshot folder that left an orphaned lexical index.
+    import shutil
+    shutil.rmtree(orphan_src.parent)
+    assert orphan_lex.exists()
+    assert expired_lex.exists() and expired_emb.exists()
+    assert active_lex.exists() and local_lex.exists() and local_emb.exists()
+
+    with store.hold(active_src):
+        store.cleanup()
+        # Active snapshot and its index must survive cleanup even if past TTL.
+        assert active_src.exists()
+        assert active_lex.exists()
+
+    # Expired snapshot + both of its indexes, plus the pre-existing orphan, are deleted.
+    assert not expired_src.parent.exists()
+    assert not expired_lex.exists() and not expired_lex.parent.exists()
+    assert not expired_emb.exists() and not expired_emb.parent.exists()
+    assert not orphan_lex.exists() and not orphan_lex.parent.exists()
+
+    # Local repository indexes are never touched.
+    assert local_lex.exists()
+    assert local_emb.exists()
+    assert lexical_index_status(local_repo)["indexed"] is True
+
+
+def test_lexical_empty_repo_no_match_and_session_isolation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "cache"))
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+
+    # Empty repository: zero supported source files -> indexed=False, state='empty'.
+    empty_repo = tmp_path / "empty_repo"
+    empty_repo.mkdir()
+    (empty_repo / "README.md").write_text("docs only\n", encoding="utf-8")
+    empty_report = index_repository_lexical(empty_repo)
+    assert empty_report.added == 0
+    empty_status = lexical_index_status(empty_repo)
+    assert empty_status["indexed"] is False and empty_status["state"] == "empty"
+
+    # No-match query on a real indexed repository returns empty hits cleanly.
+    repo = _make_repo(tmp_path)
+    index_repository_lexical(repo)
+    no_match = search_codebase_lexical(repo, "definitelyNonExistentIdentifierXYZ")
+    assert no_match.mode == "lexical"
+    assert no_match.hits == ()
+    assert no_match.stale_files == ()
+    assert no_match.configuration_stale is False
+
+    # Two independent sessions importing the same repo get isolated snapshot & index paths.
+    import json
+    import time
+    from importtrail.github.snapshots import SnapshotStore
+
+    gh_base = tmp_path / "cache" / "ImportTrail" / "github"
+    store = SnapshotStore(base=gh_base)
+    s1 = "1" * 64
+    s2 = "2" * 64
+    t1 = "gh:" + "a" * 48
+    t2 = "gh:" + "b" * 48
+    for name, sess, tok in (("sess1", s1, t1), ("sess2", s2, t2)):
+        src = gh_base / name / "source"
+        src.mkdir(parents=True)
+        (src / "mod.ts").write_text("export function shared() { return 1; }\n", encoding="utf-8")
+        (gh_base / name / "manifest.json").write_text(json.dumps({
+            "token": tok, "session": sess, "owner": "example", "repo": "shared",
+            "commit": "c" * 40, "requested_ref": "main",
+            "created_at": time.time(), "file_count": 1,
+        }), encoding="utf-8")
+        index_repository_lexical(src)
+
+    snap1 = store.find(t1, s1)
+    snap2 = store.find(t2, s2)
+    assert snap1.root != snap2.root
+    assert default_index_path(_lexical_metadata(snap1.root.resolve(), ())) != default_index_path(
+        _lexical_metadata(snap2.root.resolve(), ())
+    )
+    with pytest.raises(Exception):
+        store.find(t1, s2)
+    with pytest.raises(Exception):
+        store.find(t2, s1)

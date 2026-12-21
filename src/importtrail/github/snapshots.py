@@ -28,6 +28,7 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urlsplit
 from urllib.request import ProxyHandler, Request, build_opener
 
+from importtrail.rag.storage import cleanup_orphaned_snapshot_indexes, remove_index_dirs_for_root
 from importtrail.resolver import ASSET_EXTENSIONS
 from importtrail.scanner import DEFAULT_EXCLUDED_DIRS, SOURCE_EXTENSIONS
 
@@ -286,7 +287,9 @@ class SnapshotStore:
                     if folder.resolve() in self._active:
                         continue
                     try:
+                        source_root = folder / "source"
                         shutil.rmtree(folder)
+                        remove_index_dirs_for_root(source_root, allowed_parent=self.base)
                     except OSError:
                         pass
             else:
@@ -299,10 +302,15 @@ class SnapshotStore:
                 if folder.resolve() in self._active:
                     continue
                 try:
+                    source_root = folder / "source"
                     shutil.rmtree(folder)
+                    remove_index_dirs_for_root(source_root, allowed_parent=self.base)
                     total -= size
                 except OSError:
                     pass
+        with self._lock:
+            active_copy = set(self._active)
+        cleanup_orphaned_snapshot_indexes(self.base, active_copy)
 
     def _find_unlocked(self, token: str, session: str) -> Snapshot:
         """Resolve an opaque token only for the importing browser session."""
