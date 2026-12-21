@@ -123,6 +123,28 @@ def test_hosted_ml_lexical_endpoints_on_real_frontend_and_security_gates(
     assert ch_json["total_available"] >= len(ch_json["chunks"])
 
 
+def test_lexical_chunks_include_module_only_files_without_overlapping_declarations(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "cache"))
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "types.ts").write_text("export interface UserProfile { id: string; email: string; }\n", encoding="utf-8")
+    (repo / "service.ts").write_text(
+        "export function loadUserProfile(id: string) { return { id }; }\n",
+        encoding="utf-8",
+    )
+    index_repository_lexical(repo)
+    from importtrail.ml.dashboard import lexical_dashboard_chunks
+    payload = lexical_dashboard_chunks(repo, limit=50)
+    chunks = payload["chunks"]
+    paths_and_kinds = {(c["path"], c["kind"]) for c in chunks}
+    assert ("types.ts", "module") in paths_and_kinds
+    assert ("service.ts", "function") in paths_and_kinds
+    assert ("service.ts", "module") not in paths_and_kinds
+
+
 def test_fresh_paths_resolves_unnormalized_root(tmp_path: Path) -> None:
     from hashlib import sha256
     from importtrail.rag.models import FileMetadata

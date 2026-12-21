@@ -233,7 +233,13 @@ def _lexical_chunks_for_ml(root: Path, limit: int) -> tuple[tuple[Chunk, ...], t
         all_chunks = [chunk for chunk in index.list_chunks() if chunk.path in valid]
         if len(all_chunks) > MAX_CHUNKS:
             raise MLLimitError(f"Keyword index exceeds {MAX_CHUNKS} chunks")
-        selected = [chunk for chunk in all_chunks if chunk.kind != "module"] or all_chunks
+        # Prefer declaration chunks over overlapping whole-file module chunks,
+        # while retaining module chunks for files that only contain module-level code.
+        declaration_files = {chunk.path for chunk in all_chunks if chunk.kind != "module"}
+        selected = [
+            chunk for chunk in all_chunks
+            if chunk.kind != "module" or chunk.path not in declaration_files
+        ] or all_chunks
         if len(selected) > limit:
             raise MLLimitError(f"Operation supports at most {limit} chunks")
     return tuple(sorted(selected, key=lambda chunk: chunk.id)), tuple(sorted(stale))

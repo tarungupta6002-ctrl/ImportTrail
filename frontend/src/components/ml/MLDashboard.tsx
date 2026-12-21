@@ -77,6 +77,7 @@ export function MLDashboard({ root, github, serverMode = 'local', onSelectFile }
   const engineRef = useRef<BrowserSemanticEngine | null>(null);
   const statusVersion = useRef(0);
   const lexVersion = useRef(0);
+  const browserOpVersion = useRef(0);
   const tabChosen = useRef(false);
 
   useEffect(() => {
@@ -93,10 +94,15 @@ export function MLDashboard({ root, github, serverMode = 'local', onSelectFile }
     setBrowserEmbeddedCount(0);
     setBrowserTruncated(false);
     setBrowserError(null);
+    setBrowserProgress(null);
+    setBrowserFile('');
+    browserOpVersion.current += 1;
     if (engineRef.current) {
-      void engineRef.current.clear();
-      setBrowserState((prev) => (prev === 'ready' ? 'idle' : prev));
+      const old = engineRef.current;
+      engineRef.current = null;
+      void old.unload();
     }
+    setBrowserState('idle');
 
     if (typeof lexicalStatus === 'function') {
       void lexicalStatus(root).then((result) => {
@@ -125,9 +131,11 @@ export function MLDashboard({ root, github, serverMode = 'local', onSelectFile }
 
   useEffect(() => {
     return () => {
+      browserOpVersion.current += 1;
       if (engineRef.current) {
-        void engineRef.current.unload();
+        const old = engineRef.current;
         engineRef.current = null;
+        void old.unload();
       }
     };
   }, []);
@@ -189,48 +197,58 @@ export function MLDashboard({ root, github, serverMode = 'local', onSelectFile }
     if (!engineRef.current) {
       engineRef.current = new BrowserSemanticEngine();
     }
+    const engine = engineRef.current;
+    const opVersion = ++browserOpVersion.current;
     try {
       setBrowserState('downloading');
       setBrowserProgress(0);
       setBrowserFile('Initializing model…');
-      await engineRef.current.loadModel((progress) => {
+      await engine.loadModel((progress) => {
+        if (opVersion !== browserOpVersion.current) return;
         if (progress.file) setBrowserFile(progress.file);
         if (typeof progress.progress === 'number') {
           setBrowserProgress(Math.max(0, Math.min(100, Math.round(progress.progress))));
         }
       });
+      if (opVersion !== browserOpVersion.current) return;
       setBrowserState('indexing');
       setBrowserFile('Fetching bounded code chunks…');
       setBrowserProgress(0);
       const chunkPayload = await mlLexicalChunks(root, 300);
+      if (opVersion !== browserOpVersion.current) return;
       setBrowserTruncated(chunkPayload.truncated);
       if (chunkPayload.chunks.length === 0) {
         setBrowserState('error');
         setBrowserError('No fresh code chunks are available to embed.');
         return;
       }
-      const embedded = await engineRef.current.indexChunks(
+      const embedded = await engine.indexChunks(
         root,
         chunkPayload.chunks,
         (idx) => {
+          if (opVersion !== browserOpVersion.current) return;
           setBrowserFile(`Embedding chunk ${idx.done} / ${idx.total} in browser…`);
           setBrowserProgress(Math.round((idx.done / Math.max(1, idx.total)) * 100));
         },
       );
+      if (opVersion !== browserOpVersion.current) return;
       setBrowserEmbeddedCount(embedded);
       setBrowserState('ready');
       setBrowserProgress(100);
       setBrowserFile('');
     } catch (cause) {
+      if (opVersion !== browserOpVersion.current) return;
       setBrowserState('error');
       setBrowserError(cause instanceof Error ? cause.message : 'Browser semantic model failed to load.');
     }
   }
 
   async function unloadBrowserModel() {
+    browserOpVersion.current += 1;
     if (engineRef.current) {
-      await engineRef.current.unload();
+      const old = engineRef.current;
       engineRef.current = null;
+      await old.unload();
     }
     setBrowserState('idle');
     setBrowserProgress(null);

@@ -2,6 +2,7 @@
 import type { MLChunk } from '../api/types';
 
 export const BROWSER_MODEL_ID = 'Xenova/all-MiniLM-L6-v2';
+export const BROWSER_MODEL_COMMIT = '751bff37182d3f1213fa05d7196b954e230abad9';
 export const BROWSER_MODEL_DTYPE = 'q8';
 
 type ProgressPayload = {
@@ -53,6 +54,7 @@ async function ensureModel(requestId: number): Promise<FeatureExtractor> {
   // Never probe local filesystem paths inside the browser bundle.
   transformers.env.allowLocalModels = false;
   const created = await transformers.pipeline('feature-extraction', BROWSER_MODEL_ID, {
+    revision: BROWSER_MODEL_COMMIT,
     dtype: BROWSER_MODEL_DTYPE,
     progress_callback: (info: ProgressPayload) => {
       self.postMessage({

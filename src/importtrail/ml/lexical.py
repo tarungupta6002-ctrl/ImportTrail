@@ -50,14 +50,20 @@ def tokenize_code(text: str) -> list[str]:
     return tokens
 
 
-def _tfidf_vectors(chunks: tuple[Chunk, ...]) -> list[dict[str, float]]:
+def _tfidf_vectors(
+    chunks: tuple[Chunk, ...],
+    *,
+    include_path: bool = False,
+    min_df: int = 1,
+) -> list[dict[str, float]]:
     """Build L2-normalized sparse sublinear TF-IDF vectors without numpy/sklearn."""
     if not chunks:
         return []
     term_counts: list[Counter[str]] = []
     doc_freq: Counter[str] = Counter()
     for chunk in chunks:
-        counts = Counter(tokenize_code(f"{chunk.name or ''} {chunk.text}"))
+        prefix = f"{chunk.path.replace('/', ' ').replace('.', ' ')} " if include_path else ""
+        counts = Counter(tokenize_code(f"{prefix}{chunk.name or ''} {chunk.text}"))
         term_counts.append(counts)
         for term in counts:
             doc_freq[term] += 1
@@ -69,6 +75,8 @@ def _tfidf_vectors(chunks: tuple[Chunk, ...]) -> list[dict[str, float]]:
             continue
         raw: dict[str, float] = {}
         for term, freq in counts.items():
+            if doc_freq[term] < min_df:
+                continue
             idf = log((1.0 + total_docs) / (1.0 + doc_freq[term])) + 1.0
             raw[term] = (1.0 + log(freq)) * idf
         norm = sqrt(sum(value * value for value in raw.values()))
@@ -204,8 +212,13 @@ def cluster_lexical(chunks: tuple[Chunk, ...], *, count: int = 3) -> dict[str, A
             "message": "At least 2 indexed non-overlapping code chunks are required for clustering.",
         }
 
-    vectors = _tfidf_vectors(ordered)
+    # Use path stems + min_df=2 to avoid single-chunk hapax noise while keeping
+    # similarity strictly content-based; fall back to min_df=1 for tiny corpora.
+    vectors = _tfidf_vectors(ordered, include_path=True, min_df=2)
     non_empty = [idx for idx, vec in enumerate(vectors) if vec]
+    if len(non_empty) < 2:
+        vectors = _tfidf_vectors(ordered, include_path=True, min_df=1)
+        non_empty = [idx for idx, vec in enumerate(vectors) if vec]
     if len(non_empty) < 2:
         return {
             "model": LEXICAL_SIM_MODEL,

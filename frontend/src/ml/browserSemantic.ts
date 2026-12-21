@@ -2,7 +2,8 @@
 import type { MLChunk, MLSearchResult } from '../api/types';
 
 export const BROWSER_MODEL_ID = 'Xenova/all-MiniLM-L6-v2';
-export const BROWSER_MODEL_REVISION = 'q8-onnx (Apache-2.0)';
+export const BROWSER_MODEL_COMMIT = '751bff37182d3f1213fa05d7196b954e230abad9';
+export const BROWSER_MODEL_REVISION = `q8-onnx@${BROWSER_MODEL_COMMIT.slice(0, 12)} (Apache-2.0)`;
 export const BROWSER_MODEL_ESTIMATED_MB = '~28 MB';
 
 export interface BrowserProgress {
@@ -131,13 +132,28 @@ export class BrowserSemanticEngine {
   }
 
   async unload(): Promise<void> {
-    if (!this.worker) return;
+    const worker = this.worker;
+    if (!worker) return;
+    this.worker = null;
+    for (const entry of this.pending.values()) {
+      entry.reject(new Error('Browser semantic worker was unloaded.'));
+    }
+    this.pending.clear();
     try {
-      await this.call({ type: 'unload' });
+      await new Promise<void>((resolve) => {
+        const timer = setTimeout(resolve, 400);
+        const onMsg = (event: MessageEvent<Record<string, unknown>>) => {
+          if (event.data?.type === 'unloaded' || event.data?.type === 'error') {
+            clearTimeout(timer);
+            worker.removeEventListener('message', onMsg);
+            resolve();
+          }
+        };
+        worker.addEventListener('message', onMsg);
+        worker.postMessage({ id: -1, type: 'unload' });
+      });
     } finally {
-      this.worker.terminate();
-      this.worker = null;
-      this.pending.clear();
+      worker.terminate();
     }
   }
 }
