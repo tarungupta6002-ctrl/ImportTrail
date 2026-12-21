@@ -149,18 +149,27 @@ class OllamaProvider:
     is_remote = False
 
     def __init__(self, model: str, *, base_url: str = "http://127.0.0.1:11434",
-                 timeout: float = 60, transport: JSONTransport | None = None) -> None:
+                 timeout: float = 60, max_output_tokens: int | None = None,
+                 transport: JSONTransport | None = None) -> None:
         self.model = _model_name(model)
         self.base_url, _remote = _valid_base_url(base_url, local_only=True)
         if timeout <= 0:
             raise ValueError("Timeout must be positive")
+        if max_output_tokens is not None and max_output_tokens < 1:
+            raise ValueError("max_output_tokens must be positive")
         self.timeout = timeout
+        self.max_output_tokens = max_output_tokens
         self._transport = transport or UrllibTransport()
 
     def generate(self, messages: tuple[LLMMessage, ...]) -> str:
         """Call the local chat API without pulling a model."""
-        payload = {"model": self.model, "stream": False,
-                   "messages": [{"role": item.role, "content": item.content} for item in messages]}
+        payload: dict[str, Any] = {
+            "model": self.model,
+            "stream": False,
+            "messages": [{"role": item.role, "content": item.content} for item in messages],
+        }
+        if self.max_output_tokens is not None:
+            payload["options"] = {"num_predict": self.max_output_tokens}
         result = self._transport.post_json(f"{self.base_url}/api/chat", {}, payload, self.timeout)
         try:
             return _content(result["message"]["content"])
@@ -176,14 +185,18 @@ class GeminiProvider:
 
     def __init__(self, model: str, *, base_url: str = "https://generativelanguage.googleapis.com/v1beta",
                  api_key_env: str = "GEMINI_API_KEY", timeout: float = 60,
+                 max_output_tokens: int | None = None,
                  transport: JSONTransport | None = None) -> None:
         self.model = _model_name(model)
         self.base_url, remote = _valid_base_url(base_url)
         self.is_remote = remote
         if not api_key_env or timeout <= 0:
             raise ValueError("API key variable and positive timeout are required")
+        if max_output_tokens is not None and max_output_tokens < 1:
+            raise ValueError("max_output_tokens must be positive")
         self.api_key_env = api_key_env
         self.timeout = timeout
+        self.max_output_tokens = max_output_tokens
         self._transport = transport or UrllibTransport()
 
     def generate(self, messages: tuple[LLMMessage, ...]) -> str:
@@ -196,6 +209,8 @@ class GeminiProvider:
         payload: dict[str, Any] = {"contents": contents}
         if system:
             payload["systemInstruction"] = {"parts": [{"text": system}]}
+        if self.max_output_tokens is not None:
+            payload["generationConfig"] = {"maxOutputTokens": self.max_output_tokens}
         url = f"{self.base_url}/models/{quote(self.model, safe='')}:generateContent"
         result = self._transport.post_json(url, {"x-goog-api-key": key}, payload, self.timeout)
         try:
@@ -217,7 +232,8 @@ class OpenAICompatibleProvider:
 
     def __init__(self, name: Literal["openai", "groq", "openrouter", "custom"], model: str,
                  *, base_url: str | None = None, api_key_env: str | None = None,
-                 timeout: float = 60, transport: JSONTransport | None = None) -> None:
+                 timeout: float = 60, max_output_tokens: int | None = None,
+                 transport: JSONTransport | None = None) -> None:
         if name not in (*_COMPATIBLE, "custom"):
             raise ValueError("Unsupported OpenAI-compatible provider")
         if name == "custom" and (not base_url or not api_key_env):
@@ -229,14 +245,22 @@ class OpenAICompatibleProvider:
         self.api_key_env = api_key_env or default_env
         if timeout <= 0:
             raise ValueError("Timeout must be positive")
+        if max_output_tokens is not None and max_output_tokens < 1:
+            raise ValueError("max_output_tokens must be positive")
         self.timeout = timeout
+        self.max_output_tokens = max_output_tokens
         self._transport = transport or UrllibTransport()
 
     def generate(self, messages: tuple[LLMMessage, ...]) -> str:
         """Call a nonstreaming OpenAI-compatible chat endpoint."""
         key = _api_key(self.api_key_env, self.name)
-        payload = {"model": self.model, "stream": False,
-                   "messages": [{"role": item.role, "content": item.content} for item in messages]}
+        payload: dict[str, Any] = {
+            "model": self.model,
+            "stream": False,
+            "messages": [{"role": item.role, "content": item.content} for item in messages],
+        }
+        if self.max_output_tokens is not None:
+            payload["max_tokens"] = self.max_output_tokens
         result = self._transport.post_json(f"{self.base_url}/chat/completions",
                                            {"Authorization": f"Bearer {key}"},
                                            payload, self.timeout)

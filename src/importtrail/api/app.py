@@ -29,7 +29,8 @@ from importtrail.impact import UnscannedFileError, analyze_impact
 from importtrail.ml.dashboard import (MLBusyError, MLLimitError, index_codebase_once,
                                       lexical_dashboard_index, lexical_dashboard_search)
 from importtrail.rag.hosted_chat import (ChatQuotaError, HostedChatGuard, chat_limits,
-                                         public_chat_config, validate_hosted_chat_choice)
+                                         client_ip_key, public_chat_config,
+                                         validate_hosted_chat_choice)
 from importtrail.rag.llm import ollama_available
 from importtrail.rag.qa import ConversationTurn
 from importtrail.rag.service import (answer_codebase, answer_codebase_lexical,
@@ -333,14 +334,22 @@ async def lexical_chat(request: LexicalChatRequest, http_request: Request) -> di
                         status_code=409,
                         detail="Keyword index missing or empty; index this repository first.",
                     )
-                llm = chat_provider(request.provider, request.model, timeout=limits.timeout_seconds)
+                llm = chat_provider(
+                    request.provider,
+                    request.model,
+                    timeout=limits.timeout_seconds,
+                    max_output_tokens=limits.max_output_tokens,
+                )
                 if llm.is_remote and not request.consent_remote_source:
                     raise HTTPException(
                         status_code=403,
                         detail="Explicit source-sharing consent is required.",
                     )
                 session_key = _session(http_request)[:16]
-                ip_key = http_request.client.host if http_request.client else "unknown"
+                ip_key = client_ip_key(
+                    http_request.client.host if http_request.client else None,
+                    http_request.headers.get("x-forwarded-for"),
+                )
                 history = tuple(ConversationTurn(turn.role, turn.content)
                                 for turn in request.history)
 
@@ -431,30 +440,61 @@ async def rag_chat(request: RAGChatRequest, http_request: Request) -> dict[str, 
     """Ask over retrieved evidence; remote source sharing is opt-in."""
     try:
         def _run() -> dict[str, object]:
+            hosted = _hosted()
+            limits = chat_limits(hosted=hosted)
+            if len(request.question) > limits.max_question_chars:
+                raise HTTPException(
+                    status_code=422,
+                    detail=f"Question must be at most {limits.max_question_chars} characters.",
+                )
+            if len(request.history) > limits.max_history_turns:
+                raise HTTPException(
+                    status_code=422,
+                    detail=f"Conversation history supports at most {limits.max_history_turns} turns.",
+                )
             with _hold_root(request.path, http_request) as root:
-                if request.provider == "ollama" and _hosted():
-                    raise HTTPException(
-                        status_code=409,
-                        detail="Ollama requires a local ImportTrail installation.",
-                    )
+                if hosted:
+                    validate_hosted_chat_choice(request.provider, request.model)
                 provider = embedding_model(request.embedding_model, request.embedding_revision)
-                status = index_status(root, provider, hosted=_hosted())
+                status = index_status(root, provider, hosted=hosted)
                 if not status["indexed"]:
                     raise HTTPException(status_code=409,
                                         detail="Index missing or empty; index this repository first")
-                llm = chat_provider(request.provider, request.model)
+                llm = chat_provider(
+                    request.provider,
+                    request.model,
+                    timeout=limits.timeout_seconds,
+                    max_output_tokens=limits.max_output_tokens,
+                )
                 if llm.is_remote and not request.consent_remote_source:
                     raise HTTPException(status_code=403,
                                         detail="Explicit source-sharing consent is required")
+                session_key = _session(http_request)[:16]
+                ip_key = client_ip_key(
+                    http_request.client.host if http_request.client else None,
+                    http_request.headers.get("x-forwarded-for"),
+                )
                 history = tuple(ConversationTurn(turn.role, turn.content)
                                 for turn in request.history)
-                report = answer_codebase(root, request.question, provider, llm,
-                                         history=history,
-                                         consent_remote_source=request.consent_remote_source,
-                                         retrieval="graph" if request.graph else "hybrid",
-                                         limit=request.limit)
-                return report.to_dict()
+                with _chat_guard.concurrency_slot(limits.max_concurrent):
+                    def _consume_quota() -> None:
+                        if hosted:
+                            _chat_guard.check_and_consume(
+                                session_key=session_key, ip_key=ip_key, limits=limits
+                            )
+
+                    report = answer_codebase(root, request.question, provider, llm,
+                                             history=history,
+                                             consent_remote_source=request.consent_remote_source,
+                                             retrieval="graph" if request.graph else "hybrid",
+                                             limit=request.limit,
+                                             max_context_chars=limits.max_context_chars,
+                                             max_output_chars=limits.max_output_chars,
+                                             before_generate=_consume_quota)
+                    return report.to_dict()
         return await run_in_threadpool(_run)
+    except ChatQuotaError as error:
+        raise HTTPException(status_code=error.status_code, detail=str(error)) from error
     except HTTPException:
         raise
     except (OSError, ValueError, RuntimeError, PermissionError) as error:

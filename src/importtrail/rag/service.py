@@ -58,15 +58,16 @@ def embedding_model(model: str | None = None, revision: str | None = None) -> Em
                                                 allow_download=False))
 
 
-def chat_provider(name: ProviderName, model: str, *, timeout: float = 60.0) -> LLMProvider:
+def chat_provider(name: ProviderName, model: str, *, timeout: float = 60.0,
+                  max_output_tokens: int | None = None) -> LLMProvider:
     """Construct a configured chat adapter without contacting the service."""
     load_local_env()
     if name == "ollama":
-        return OllamaProvider(model, timeout=timeout)
+        return OllamaProvider(model, timeout=timeout, max_output_tokens=max_output_tokens)
     if name == "gemini":
-        return GeminiProvider(model, timeout=timeout)
+        return GeminiProvider(model, timeout=timeout, max_output_tokens=max_output_tokens)
     if name in ("openai", "groq", "openrouter"):
-        return OpenAICompatibleProvider(name, model, timeout=timeout)
+        return OpenAICompatibleProvider(name, model, timeout=timeout, max_output_tokens=max_output_tokens)
     raise ValueError("Unsupported chat provider")
 
 
@@ -224,11 +225,17 @@ def answer_codebase(root: Path | str, question: str, provider: EmbeddingProvider
                     consent_remote_source: bool = False,
                     retrieval: Literal["hybrid", "graph"] = "graph",
                     direction: TraversalDirection = "both", max_hops: int = 2,
-                    limit: int = 6, exclude: Iterable[str] = (),
+                    limit: int = 6, max_context_chars: int = 12_000,
+                    max_output_chars: int | None = None,
+                    before_generate: Callable[[], None] | None = None,
+                    exclude: Iterable[str] = (),
                     database_path: Path | str | None = None) -> AnswerReport:
     """Ask over indexed evidence; remote source sharing requires explicit consent."""
     with open_repository_index(root, provider, exclude=exclude, database_path=database_path) as index:
         return ask_codebase(index, question, provider, llm, history=history,
                             consent_remote_source=consent_remote_source,
                             retrieval=retrieval, direction=direction,
-                            max_hops=max_hops, limit=limit)
+                            max_hops=max_hops, limit=limit,
+                            max_context_chars=max_context_chars,
+                            max_output_chars=max_output_chars,
+                            before_generate=before_generate)

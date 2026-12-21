@@ -58,7 +58,7 @@ def test_public_sdk_index_search_answer_and_isolation(tmp_path, monkeypatch):
 def test_http_endpoints_use_real_index_and_mock_chat(tmp_path, monkeypatch):
     root = repo(tmp_path, monkeypatch)
     monkeypatch.setattr("importtrail.api.app.embedding_model", lambda *_args: Embeddings())
-    monkeypatch.setattr("importtrail.api.app.chat_provider", lambda *_args: Chat())
+    monkeypatch.setattr("importtrail.api.app.chat_provider", lambda *_args, **_kwargs: Chat())
     client = TestClient(app)
     path = str(root)
     assert client.post("/api/rag/status", json={"path": path}).json()["indexed"] is False
@@ -81,7 +81,7 @@ def test_remote_consent_and_key_status_never_exposes_secret(tmp_path, monkeypatc
     monkeypatch.setattr("importtrail.api.app.embedding_model", lambda *_args: Embeddings())
     remote = Chat()
     remote.is_remote = True
-    monkeypatch.setattr("importtrail.api.app.chat_provider", lambda *_args: remote)
+    monkeypatch.setattr("importtrail.api.app.chat_provider", lambda *_args, **_kwargs: remote)
     monkeypatch.setenv("OPENAI_API_KEY", "private-token")
     client = TestClient(app)
     status = client.get("/api/rag/providers")

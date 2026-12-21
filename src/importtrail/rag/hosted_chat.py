@@ -7,6 +7,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
+import ipaddress
 import json
 import os
 import threading
@@ -38,6 +39,7 @@ class ChatLimits:
     max_context_chars: int
     max_history_turns: int
     max_output_chars: int
+    max_output_tokens: int
 
     def to_dict(self) -> dict[str, int | float]:
         return {
@@ -50,6 +52,7 @@ class ChatLimits:
             "max_context_chars": self.max_context_chars,
             "max_history_turns": self.max_history_turns,
             "max_output_chars": self.max_output_chars,
+            "max_output_tokens": self.max_output_tokens,
         }
 
 
@@ -78,6 +81,7 @@ def _env_float(name: str, default: float, *, minimum: float = 1.0, maximum: floa
 def chat_limits(*, hosted: bool) -> ChatLimits:
     """Return conservative budgets in hosted mode and generous defaults locally."""
     if hosted:
+        max_output_chars = _env_int("IMPORTTRAIL_CHAT_MAX_OUTPUT_CHARS", 4000)
         return ChatLimits(
             session_daily=_env_int("IMPORTTRAIL_CHAT_SESSION_DAILY_LIMIT", 10),
             ip_daily=_env_int("IMPORTTRAIL_CHAT_IP_DAILY_LIMIT", 20),
@@ -87,7 +91,8 @@ def chat_limits(*, hosted: bool) -> ChatLimits:
             max_question_chars=_env_int("IMPORTTRAIL_CHAT_MAX_QUESTION_CHARS", 1000),
             max_context_chars=_env_int("IMPORTTRAIL_CHAT_MAX_CONTEXT_CHARS", 8000),
             max_history_turns=_env_int("IMPORTTRAIL_CHAT_MAX_HISTORY_TURNS", 6, minimum=0),
-            max_output_chars=_env_int("IMPORTTRAIL_CHAT_MAX_OUTPUT_CHARS", 4000),
+            max_output_chars=max_output_chars,
+            max_output_tokens=_env_int("IMPORTTRAIL_CHAT_MAX_OUTPUT_TOKENS", 1024),
         )
     return ChatLimits(
         session_daily=0,
@@ -99,7 +104,21 @@ def chat_limits(*, hosted: bool) -> ChatLimits:
         max_context_chars=12_000,
         max_history_turns=20,
         max_output_chars=16_000,
+        max_output_tokens=_env_int("IMPORTTRAIL_CHAT_MAX_OUTPUT_TOKENS", 2048),
     )
+
+
+def client_ip_key(client_host: str | None, forwarded_for: str | None) -> str:
+    """Resolve a quota IP key safely; trust X-Forwarded-For only when explicitly opted in."""
+    if os.environ.get("IMPORTTRAIL_TRUST_PROXY_HEADERS", "").strip().lower() in ("1", "true", "yes"):
+        if forwarded_for:
+            # Behind a single reverse proxy (e.g. Render), the rightmost hop is appended by the proxy.
+            candidate = forwarded_for.split(",")[-1].strip()
+            try:
+                return str(ipaddress.ip_address(candidate))
+            except ValueError:
+                pass
+    return client_host or "unknown"
 
 
 def _parse_provider_allowlist() -> tuple[str, ...] | None:

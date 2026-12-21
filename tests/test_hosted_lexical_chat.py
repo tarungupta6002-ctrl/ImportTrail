@@ -301,3 +301,108 @@ def test_hosted_chat_blocks_local_paths_and_expired_snapshots(
         "provider": "gemini", "model": "gemini-2.0-flash", "consent_remote_source": True,
     })
     assert r_exp.status_code == 404
+
+
+def test_rag_chat_enforces_hosted_allowlists_kill_switch_and_quotas(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "cache"))
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+    monkeypatch.setenv("IMPORTTRAIL_HOSTED", "1")
+    monkeypatch.setenv("IMPORTTRAIL_CHAT_ENABLED", "0")
+    monkeypatch.setenv("IMPORTTRAIL_CHAT_PROVIDERS", "gemini")
+    monkeypatch.setenv("IMPORTTRAIL_CHAT_MODELS", "gemini:gemini-2.0-flash")
+    monkeypatch.setenv("GEMINI_API_KEY", "TEST_RAG_GEMINI_KEY_12345")
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "app.ts").write_text("export function run() { return 1; }\n", encoding="utf-8")
+    monkeypatch.setattr(api_app, "_validate_root", lambda _p, _r: repo.resolve())
+    client = TestClient(api_app.app)
+
+    # Kill switch blocks /api/rag/chat too.
+    r_off = client.post("/api/rag/chat", json={
+        "path": str(repo), "question": "run", "provider": "gemini",
+        "model": "gemini-2.0-flash", "consent_remote_source": True,
+    })
+    assert r_off.status_code == 403
+    assert "disabled" in r_off.json()["detail"].lower()
+
+    monkeypatch.setenv("IMPORTTRAIL_CHAT_ENABLED", "1")
+    # Disallowed provider and model blocked on /api/rag/chat too.
+    assert client.post("/api/rag/chat", json={
+        "path": str(repo), "question": "run", "provider": "openai",
+        "model": "gpt-4o", "consent_remote_source": True,
+    }).status_code == 403
+    assert client.post("/api/rag/chat", json={
+        "path": str(repo), "question": "run", "provider": "gemini",
+        "model": "unapproved-model", "consent_remote_source": True,
+    }).status_code == 403
+    # Hosted ollama still rejected with 409.
+    assert client.post("/api/rag/chat", json={
+        "path": str(repo), "question": "run", "provider": "ollama",
+        "model": "llama3", "consent_remote_source": True,
+    }).status_code == 409
+
+
+def test_provider_payloads_include_output_token_limits(monkeypatch: pytest.MonkeyPatch) -> None:
+    from importtrail.rag.llm import GeminiProvider, OllamaProvider, OpenAICompatibleProvider
+
+    monkeypatch.setenv("GEMINI_API_KEY", "KEY_TEST_GEMINI_1234")
+    monkeypatch.setenv("OPENAI_API_KEY", "KEY_TEST_OPENAI_1234")
+    captured: list[dict] = []
+
+    class _RecordingTransport:
+        def post_json(self, _url: str, _headers: dict[str, str], payload: dict, _timeout: float) -> dict:
+            captured.append(payload)
+            return {
+                "candidates": [{"content": {"parts": [{"text": "ok"}]}}],
+                "choices": [{"message": {"content": "ok"}}],
+                "message": {"content": "ok"},
+            }
+
+    tr = _RecordingTransport()
+    msg = (LLMMessage("user", "hi"),)
+    GeminiProvider("gemini-2.0-flash", max_output_tokens=512, transport=tr).generate(msg)
+    assert captured[-1]["generationConfig"]["maxOutputTokens"] == 512
+
+    OpenAICompatibleProvider("openai", "gpt-4o-mini", max_output_tokens=256, transport=tr).generate(msg)
+    assert captured[-1]["max_tokens"] == 256
+
+    OllamaProvider("llama3", max_output_tokens=128, transport=tr).generate(msg)
+    assert captured[-1]["options"]["num_predict"] == 128
+
+
+def test_proxy_ip_handling_and_concurrent_quota_enforcement(monkeypatch: pytest.MonkeyPatch) -> None:
+    from importtrail.rag.hosted_chat import ChatLimits, client_ip_key
+
+    # Untrusted X-Forwarded-For is ignored by default.
+    monkeypatch.setenv("IMPORTTRAIL_TRUST_PROXY_HEADERS", "0")
+    assert client_ip_key("10.0.0.1", "203.0.113.9, 198.51.100.7") == "10.0.0.1"
+
+    # Opt-in uses rightmost valid IP appended by the reverse proxy.
+    monkeypatch.setenv("IMPORTTRAIL_TRUST_PROXY_HEADERS", "1")
+    assert client_ip_key("10.0.0.1", "203.0.113.9, 198.51.100.7") == "198.51.100.7"
+    assert client_ip_key("10.0.0.1", "not-an-ip") == "10.0.0.1"
+
+    # Concurrent threads cannot exceed global, session, or concurrency caps.
+    guard = HostedChatGuard()
+    limits = ChatLimits(
+        session_daily=3, ip_daily=10, global_daily=5, max_concurrent=2,
+        timeout_seconds=10.0, max_question_chars=1000, max_context_chars=8000,
+        max_history_turns=6, max_output_chars=4000, max_output_tokens=512,
+    )
+    def _attempt(i: int) -> bool:
+        try:
+            guard.check_and_consume(session_key=f"s-{i % 2}", ip_key="1.1.1.1", limits=limits)
+            return True
+        except ChatQuotaError:
+            return False
+
+    with ThreadPoolExecutor(max_workers=12) as pool:
+        results = list(pool.map(_attempt, range(20)))
+    assert sum(results) == 5
+    # Verify day rollover resets budgets.
+    guard._day = "2000-01-01"
+    guard.check_and_consume(session_key="s-0", ip_key="1.1.1.1", limits=limits)

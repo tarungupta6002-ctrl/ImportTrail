@@ -300,6 +300,47 @@ it('supports hosted lexical AI chat with allowlisted model, consent, citations, 
   );
 });
 
+it('clears conversation history, answers, and remote consent when repository changes', async () => {
+  api.lexicalStatus.mockResolvedValue({
+    indexed: true, state: 'ready', mode: 'lexical', lexical_ready: true,
+    file_count: 1, chunk_count: 2, configuration_stale: false,
+  });
+  api.lexicalChatConfig.mockResolvedValue({
+    hosted: true, enabled: true,
+    providers: [
+      { id: 'ollama', state: 'local_only', models: [], remote: false, requires_allowlist: false },
+      { id: 'gemini', state: 'configured', models: ['gemini-2.0-flash'], remote: true, requires_allowlist: true },
+      { id: 'openai', state: 'not_configured', models: [], remote: true, requires_allowlist: true },
+      { id: 'groq', state: 'not_configured', models: [], remote: true, requires_allowlist: true },
+      { id: 'openrouter', state: 'not_configured', models: [], remote: true, requires_allowlist: true },
+    ],
+    limits: {
+      session_daily: 10, ip_daily: 20, global_daily: 200, max_concurrent: 4,
+      timeout_seconds: 25, max_question_chars: 1000, max_context_chars: 8000,
+      max_history_turns: 6, max_output_chars: 4000,
+    },
+  });
+  const user = userEvent.setup();
+  const { rerender } = render(
+    <CodebaseChat root="gh:repo-a" sourceFiles={['src/api/client.ts']} onSelectFile={vi.fn()} serverMode="hosted" />,
+  );
+  expect(await screen.findByText(/1 indexed files.*FTS5 · BM25/)).toBeInTheDocument();
+  await user.type(screen.getByLabelText('Codebase question'), 'How does server health work?');
+  await user.click(screen.getByRole('checkbox'));
+  await user.click(screen.getByRole('button', { name: 'Ask AI' }));
+  expect(await screen.findByText(/Checks \/api\/health/)).toBeInTheDocument();
+  await user.click(screen.getByRole('checkbox'));
+  expect(screen.getByRole('checkbox')).toBeChecked();
+
+  // Switching repository clears previous answers and resets consent.
+  rerender(
+    <CodebaseChat root="gh:repo-b" sourceFiles={['src/api/client.ts']} onSelectFile={vi.fn()} serverMode="hosted" />,
+  );
+  expect(await screen.findByText(/1 indexed files.*FTS5 · BM25/)).toBeInTheDocument();
+  expect(screen.queryByText(/Checks \/api\/health/)).not.toBeInTheDocument();
+  expect(screen.getByRole('checkbox')).not.toBeChecked();
+});
+
 it('requires remote consent, supports follow-up history and reset', async () => {
   const user = userEvent.setup();
   render(<CodebaseChat root={ROOT} sourceFiles={['a.ts']} onSelectFile={vi.fn()} />);
