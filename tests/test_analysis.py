@@ -104,14 +104,18 @@ def test_missing_ambiguous_and_outside_root_create_no_edges(tmp_path: Path) -> N
 
 
 def test_syntax_errors_and_dynamic_targets_are_diagnostics(tmp_path: Path) -> None:
-    write(tmp_path, "bad.js", "const = ;\nconst x = require(name);\nimport('./dynamic.js');")
+    write(tmp_path, "bad.js", "const = ;\nconst x = require(name);\nimport('./dynamic.js');\nimport(target);")
 
     result = analyze_repository(tmp_path)
 
     codes = {diagnostic.code for diagnostic in result.diagnostics}
     assert "syntax_error" in codes
     assert "dynamic_specifier" in codes
-    assert "dynamic_import" in codes
+    assert "unresolved_import" in codes
+    dynamic_imports = [item for item in result.files[0].imports if item.kind == "dynamic_import"]
+    assert len(dynamic_imports) == 1
+    assert dynamic_imports[0].specifier == "./dynamic.js"
+    assert dynamic_imports[0].dynamic is True
     assert not result.dependencies
 
 

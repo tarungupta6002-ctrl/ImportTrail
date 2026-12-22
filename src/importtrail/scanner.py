@@ -12,6 +12,8 @@ DEFAULT_EXCLUDED_DIRS = frozenset(
     {
         ".git", ".venv", "node_modules", "dist", "build", "coverage",
         ".next", ".nuxt", ".pytest_cache", "__pycache__", ".mypy_cache", ".ruff_cache",
+        ".agent", ".agents", ".gemini", ".claude", ".cursor", ".windsurf",
+        ".vscode", ".idea", "out", ".turbo", ".vercel",
     }
 )
 """Directory names skipped at every depth by default."""

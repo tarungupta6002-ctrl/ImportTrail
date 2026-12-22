@@ -21,6 +21,8 @@ class RawImport:
     line: int
     specifier: str
     kind: ImportKind
+    type_only: bool = False
+    dynamic: bool = False
 
 
 def _language(path: str) -> Language:
@@ -34,14 +36,60 @@ def _language(path: str) -> Language:
 
 
 def _string_value(node: Node) -> str | None:
-    """Return an unescaped static string value, rejecting escapes and templates."""
-    if node.type != "string" or node.text is None:
+    """Return an unescaped static string or expressionless template literal."""
+    if node.text is None:
         return None
-    raw = node.text.decode("utf-8")
-    if len(raw) < 2 or raw[0] not in ("'", '"') or raw[-1] != raw[0]:
-        return None
-    value = raw[1:-1]
-    return None if "\\" in value else value
+    if node.type == "string":
+        raw = node.text.decode("utf-8")
+        if len(raw) < 2 or raw[0] not in ("'", '"') or raw[-1] != raw[0]:
+            return None
+        value = raw[1:-1]
+        return None if "\\" in value else value
+    if node.type == "template_string":
+        if any(child.type == "template_substitution" for child in node.named_children):
+            return None
+        raw = node.text.decode("utf-8")
+        if len(raw) < 2 or raw[0] != "`" or raw[-1] != "`":
+            return None
+        value = raw[1:-1]
+        return None if ("\\" in value or "${" in value) else value
+    return None
+
+
+def _is_type_only_import(node: Node) -> bool:
+    """Detect TS ``import type ...`` and all-type named specifier lists."""
+    # Check direct 'type' keyword child (import type Foo / import type { A }).
+    for child in node.children:
+        if child.type == "type":
+            return True
+    clause = next((c for c in node.named_children if c.type == "import_clause"), None)
+    if clause is None:
+        return False
+    # If clause contains a default identifier or namespace import, it is runtime.
+    for child in clause.named_children:
+        if child.type in ("identifier", "namespace_import"):
+            return False
+    named = next((c for c in clause.named_children if c.type == "named_imports"), None)
+    if named is None:
+        return False
+    specifiers = [c for c in named.named_children if c.type == "import_specifier"]
+    if not specifiers:
+        return False
+    return all(any(sub.type == "type" for sub in spec.children) for spec in specifiers)
+
+
+def _is_type_only_export(node: Node) -> bool:
+    """Detect TS ``export type ...`` and all-type re-export specifier lists."""
+    for child in node.children:
+        if child.type == "type":
+            return True
+    clause = next((c for c in node.named_children if c.type == "export_clause"), None)
+    if clause is None:
+        return False
+    specifiers = [c for c in clause.named_children if c.type == "export_specifier"]
+    if not specifiers:
+        return False
+    return all(any(sub.type == "type" for sub in spec.children) for spec in specifiers)
 
 
 def _export_names(node: Node) -> tuple[str, ...]:
@@ -87,29 +135,46 @@ def extract_source(
     def visit(node: Node) -> None:
         line = node.start_point.row + 1
         if node.type == "ERROR" or node.is_missing:
-            diagnostics.append(Diagnostic(path, line, "syntax_error", "Invalid syntax"))
+            diagnostics.append(Diagnostic(
+                path, line, "syntax_error", "Invalid syntax",
+                severity="error",
+                suggestion="Check this line for syntax issues or unsupported language features.",
+            ))
             return
         if node.type in {"import_statement", "export_statement", "call_expression"} and node.has_error:
-            diagnostics.append(Diagnostic(path, line, "syntax_error", "Invalid syntax in statement"))
+            diagnostics.append(Diagnostic(
+                path, line, "syntax_error", "Invalid syntax in statement",
+                severity="error",
+                suggestion="Verify this statement's syntax; partial imports inside it may be skipped.",
+            ))
             return
         if node.type == "import_statement":
             value = node.child_by_field_name("source")
             specifier = _string_value(value) if value is not None else None
             if specifier is None:
-                diagnostics.append(Diagnostic(path, line, "dynamic_specifier", "Import has no static string target"))
+                diagnostics.append(Diagnostic(
+                    path, line, "dynamic_specifier", "Import has no static string target",
+                    severity="info",
+                    suggestion="Use a static string literal so static analysis can trace this dependency.",
+                ))
             else:
-                imports.append(RawImport(line, specifier, "import"))
+                imports.append(RawImport(line, specifier, "import", type_only=_is_type_only_import(node)))
             return
         if node.type == "export_statement":
             value = node.child_by_field_name("source")
             specifier = _string_value(value) if value is not None else None
+            type_only = _is_type_only_export(node)
             if value is not None and specifier is None:
-                diagnostics.append(Diagnostic(path, line, "dynamic_specifier", "Re-export has no static string target"))
+                diagnostics.append(Diagnostic(
+                    path, line, "dynamic_specifier", "Re-export has no static string target",
+                    severity="info",
+                    suggestion="Use a static string literal for re-export targets.",
+                ))
             if specifier is not None:
-                imports.append(RawImport(line, specifier, "reexport"))
+                imports.append(RawImport(line, specifier, "reexport", type_only=type_only))
             raw = node.text or b""
             kind = "reexport" if value is not None else "default" if raw.startswith(b"export default") else "declaration"
-            exports.append(ExportRecord(path, line, kind, _export_names(node), specifier))
+            exports.append(ExportRecord(path, line, kind, _export_names(node), specifier, type_only=type_only))
             for child in node.named_children:
                 if child is not value:
                     visit(child)
@@ -121,11 +186,16 @@ def extract_source(
                 values = arguments.named_children if arguments is not None else []
                 specifier = _string_value(values[0]) if len(values) == 1 else None
                 if specifier is None:
-                    diagnostics.append(Diagnostic(path, line, "dynamic_specifier", "Call has no single static string target"))
+                    diagnostics.append(Diagnostic(
+                        path, line, "dynamic_specifier",
+                        "Runtime-dependent import/require cannot be resolved statically",
+                        severity="info",
+                        suggestion="Replace computed expressions with a static literal if static tracing is required.",
+                    ))
                 elif function.text == b"require":
                     imports.append(RawImport(line, specifier, "require"))
                 else:
-                    diagnostics.append(Diagnostic(path, line, "dynamic_import", "Dynamic import is not analyzed", specifier))
+                    imports.append(RawImport(line, specifier, "dynamic_import", dynamic=True))
                 return
         for child in node.named_children:
             visit(child)

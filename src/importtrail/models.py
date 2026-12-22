@@ -5,8 +5,9 @@ from typing import Any, Literal
 
 import networkx as nx
 
-ImportKind = Literal["import", "reexport", "require"]
+ImportKind = Literal["import", "reexport", "require", "dynamic_import"]
 Resolution = Literal["local", "external", "asset", "unresolved", "ambiguous"]
+Severity = Literal["error", "warning", "info"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -23,6 +24,8 @@ class ImportRecord:
     resolution: Resolution
     target: str | None = None
     candidates: tuple[str, ...] = ()
+    type_only: bool = False
+    dynamic: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         """Return a representation accepted by ``json.dumps``."""
@@ -38,6 +41,7 @@ class ExportRecord:
     kind: str
     names: tuple[str, ...] = ()
     specifier: str | None = None
+    type_only: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         """Return a representation accepted by ``json.dumps``."""
@@ -67,6 +71,8 @@ class Dependency:
     specifier: str
     kind: ImportKind
     external: bool
+    type_only: bool = False
+    dynamic: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         """Return a representation accepted by ``json.dumps``."""
@@ -83,9 +89,24 @@ class Diagnostic:
     message: str
     specifier: str | None = None
     candidates: tuple[str, ...] = ()
+    severity: Severity = "warning"
+    suggestion: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         """Return a representation accepted by ``json.dumps``."""
+        return asdict(self)
+
+
+@dataclass(frozen=True, slots=True)
+class SkippedFile:
+    """A source file intentionally omitted from analysis with a reason."""
+
+    path: str
+    reason: str
+    size_bytes: int | None = None
+
+    def to_dict(self) -> dict[str, Any]:
+        """Return a JSON-safe skipped file entry."""
         return asdict(self)
 
 
@@ -102,6 +123,8 @@ class AnalysisResult:
     dependencies: tuple[Dependency, ...]
     diagnostics: tuple[Diagnostic, ...]
     graph: nx.DiGraph = field(repr=False)
+    skipped_files: tuple[SkippedFile, ...] = ()
+    partial: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         """Return a deterministic, JSON-safe analysis representation."""
@@ -109,4 +132,6 @@ class AnalysisResult:
             "files": [record.to_dict() for record in self.files],
             "dependencies": [dependency.to_dict() for dependency in self.dependencies],
             "diagnostics": [diagnostic.to_dict() for diagnostic in self.diagnostics],
+            "skipped_files": [item.to_dict() for item in self.skipped_files],
+            "partial": self.partial,
         }
