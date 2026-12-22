@@ -45,10 +45,12 @@ class ImportData(BaseModel):
     source: str
     line: int
     specifier: str
-    kind: Literal["import", "reexport", "require"]
+    kind: Literal["import", "reexport", "require", "dynamic_import"]
     resolution: Literal["local", "external", "asset", "unresolved", "ambiguous"]
     target: str | None
     candidates: list[str]
+    type_only: bool = False
+    dynamic: bool = False
 
 
 class ExportData(BaseModel):
@@ -59,6 +61,7 @@ class ExportData(BaseModel):
     kind: str
     names: list[str]
     specifier: str | None
+    type_only: bool = False
 
 
 class FileData(BaseModel):
@@ -76,8 +79,10 @@ class DependencyData(BaseModel):
     target: str
     line: int
     specifier: str
-    kind: Literal["import", "reexport", "require"]
+    kind: Literal["import", "reexport", "require", "dynamic_import"]
     external: bool
+    type_only: bool = False
+    dynamic: bool = False
 
 
 class DiagnosticData(BaseModel):
@@ -89,6 +94,16 @@ class DiagnosticData(BaseModel):
     message: str
     specifier: str | None
     candidates: list[str]
+    severity: Literal["error", "warning", "info"] = "warning"
+    suggestion: str | None = None
+
+
+class SkippedFileData(BaseModel):
+    """A source file omitted from analysis with an explicit reason."""
+
+    path: str
+    reason: str
+    size_bytes: int | None = None
 
 
 class GraphNode(BaseModel):
@@ -118,6 +133,9 @@ class AnalyzeResponse(BaseModel):
     edges: list[GraphEdge]
     cycles: list[list[str]]
     cycles_truncated: bool
+    type_only_cycles: list[list[str]] = Field(default_factory=list)
+    skipped_files: list[SkippedFileData] = Field(default_factory=list)
+    partial: bool = False
 
 
 class ImpactRequest(BaseModel):

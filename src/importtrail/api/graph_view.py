@@ -27,4 +27,5 @@ def graph_payload(result: AnalysisResult) -> dict[str, object]:
         "edges": edges,
         "cycles": [list(cycle) for cycle in report.cycles],
         "cycles_truncated": report.truncated,
+        "type_only_cycles": [list(cycle) for cycle in report.type_only_cycles],
     }

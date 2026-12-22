@@ -9,6 +9,7 @@ from __future__ import annotations
 import base64
 from collections import OrderedDict
 from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from contextlib import contextmanager
 from dataclasses import dataclass
 from email.message import Message
@@ -31,6 +32,7 @@ from urllib.request import ProxyHandler, Request, build_opener
 from importtrail.rag.storage import cleanup_orphaned_snapshot_indexes, remove_index_dirs_for_root
 from importtrail.resolver import ASSET_EXTENSIONS
 from importtrail.scanner import DEFAULT_EXCLUDED_DIRS, SOURCE_EXTENSIONS
+from importtrail.tsconfig import is_config_filename
 
 _OWNER = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?")
 _REPO = re.compile(r"[A-Za-z0-9_.-]{1,100}")
@@ -39,12 +41,46 @@ _WINDOWS_FORBIDDEN = set('<>:"\\|?*')
 _DEVICE = re.compile(r"(?i)^(?:con|prn|aux|nul|conin\$|conout\$|clock\$|com[1-9¹²³]|lpt[1-9¹²³])(?:\.|$)")
 _MAX_TREE_BYTES = 8_000_000
 _MAX_FILE_BYTES = 256_000
-_MAX_TOTAL_BYTES = 8_000_000
-_MAX_FILES = 300
+_MAX_TOTAL_BYTES = 12_000_000
+_MAX_FILES = 600
+_HARD_MAX_FILES = 1000
+_HARD_MAX_TOTAL_BYTES = 24_000_000
+_MAX_CONFIG_FILES = 64
 _MAX_ASSET_FILES = 2000
 _MAX_ENTRIES = 10000
 _MAX_CACHE_BYTES = 256_000_000
+_MAX_BLOB_WORKERS = 8
+_DEFAULT_TIMEOUT_SECONDS = 90
+_HARD_MAX_TIMEOUT_SECONDS = 180
+_TRANSIENT_HTTP = frozenset({502, 503, 504})
+_RETRY_BACKOFFS = (0.25, 0.6)
 _TTL_SECONDS = 7 * 24 * 3600
+
+
+def _bounded_int_env(name: str, default: int, ceiling: int) -> int:
+    raw = os.environ.get(name, "").strip()
+    if not raw:
+        return default
+    try:
+        parsed = int(raw)
+        if parsed > 0:
+            return min(parsed, ceiling)
+    except ValueError:
+        pass
+    return default
+
+
+def _max_files_budget() -> int:
+    # Respect monkeypatched module-level _MAX_FILES in tests when env is unset.
+    return _bounded_int_env("IMPORTTRAIL_GITHUB_MAX_FILES", _MAX_FILES, _HARD_MAX_FILES)
+
+
+def _max_total_bytes_budget() -> int:
+    return _bounded_int_env("IMPORTTRAIL_GITHUB_MAX_BYTES", _MAX_TOTAL_BYTES, _HARD_MAX_TOTAL_BYTES)
+
+
+def _import_timeout_seconds() -> int:
+    return _bounded_int_env("IMPORTTRAIL_GITHUB_TIMEOUT_SECONDS", _DEFAULT_TIMEOUT_SECONDS, _HARD_MAX_TIMEOUT_SECONDS)
 
 
 class GitHubError(ValueError):
@@ -140,32 +176,45 @@ class GitHubClient:
             if not re.fullmatch(r"[A-Za-z0-9._~-]{1,512}", self._token):
                 raise GitHubError("Invalid server GitHub credential configuration.", 503)
             request.add_unredirected_header("Authorization", f"Bearer {self._token}")
-        try:
-            with self._opener.open(request, timeout=15) as response:
-                if response.geturl() != request.full_url:
-                    raise GitHubError("GitHub API redirect rejected")
-                data = response.read(limit + 1)
-                if len(data) > limit:
-                    raise GitHubError("GitHub response exceeds the download limit", 413)
-        except HTTPError as error:
-            error.close()
-            if error.code == 429 or (error.code == 403 and (
-                    error.headers.get("X-RateLimit-Remaining") == "0" or "Retry-After" in error.headers)):
-                retry_at = _retry_time(error.headers, time.time())
-                if retry_at:
-                    with self._quota_lock:
-                        self._retry_at = max(self._retry_at, retry_at)
-                    raise GitHubError("GitHub API rate limit reached.", 429, retry_at=retry_at) from None
-                raise GitHubError("GitHub API rate limit reached. Try again later.", 429) from None
-            if error.code == 401:
-                raise GitHubError("GitHub rejected the server credential. Contact the operator.", 503) from None
-            if error.code == 403:
-                raise GitHubError("GitHub denied access to this repository.", 403) from None
-            if error.code == 404:
-                raise GitHubError("Public GitHub repository or revision not found", 404) from None
-            raise GitHubError(f"GitHub API returned HTTP {error.code}", 502) from None
-        except (TimeoutError, URLError, OSError):
-            raise GitHubError("GitHub API is unavailable; retry later", 502) from None
+        data = b""
+        for attempt in range(len(_RETRY_BACKOFFS) + 1):
+            try:
+                with self._opener.open(request, timeout=15) as response:
+                    if response.geturl() != request.full_url:
+                        raise GitHubError("GitHub API redirect rejected")
+                    data = response.read(limit + 1)
+                    if len(data) > limit:
+                        raise GitHubError("GitHub response exceeds the download limit", 413)
+                break
+            except HTTPError as error:
+                error.close()
+                if error.code == 429 or (error.code == 403 and (
+                        error.headers.get("X-RateLimit-Remaining") == "0" or "Retry-After" in error.headers)):
+                    retry_at = _retry_time(error.headers, time.time())
+                    if retry_at:
+                        with self._quota_lock:
+                            self._retry_at = max(self._retry_at, retry_at)
+                        raise GitHubError("GitHub API rate limit reached.", 429, retry_at=retry_at) from None
+                    raise GitHubError("GitHub API rate limit reached. Try again later.", 429) from None
+                if error.code in _TRANSIENT_HTTP and attempt < len(_RETRY_BACKOFFS):
+                    time.sleep(_RETRY_BACKOFFS[attempt])
+                    continue
+                if error.code == 401:
+                    raise GitHubError("GitHub rejected the server credential. Contact the operator.", 503) from None
+                if error.code == 403:
+                    raise GitHubError("GitHub denied access to this repository.", 403) from None
+                if error.code == 404:
+                    raise GitHubError("Public GitHub repository or revision not found", 404) from None
+                raise GitHubError(f"GitHub API returned HTTP {error.code}", 502) from None
+            except (TimeoutError, URLError, OSError) as error:
+                transient = isinstance(error, (TimeoutError, ConnectionError)) or (
+                    isinstance(error, URLError)
+                    and isinstance(error.reason, (TimeoutError, ConnectionError))
+                )
+                if transient and attempt < len(_RETRY_BACKOFFS):
+                    time.sleep(_RETRY_BACKOFFS[attempt])
+                    continue
+                raise GitHubError("GitHub API is unavailable; retry later", 502) from None
         try:
             value = json.loads(data)
         except (ValueError, UnicodeError):
@@ -187,12 +236,20 @@ class Snapshot:
     root: Path
     created_at: float
     file_count: int
+    skipped_files: tuple[dict[str, object], ...] = ()
+    partial: bool = False
 
     def to_dict(self) -> dict[str, object]:
-        return {"repository_id": self.token, "owner": self.owner, "repo": self.repo,
-                "commit": self.commit, "requested_ref": self.requested_ref,
-                "file_count": self.file_count, "source_url":
-                f"https://github.com/{self.owner}/{self.repo}/tree/{self.commit}"}
+        payload: dict[str, object] = {
+            "repository_id": self.token, "owner": self.owner, "repo": self.repo,
+            "commit": self.commit, "requested_ref": self.requested_ref,
+            "file_count": self.file_count, "source_url":
+            f"https://github.com/{self.owner}/{self.repo}/tree/{self.commit}",
+        }
+        if self.partial or self.skipped_files:
+            payload["skipped_files"] = list(self.skipped_files)
+            payload["partial"] = True
+        return payload
 
 
 class SnapshotStore:
@@ -326,9 +383,13 @@ class SnapshotStore:
                         and secrets.compare_digest(value["session"], session)
                         and time.time() - value["created_at"] <= _TTL_SECONDS
                         and (folder / "source").is_dir()):
+                    raw_skipped = value.get("skipped_files") or []
+                    skipped = tuple(item for item in raw_skipped if isinstance(item, dict))
                     return Snapshot(token, value["owner"], value["repo"], value["commit"],
                                     value["requested_ref"], folder / "source",
-                                    value["created_at"], value["file_count"])
+                                    value["created_at"], value["file_count"],
+                                    skipped_files=skipped,
+                                    partial=bool(value.get("partial", bool(skipped))))
             except (OSError, ValueError, KeyError, TypeError):
                 continue
         raise GitHubError("Unknown or expired repository snapshot", 404)
@@ -358,7 +419,9 @@ class SnapshotStore:
     def import_repository(self, url: str, ref: str | None, session: str,
                           refresh: bool = False) -> Snapshot:
         """Resolve a public ref and atomically publish verified source blobs."""
-        deadline = time.monotonic() + 60
+        max_files = _max_files_budget()
+        max_total_bytes = _max_total_bytes_budget()
+        deadline = time.monotonic() + _import_timeout_seconds()
         owner, repo = parse_url(url)
         if not re.fullmatch(r"[0-9a-f]{64}", session):
             raise GitHubError("Invalid import session", 403)
@@ -397,6 +460,8 @@ class SnapshotStore:
         if not isinstance(entries, list) or len(entries) > _MAX_ENTRIES:
             raise GitHubError("Repository has too many entries", 413)
         selected: list[tuple[str, str, int]] = []
+        configs: list[tuple[str, str, int]] = []
+        skipped_files: list[dict[str, object]] = []
         assets: list[str] = []
         seen: set[str] = set()
         seen_components: dict[str, str] = {}
@@ -418,11 +483,14 @@ class SnapshotStore:
             seen.add(folded)
             if entry.get("type") != "blob" or entry.get("mode") not in ("100644", "100755"):
                 continue
-            if any(part in DEFAULT_EXCLUDED_DIRS for part in path.split("/")[:-1]):
+            parts = path.split("/")
+            if any(part in DEFAULT_EXCLUDED_DIRS for part in parts[:-1]):
                 continue
+            filename = parts[-1]
             suffix = PurePosixPath(path).suffix.lower()
             is_source = suffix in SOURCE_EXTENSIONS
-            if not is_source and suffix not in ASSET_EXTENSIONS:
+            is_config = is_config_filename(filename)
+            if not is_source and not is_config and suffix not in ASSET_EXTENSIONS:
                 continue
             size, blob_sha = entry.get("size"), entry.get("sha")
             if not isinstance(size, int) or size < 0:
@@ -431,15 +499,27 @@ class SnapshotStore:
                 raise GitHubError("Invalid GitHub blob identity", 502)
             if is_source:
                 if size > _MAX_FILE_BYTES:
-                    raise GitHubError("Repository file exceeds the size limit", 413)
+                    skipped_files.append({
+                        "path": path,
+                        "reason": "exceeds_file_size_limit",
+                        "size_bytes": size,
+                    })
+                    continue
                 total += size
-                if total > _MAX_TOTAL_BYTES or len(selected) >= _MAX_FILES:
+                if total > max_total_bytes or len(selected) >= max_files:
                     raise GitHubError("Repository exceeds the import budget", 413)
                 selected.append((path, blob_sha.lower(), size))
+            elif is_config:
+                if size <= _MAX_FILE_BYTES and len(configs) < _MAX_CONFIG_FILES:
+                    configs.append((path, blob_sha.lower(), size))
             else:
                 if len(assets) >= _MAX_ASSET_FILES:
                     raise GitHubError("Repository exceeds the asset metadata budget", 413)
                 assets.append(path)
+        if skipped_files and not selected:
+            raise GitHubError("Repository file exceeds the size limit", 413)
+
+        to_fetch = selected + configs
         staging = Path(tempfile.mkdtemp(prefix=".incoming-", dir=self.base))
         try:
             root = staging / "source"
@@ -448,18 +528,50 @@ class SnapshotStore:
                 target = root.joinpath(*path.split("/"))
                 target.parent.mkdir(parents=True, exist_ok=True)
                 target.write_bytes(b"")
-            for path, blob_sha, size in selected:
-                if time.monotonic() > deadline:
-                    raise GitHubError("GitHub import exceeded its time budget", 504)
-                content = self._read_blob(owner, repo, blob_sha, size)
+
+            fetched: dict[str, bytes] = {}
+            if len(to_fetch) <= 4:
+                for path, blob_sha, size in to_fetch:
+                    if time.monotonic() > deadline:
+                        raise GitHubError("GitHub import exceeded its time budget", 504)
+                    fetched[path] = self._read_blob(owner, repo, blob_sha, size)
+            else:
+                cancel = threading.Event()
+
+                def _download(item: tuple[str, str, int]) -> tuple[str, bytes]:
+                    item_path, item_sha, item_size = item
+                    if cancel.is_set() or time.monotonic() > deadline:
+                        raise GitHubError("GitHub import exceeded its time budget", 504)
+                    return item_path, self._read_blob(owner, repo, item_sha, item_size)
+
+                with ThreadPoolExecutor(max_workers=_MAX_BLOB_WORKERS) as pool:
+                    futures = [pool.submit(_download, item) for item in to_fetch]
+                    try:
+                        for future in as_completed(futures):
+                            if time.monotonic() > deadline:
+                                cancel.set()
+                                raise GitHubError("GitHub import exceeded its time budget", 504)
+                            item_path, content = future.result()
+                            fetched[item_path] = content
+                    except Exception:
+                        cancel.set()
+                        for f in futures:
+                            f.cancel()
+                        raise
+
+            for path, _blob_sha, _size in to_fetch:
                 target = root.joinpath(*path.split("/"))
                 target.parent.mkdir(parents=True, exist_ok=True)
-                target.write_bytes(content)
+                target.write_bytes(fetched[path])
             token = "gh:" + secrets.token_hex(24)
             now = time.time()
-            manifest = {"token": token, "session": session, "owner": owner, "repo": repo,
-                        "commit": commit.lower(), "requested_ref": requested,
-                        "created_at": now, "file_count": len(selected)}
+            partial = bool(skipped_files)
+            manifest = {
+                "token": token, "session": session, "owner": owner, "repo": repo,
+                "commit": commit.lower(), "requested_ref": requested,
+                "created_at": now, "file_count": len(selected),
+                "skipped_files": skipped_files, "partial": partial,
+            }
             (staging / "manifest.json").write_text(json.dumps(manifest, sort_keys=True),
                                                    encoding="utf-8")
             try:
@@ -470,8 +582,11 @@ class SnapshotStore:
                 existing = json.loads((destination / "manifest.json").read_text(encoding="utf-8"))
                 return self.find(existing["token"], session)
             self.cleanup()
-            return Snapshot(token, owner, repo, commit.lower(), requested,
-                            destination / "source", now, len(selected))
+            return Snapshot(
+                token, owner, repo, commit.lower(), requested,
+                destination / "source", now, len(selected),
+                skipped_files=tuple(skipped_files), partial=partial,
+            )
         finally:
             if staging.exists():
                 shutil.rmtree(staging)

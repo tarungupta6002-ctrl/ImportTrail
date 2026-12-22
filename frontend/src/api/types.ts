@@ -1,6 +1,7 @@
 /** Data returned by the local ImportTrail API. */
-export type ImportKind = 'import' | 'reexport' | 'require';
+export type ImportKind = 'import' | 'reexport' | 'require' | 'dynamic_import';
 export type Resolution = 'local' | 'external' | 'asset' | 'unresolved' | 'ambiguous';
+export type DiagnosticSeverity = 'error' | 'warning' | 'info';
 
 export interface ImportData {
   source: string;
@@ -10,6 +11,8 @@ export interface ImportData {
   resolution: Resolution;
   target: string | null;
   candidates: string[];
+  type_only?: boolean;
+  dynamic?: boolean;
 }
 
 export interface ExportData {
@@ -18,6 +21,7 @@ export interface ExportData {
   kind: string;
   names: string[];
   specifier: string | null;
+  type_only?: boolean;
 }
 
 export interface FileData {
@@ -33,6 +37,8 @@ export interface DependencyData {
   specifier: string;
   kind: ImportKind;
   external: boolean;
+  type_only?: boolean;
+  dynamic?: boolean;
 }
 
 export interface DiagnosticData {
@@ -42,6 +48,14 @@ export interface DiagnosticData {
   message: string;
   specifier: string | null;
   candidates: string[];
+  severity?: DiagnosticSeverity;
+  suggestion?: string | null;
+}
+
+export interface SkippedFileData {
+  path: string;
+  reason: string;
+  size_bytes?: number | null;
 }
 
 export interface GraphNodeData {
@@ -71,6 +85,9 @@ export interface AnalysisResponse {
   edges: GraphEdgeData[];
   cycles: string[][];
   cycles_truncated: boolean;
+  type_only_cycles?: string[][];
+  skipped_files?: SkippedFileData[];
+  partial?: boolean;
 }
 
 export interface GitHubSnapshot {
@@ -81,6 +98,8 @@ export interface GitHubSnapshot {
   requested_ref: string;
   file_count: number;
   source_url: string;
+  skipped_files?: SkippedFileData[];
+  partial?: boolean;
 }
 
 export interface MLChunk {

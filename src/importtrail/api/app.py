@@ -192,7 +192,34 @@ async def analyze(request: AnalyzeRequest, http_request: Request) -> AnalyzeResp
                 result = analyze_repository(root, request.exclude)
                 payload = result.to_dict()
                 payload.update(graph_payload(result))
-                payload["root"] = request.path if request.path.startswith("gh:") else str(root)
+                if request.path.startswith("gh:"):
+                    payload["root"] = request.path
+                    try:
+                        snap = _snapshots.find(request.path, _session(http_request))
+                    except GitHubError:
+                        snap = None
+                    if snap is not None and snap.skipped_files:
+                        existing = list(payload.get("skipped_files", []))
+                        for item in snap.skipped_files:
+                            existing.append({
+                                "path": str(item.get("path", "")),
+                                "reason": str(item.get("reason", "exceeds_file_size_limit")),
+                                "size_bytes": item.get("size_bytes"),
+                            })
+                            payload["diagnostics"].append({
+                                "source": str(item.get("path", "")),
+                                "line": 1,
+                                "code": "skipped_file",
+                                "message": f"Skipped oversized source file during GitHub import ({item.get('size_bytes', 'unknown')} bytes).",
+                                "specifier": None,
+                                "candidates": [],
+                                "severity": "warning",
+                                "suggestion": "Exclude generated/vendored files or inspect this file locally.",
+                            })
+                        payload["skipped_files"] = existing
+                        payload["partial"] = True
+                else:
+                    payload["root"] = str(root)
                 return AnalyzeResponse.model_validate(payload)
         return await run_in_threadpool(_run)
     except MLLimitError as error:
