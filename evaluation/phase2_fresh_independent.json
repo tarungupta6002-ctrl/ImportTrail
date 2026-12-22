@@ -1,0 +1,102 @@
+{
+  "version": "1.0",
+  "description": "Fresh independent holdout evaluation set (never used during ranking adjustments) plus misleading/ambiguous queries.",
+  "queries": [
+    {
+      "id": "fresh-it-export-graph",
+      "repo": "importtrail",
+      "split": "fresh",
+      "query": "Where does the frontend store the current GitHub snapshot URL?",
+      "expected_paths": ["src/StudioPage.tsx", "src/api/client.ts"],
+      "expected_symbols": ["StudioPage", "githubSource"]
+    },
+    {
+      "id": "fresh-it-impact-panel",
+      "repo": "importtrail",
+      "split": "fresh",
+      "query": "Where are direct and indirect dependents displayed to the user?",
+      "expected_paths": ["src/components/ImpactPanel.tsx"],
+      "expected_symbols": ["ImpactPanel"]
+    },
+    {
+      "id": "fresh-it-file-details",
+      "repo": "importtrail",
+      "split": "fresh",
+      "query": "Which component renders imports and exports for the selected node?",
+      "expected_paths": ["src/components/DetailsPanel.tsx"],
+      "expected_symbols": ["DetailsPanel"]
+    },
+    {
+      "id": "fresh-it-brand-logo",
+      "repo": "importtrail",
+      "split": "fresh",
+      "query": "Where is the ImportTrail logo mark component defined?",
+      "expected_paths": ["src/components/Brand.tsx"],
+      "expected_symbols": ["Brand"]
+    },
+    {
+      "id": "fresh-vy-audit-log",
+      "repo": "vyntra",
+      "split": "fresh",
+      "query": "Where are administrator audit log actions recorded?",
+      "expected_paths": ["src/lib/audit.ts"],
+      "expected_symbols": ["logAdminAction", "listAuditLogs"]
+    },
+    {
+      "id": "fresh-vy-currency-inr",
+      "repo": "vyntra",
+      "split": "fresh",
+      "query": "Where are prices formatted into Indian Rupees?",
+      "expected_paths": ["src/lib/utils.ts"],
+      "expected_symbols": ["formatINR"]
+    },
+    {
+      "id": "fresh-vy-cache-invalidate",
+      "repo": "vyntra",
+      "split": "fresh",
+      "query": "How is cached product data invalidated after an update?",
+      "expected_paths": ["src/lib/cache-invalidation.ts"],
+      "expected_symbols": ["invalidateProduct"]
+    },
+    {
+      "id": "fresh-vy-vendor-ownership",
+      "repo": "vyntra",
+      "split": "fresh",
+      "query": "Where does the backend check vendor ownership authorization?",
+      "expected_paths": ["src/lib/auth.ts"],
+      "expected_symbols": ["verifyVendorOwnership", "requireVendor"]
+    },
+    {
+      "id": "ambig-it-stripe",
+      "repo": "importtrail",
+      "split": "misleading",
+      "query": "Where is the Stripe checkout session webhook verified?",
+      "expected_paths": [],
+      "expected_symbols": []
+    },
+    {
+      "id": "ambig-it-database",
+      "repo": "importtrail",
+      "split": "misleading",
+      "query": "How are PostgreSQL Prisma migrations executed on startup?",
+      "expected_paths": [],
+      "expected_symbols": []
+    },
+    {
+      "id": "ambig-vy-theme-ml",
+      "repo": "vyntra",
+      "split": "misleading",
+      "query": "Where is the WebAssembly ONNX embedding worker initialized?",
+      "expected_paths": [],
+      "expected_symbols": []
+    },
+    {
+      "id": "ambig-vy-dagre",
+      "repo": "vyntra",
+      "split": "misleading",
+      "query": "How are dependency graph nodes positioned with Dagre layout?",
+      "expected_paths": [],
+      "expected_symbols": []
+    }
+  ]
+}

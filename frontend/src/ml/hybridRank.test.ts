@@ -80,4 +80,47 @@ describe('hybridRank', () => {
     );
     expect(outcome.hits[0].chunk.path).toBe('src/auth.test.ts');
   });
+
+  it('prevents a low-ranked dual-list caller from beating a rank-1 library implementation', () => {
+    const impl = {
+      ...healthChunk,
+      id: 'src/lib/wishlist.ts:1:function',
+      path: 'src/lib/wishlist.ts',
+      name: 'addWishlistItem',
+      text: 'export function addWishlistItem(userId: string, productId: string) { return { duplicate: false }; }',
+    };
+    const caller = {
+      ...healthChunk,
+      id: 'src/components/wishlist-view.tsx:1:function',
+      path: 'src/components/wishlist-view.tsx',
+      name: 'WishlistView',
+      text: 'export function WishlistView() { return <div>wishlist</div>; }',
+    };
+    const padSem = Array.from({ length: 12 }, (_, i) => ({
+      chunk: { ...caller, id: `pad-s-${i}`, path: `src/pages/p${i}.tsx`, name: `Page${i}`, text: 'return null;' },
+      score: 0.4 - i * 0.01,
+      graph_context: { imports: [], dependents: [] },
+    }));
+    const padLex = Array.from({ length: 12 }, (_, i) => ({
+      chunk: { ...caller, id: `pad-l-${i}`, path: `src/pages/l${i}.tsx`, name: `Lex${i}`, text: 'return null;' },
+      rank: i + 2, score: 0.01, lexical_rank: i + 2, lexical_score: 2, semantic_rank: null, semantic_score: null,
+    }));
+    const outcome = rankHybridResults(
+      'How are duplicate wishlist items prevented?',
+      [...padSem, { chunk: caller, score: 0.25, graph_context: { imports: [], dependents: [] } }],
+      [
+        {
+          chunk: impl, rank: 1, score: 0.016, lexical_rank: 1, lexical_score: 12,
+          semantic_rank: null, semantic_score: null, confidence: 'strong',
+        },
+        ...padLex,
+        {
+          chunk: caller, rank: 14, score: 0.01, lexical_rank: 14, lexical_score: 1,
+          semantic_rank: null, semantic_score: null, confidence: 'weak',
+        },
+      ],
+    );
+    expect(outcome.hits[0].chunk.path).toBe('src/lib/wishlist.ts');
+    expect(outcome.bestMatch?.chunk.name).toBe('addWishlistItem');
+  });
 });

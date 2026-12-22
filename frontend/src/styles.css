@@ -329,6 +329,7 @@ code, pre, .preview-path, .react-flow__node, .studio-main .font-mono { font-fami
 .ml-cluster-map h3 span { color: var(--muted); font-weight: 400; }
 .ml-cluster-map button { display: block; width: 100%; margin-top: .2rem; padding: .4rem; border: 1px solid transparent; background: transparent; color: var(--text); font: .7rem 'JetBrains Mono',monospace; text-align: left; overflow-wrap: anywhere; }
 .ml-cluster-map small { color: var(--accent); }
+.ml-chunk-range { color: var(--muted); font-size: .64rem; white-space: nowrap; }
 .ml-selected-chunk { margin-top: .8rem; padding-top: .7rem; border-top: 1px solid #c7c9c9; }
 .ml-metric-filter { display: inline-flex; align-items: center; gap: .5rem; margin: .4rem 0; color: var(--muted); font-size: .75rem; }
 .ml-metric-filter select { min-height: 30px; }
@@ -359,7 +360,7 @@ code, pre, .preview-path, .react-flow__node, .studio-main .font-mono { font-fami
 .code-line-match { background: color-mix(in srgb, var(--accent) 16%, transparent); border-left: 2px solid var(--accent); padding-left: .25rem; margin-left: -.25rem; }
 [data-theme='dark'] .ml-best-match, [data-theme='dark'] .ml-no-strong { background: #141923; }
 [data-theme='dark'] .ml-why li, [data-theme='dark'] .ml-expand-btn, [data-theme='dark'] .ml-conf-badge { border-color: var(--line); }
-@media (max-width: 760px) { .ml-heading { display: block; }.ml-model-badge { display: block; margin-top: .5rem; }.ml-model-bar, .ml-action-bar, .ml-results, .ml-heading, .ml-browser-model { padding-left: .7rem; padding-right: .7rem; }.ml-workspace > .ml-notice { padding-left: .7rem; padding-right: .7rem; }.ml-model-bar .ml-index-state { flex: 1 1 100%; }.ml-model-bar label:first-child, .ml-model-bar label:nth-child(2) { flex: 1 1 100%; min-width: 0; }.ml-model-bar .input { width: 100%; min-width: 0; }.ml-tabs button { flex: 1 1 50%; }.ml-compare { grid-template-columns: 1fr; }.ml-hit-head { flex-direction: column; align-items: flex-start; } }
+@media (max-width: 760px) { .ml-heading { display: block; }.ml-model-badge { display: block; margin-top: .5rem; }.ml-model-bar, .ml-action-bar, .ml-results, .ml-heading, .ml-browser-model { padding-left: .7rem; padding-right: .7rem; }.ml-workspace > .ml-notice { padding-left: .7rem; padding-right: .7rem; }.ml-model-bar .ml-index-state { flex: 1 1 100%; }.ml-model-bar label:first-child, .ml-model-bar label:nth-child(2) { flex: 1 1 100%; min-width: 0; }.ml-model-bar .input { width: 100%; min-width: 0; }.ml-action-bar .ml-grow { flex: 1 1 100%; min-width: 0; }.ml-action-bar .input { width: 100%; min-width: 0; }.ml-action-bar .button { width: 100%; }.ml-tabs button { flex: 1 1 50%; }.ml-compare { grid-template-columns: 1fr; }.ml-hit-head { flex-direction: column; align-items: flex-start; } }
 [data-theme='dark'] .ml-workspace, [data-theme='dark'] .ml-model-bar, [data-theme='dark'] .ml-action-bar, [data-theme='dark'] .ml-tabs, [data-theme='dark'] .ml-tabs button, [data-theme='dark'] .ml-results, [data-theme='dark'] .ml-result-row, [data-theme='dark'] .ml-anomaly-row { border-color: var(--line); }
 .graph-reset-button { height: 29px; padding: 0 .55rem; border: 1px solid var(--line); border-radius: 3px; background: var(--surface); color: var(--text); font-size: .72rem; font-weight: 600; white-space: nowrap; }
 .graph-reset-button:hover { border-color: var(--interactive); color: var(--interactive); }

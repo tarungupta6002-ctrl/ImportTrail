@@ -4,7 +4,7 @@ import type { MLChunk } from '../api/types';
 export const BROWSER_MODEL_ID = 'Xenova/all-MiniLM-L6-v2';
 export const BROWSER_MODEL_COMMIT = '751bff37182d3f1213fa05d7196b954e230abad9';
 export const BROWSER_MODEL_DTYPE = 'q8';
-const BATCH_SIZE = 8;
+const BATCH_SIZE = 4;
 
 type ProgressPayload = {
   status?: string;
@@ -63,7 +63,8 @@ function splitBatch(tensor: { data: Float32Array; dims: number[] }, count: numbe
 
 function chunkInput(chunk: MLChunk): string {
   const symbol = chunk.name ? `${chunk.kind} ${chunk.name}` : chunk.kind;
-  return `${chunk.path}\n${symbol}\n${chunk.text.slice(0, 1800)}`;
+  // all-MiniLM-L6-v2 truncates at 256 tokens (~900 chars); avoid wasting WASM CPU past that limit.
+  return `${chunk.path}\n${symbol}\n${chunk.text.slice(0, 900)}`;
 }
 
 async function ensureModel(requestId: number): Promise<FeatureExtractor> {
@@ -132,17 +133,25 @@ self.onmessage = async (event: MessageEvent<WorkerRequest>) => {
         return;
       }
       const chunks = message.chunks;
-      const vectors: Float32Array[] = [];
-      for (let start = 0; start < chunks.length; start += BATCH_SIZE) {
+      // Sort by input length before batching so short chunks are never padded to 256 tokens.
+      const order = chunks
+        .map((chunk, origIdx) => ({ origIdx, input: chunkInput(chunk) }))
+        .sort((a, b) => a.input.length - b.input.length);
+      const vectors: Float32Array[] = new Array(chunks.length);
+      let done = 0;
+      for (let start = 0; start < order.length; start += BATCH_SIZE) {
         if (token !== activeCancelToken) {
           self.postMessage({ id: message.id, type: 'error', message: 'Browser indexing cancelled.' });
           return;
         }
-        const batch = chunks.slice(start, start + BATCH_SIZE);
-        const inputs = batch.map(chunkInput);
+        const batch = order.slice(start, start + BATCH_SIZE);
+        const inputs = batch.map((item) => item.input);
         const output = await model(inputs.length === 1 ? inputs[0] : inputs, { pooling: 'mean', normalize: true });
-        vectors.push(...splitBatch(output, inputs.length));
-        const done = Math.min(chunks.length, start + batch.length);
+        const batchVectors = splitBatch(output, inputs.length);
+        for (let j = 0; j < batch.length; j += 1) {
+          vectors[batch[j].origIdx] = batchVectors[j];
+        }
+        done = Math.min(order.length, start + batch.length);
         self.postMessage({
           id: message.id,
           type: 'index_progress',

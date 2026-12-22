@@ -693,12 +693,18 @@ export function MLDashboard({
       )}
       <div className="ml-cluster-map">{clusters.clusters.map((group) => <section key={group.id}>
         <h3>{group.label ? group.label : `Group ${group.id + 1}`} <span>{group.chunk_ids.length} chunks</span></h3>
-        {group.chunk_ids.map((id) => <button type="button" key={id}
-          aria-pressed={selectedChunk === id} onClick={() => setSelectedChunk(id)}>
-          {clusters.chunks[id]?.name || clusters.chunks[id]?.path || id}
-          {id === group.representative_id && (
-            <small title="Chunk closest to this cluster’s center."> representative</small>
-          )}</button>)}
+        {group.chunk_ids.map((id) => {
+          const item = clusters.chunks[id];
+          const label = item?.name || item?.path || id;
+          const range = item ? `L${item.start_line}–${item.end_line}` : null;
+          return <button type="button" key={id}
+            aria-pressed={selectedChunk === id} onClick={() => setSelectedChunk(id)}>
+            <span>{label}</span>
+            {range && <span className="ml-chunk-range"> {range}</span>}
+            {id === group.representative_id && (
+              <small title="Chunk closest to this cluster’s center."> representative</small>
+            )}</button>;
+        })}
       </section>)}</div>
       {selected && <div className="ml-selected-chunk"><h3>{selected.name || selected.kind}</h3>
         {reference(selected)}<CodeSnippet code={selected.text.slice(0, 4000)} startLine={selected.start_line} /></div>}

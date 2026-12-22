@@ -19,7 +19,7 @@ _QUERY_TERMS = re.compile(r"\w+", re.UNICODE)
 _CAMEL_BOUNDARY = re.compile(r"([a-z0-9])([A-Z])|([A-Z]+)([A-Z][a-z])")
 _STOP_WORDS = frozenset({
     "a", "about", "an", "and", "app", "application", "are", "as", "at", "be",
-    "been", "being", "by", "can", "code", "codebase", "could", "did", "do",
+    "been", "being", "between", "by", "can", "code", "codebase", "could", "did", "do",
     "does", "done", "file", "files", "find", "for", "from", "get", "got",
     "had", "has", "have", "how", "implemented", "in", "into", "is", "it",
     "its", "make", "makes", "me", "not", "of", "on", "or", "our", "repo",
@@ -39,13 +39,22 @@ def _stem_token(word: str) -> str:
         return word
     if word.endswith("ies") and len(word) > 4:
         return word[:-3] + "y"
+    if word.endswith("izer") and len(word) > 5:
+        return word[:-2]
+    if word.endswith("ator") and len(word) > 5:
+        return word[:-2]
     if word.endswith("ing") and len(word) > 5:
         return word[:-3]
     if word.endswith("ed") and len(word) > 4:
-        return word[:-2]
+        stem = word[:-2]
+        if len(stem) > 3 and stem[-1] == stem[-2]:
+            return stem[:-1]
+        return stem
     if word.endswith("es") and len(word) > 4 and word[-3] in "sxzho":
         return word[:-2]
     if word.endswith("s") and not word.endswith("ss") and len(word) > 3:
+        word = word[:-1]
+    if word.endswith("e") and len(word) > 5:
         return word[:-1]
     return word
 
@@ -418,16 +427,17 @@ def retrieve(index: SQLiteIndex, query: str, *, mode: RetrievalMode = "hybrid",
                         role_mult = _file_role_multiplier(chunk.path, query_words)
                         # Prefer canonical TS implementation over duplicate JS shim when names match.
                         ext_mult = 1.05 if chunk.path.endswith((".ts", ".tsx")) else 1.0
+                        # Scale name/path bonuses by coverage so matching 1 generic concept in a
+                        # filename cannot overwhelm multi-concept matches in the implementation body.
+                        boost_scale = 0.35 + 0.65 * coverage
                         combined = (
                             (
-                                0.55 * bm25_val
-                                + 4.5 * idf_coverage
-                                + 2.8 * coverage
-                                + 2.6 * name_hits
-                                + 1.6 * path_hits
-                                + 1.4 * stem_hits
-                                + 2.2 * exact_hits
-                                + 0.4 * matched_concepts
+                                0.45 * bm25_val
+                                + 5.5 * idf_coverage
+                                + 3.4 * coverage
+                                + (2.4 * name_hits + 1.5 * path_hits + 1.5 * stem_hits) * boost_scale
+                                + 2.4 * exact_hits
+                                + 0.55 * matched_concepts
                             )
                             * kind_mult
                             * role_mult

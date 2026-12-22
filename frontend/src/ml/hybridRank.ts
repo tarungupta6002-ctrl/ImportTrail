@@ -28,7 +28,7 @@ const TOKEN_RE = /\w+/g;
 const CAMEL_RE = /([a-z0-9])([A-Z])|([A-Z]+)([A-Z][a-z])/g;
 const STOP_WORDS = new Set([
   'a', 'about', 'an', 'and', 'app', 'application', 'are', 'as', 'at', 'be',
-  'been', 'being', 'by', 'can', 'code', 'codebase', 'could', 'did', 'do',
+  'been', 'being', 'between', 'by', 'can', 'code', 'codebase', 'could', 'did', 'do',
   'does', 'done', 'file', 'files', 'find', 'for', 'from', 'get', 'got',
   'had', 'has', 'have', 'how', 'implemented', 'in', 'into', 'is', 'it',
   'its', 'make', 'makes', 'me', 'not', 'of', 'on', 'or', 'our', 'repo',
@@ -44,11 +44,19 @@ const RRF_K = 60;
 function stem(word: string): string {
   if (word.length <= 3) return word;
   if (word.endsWith('ies') && word.length > 4) return `${word.slice(0, -3)}y`;
+  if (word.endsWith('izer') && word.length > 5) return word.slice(0, -2);
+  if (word.endsWith('ator') && word.length > 5) return word.slice(0, -2);
   if (word.endsWith('ing') && word.length > 5) return word.slice(0, -3);
-  if (word.endsWith('ed') && word.length > 4) return word.slice(0, -2);
+  if (word.endsWith('ed') && word.length > 4) {
+    const s = word.slice(0, -2);
+    if (s.length > 3 && s[s.length - 1] === s[s.length - 2]) return s.slice(0, -1);
+    return s;
+  }
   if (word.endsWith('es') && word.length > 4 && 'sxzho'.includes(word[word.length - 3])) return word.slice(0, -2);
-  if (word.endsWith('s') && !word.endsWith('ss') && word.length > 3) return word.slice(0, -1);
-  return word;
+  let out = word;
+  if (out.endsWith('s') && !out.endsWith('ss') && out.length > 3) out = out.slice(0, -1);
+  if (out.endsWith('e') && out.length > 5) return out.slice(0, -1);
+  return out;
 }
 
 function splitIdentifier(token: string): string[] {
@@ -117,10 +125,15 @@ function roleMultiplier(path: string, rawWords: Set<string>): number {
   const low = path.toLowerCase();
   const wantsTest = [...rawWords].some((w) => TEST_INTENT.has(w));
   const wantsScript = [...rawWords].some((w) => SCRIPT_INTENT.has(w));
+  const wantsUi = [...rawWords].some((w) =>
+    ['page', 'modal', 'button', 'dialog', 'banner', 'header', 'footer', 'drawer', 'panel', 'card', 'component'].includes(w));
   const isTest = low.includes('.test.') || low.includes('.spec.') || low.startsWith('tests/') || low.includes('/tests/') || low.includes('/__tests__/');
-  if (isTest && !wantsTest) return 0.65;
+  if (isTest && !wantsTest) return 0.60;
   const isScript = low.startsWith('scripts/') || low.includes('/seed-') || low.startsWith('seed-');
-  if (isScript && !wantsScript) return 0.72;
+  if (isScript && !wantsScript) return 0.66;
+  if (!wantsUi && (low.includes('/lib/') || low.startsWith('lib/') || low.includes('/graph/') || low.includes('/ml/') || low.includes('/rag/'))) {
+    return 1.14;
+  }
   return 1.0;
 }
 
@@ -214,31 +227,37 @@ export function rankHybridResults(
 
     const coverage = groups.length > 0 ? matchedLabels.length / groups.length : 0;
     const rrf =
-      (entry.semRank !== null ? 1 / (RRF_K + entry.semRank) : 0) +
+      (entry.semRank !== null ? 1.0 / (RRF_K + entry.semRank) : 0) +
       (entry.lexRank !== null ? 1.15 / (RRF_K + entry.lexRank) : 0);
+    // Do not add a cliff-edge flat dual-list bonus: RRF already rewards consensus,
+    // and a flat bonus lets low-ranked callers crush rank-#1 single-source implementations.
+    const boostScale = 0.35 + 0.65 * coverage;
     const bonus =
-      0.004 * nameHits +
-      0.0028 * pathHits +
+      (0.004 * nameHits + 0.0028 * pathHits) * boostScale +
       0.005 * exactHits +
-      0.003 * coverage +
-      (entry.semRank !== null && entry.lexRank !== null ? 0.006 : 0) +
+      0.0038 * coverage +
       (chunk.kind === 'module' && chunk.text.length > 1500 ? -0.003 : 0);
 
     const score = Math.max(0, (rrf + bonus) * roleMultiplier(chunk.path, rawWords));
 
-    // Calibrated confidence: avoid false Best Match promotions on unrelated/weak queries.
+    // Calibrated confidence: require strong dual-list rank consensus OR strong single-source evidence.
     let confidence: MatchConfidence = 'weak';
     const semStrong = entry.semScore !== null && entry.semScore >= 0.45;
     const semMod = entry.semScore !== null && entry.semScore >= 0.30;
+    const strongConsensus =
+      entry.semRank !== null && entry.lexRank !== null &&
+      entry.semRank <= 5 && entry.lexRank <= 5 &&
+      coverage >= 0.50;
     if (
-      (entry.semRank !== null && entry.lexRank !== null && coverage >= 0.45) ||
-      (entry.lexConfidence === 'strong' && (coverage >= 0.5 || nameHits >= 1 || pathHits >= 1)) ||
-      (exactHits >= 1 && coverage >= 0.4) ||
-      (semStrong && coverage >= 0.6)
+      strongConsensus ||
+      (entry.lexConfidence === 'strong' && (coverage >= 0.55 || nameHits >= 1 || pathHits >= 1)) ||
+      (exactHits >= 1 && coverage >= 0.45) ||
+      (semStrong && coverage >= 0.60)
     ) {
       confidence = 'strong';
     } else if (
       entry.lexConfidence === 'moderate' ||
+      (entry.semRank !== null && entry.lexRank !== null && coverage >= 0.35) ||
       (coverage >= 0.40 && matchedLabels.length >= 2) ||
       (semMod && coverage >= 0.35) ||
       (groups.length === 1 && matchedLabels.length === 1)
