@@ -2,7 +2,9 @@
 
 **Follow the imports. See what a change could affect.**
 
-ImportTrail is an open-source codebase intelligence and change-impact analysis tool for JavaScript and TypeScript projects. Open a local folder or a public GitHub repository in Studio, select a file, and trace direct and indirect dependents in an interactive graph. Explore keyword search without an ML model, lightweight TF-IDF similarity and clustering, opt-in browser-local semantic search, or cited AI chat when you need deeper exploration.
+ImportTrail is an open-source toolkit for JavaScript and TypeScript that combines static analysis with AI-powered code search and chat. Open a local project or a public GitHub repository in Studio to visualize dependencies, spot circular imports, and see which files a change could affect.
+
+Search by keyword or enable **Transformer-based semantic search** in your browser to find code by describing what it does. Compare similar code side by side, explore groups of related code with **K-means clustering**, or use **AI chat** to get answers with citations to the source code.
 
 [Live demo](https://importtrail.onrender.com/) · [Source tag v0.6.2](https://github.com/tarungupta6002-ctrl/ImportTrail/tree/v0.6.2) · [Release notes](https://github.com/tarungupta6002-ctrl/ImportTrail/blob/v0.6.2/docs/releases/0.6.2.md) · [Changes since v0.6.1](https://github.com/tarungupta6002-ctrl/ImportTrail/compare/v0.6.1...v0.6.2)
 
