@@ -106,6 +106,20 @@ def test_tsconfig_extends_cycle_and_escape_protection(tmp_path: Path) -> None:
     assert any(d.code == "unresolved_alias" and d.specifier == "@out/secret" for d in result.diagnostics)
 
 
+def test_tsconfig_paths_inherit_parent_baseurl(tmp_path: Path) -> None:
+    _write(tmp_path, "tsconfig.base.json", '{"compilerOptions":{"baseUrl":"./src"}}')
+    _write(
+        tmp_path,
+        "tsconfig.json",
+        '{"extends":"./tsconfig.base.json","compilerOptions":{"paths":{"@lib/*":["lib/*"]}}}',
+    )
+    _write(tmp_path, "src/lib/math.ts", "export const add = (a: number, b: number) => a + b;\n")
+    _write(tmp_path, "src/main.ts", "import { add } from '@lib/math';\nexport const sum = add(1, 2);\n")
+
+    result = analyze_repository(tmp_path)
+    assert ("src/main.ts", "src/lib/math.ts") in {(d.source, d.target) for d in result.dependencies}
+
+
 def test_static_dynamic_imports_and_runtime_diagnostics(tmp_path: Path) -> None:
     _write(tmp_path, "src/Dashboard.tsx", "export default function Dashboard() { return null; }\n")
     _write(tmp_path, "src/mod.ts", "export const m = 1;\n")

@@ -259,19 +259,22 @@ def _load_merged(
         rel_dir = ""
 
     raw_base = options.get("baseUrl")
+    base_url_invalid = False
     if isinstance(raw_base, str):
         norm_base = _norm_rel(rel_dir, raw_base)
         if norm_base is not None:
             base_url = norm_base
+        else:
+            base_url_invalid = True
 
     raw_paths = options.get("paths")
     if isinstance(raw_paths, dict):
-        # TypeScript anchors paths to baseUrl if specified, else to the config directory.
-        paths_anchor = base_url if isinstance(raw_base, str) and base_url is not None else rel_dir
-        if isinstance(raw_base, str) and base_url is None:
-            # baseUrl escaped repo root; ignore unsafe paths anchor.
-            pass
+        # TypeScript anchors paths to baseUrl (including inherited baseUrl), else config dir.
+        if base_url_invalid:
+            # Child baseUrl escaped repo root; reject paths anchored to it.
+            rules.update(_compile_paths({k: ["../__invalid__"] for k in raw_paths if isinstance(k, str)}, ""))
         else:
+            paths_anchor = base_url if base_url is not None else rel_dir
             rules.update(_compile_paths(raw_paths, paths_anchor))
 
     return base_url, rules
