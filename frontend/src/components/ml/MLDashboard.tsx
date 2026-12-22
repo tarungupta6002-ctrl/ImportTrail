@@ -1,9 +1,10 @@
-/** Four repository-scoped ML views with independent readiness across local and hosted modes. */
+/** Four repository-scoped ML views with independent readiness, hybrid search, and Best Match UX. */
 import { useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import {
   githubSource,
   lexicalIndex,
+  lexicalSearch,
   lexicalStatus,
   mlAnomalies,
   mlClusters,
@@ -33,6 +34,7 @@ import {
   BrowserSemanticEngine,
   browserSemanticSupported,
 } from '../../ml/browserSemantic';
+import { rankHybridResults, type HybridHit, type HybridSearchOutcome } from '../../ml/hybridRank';
 
 type View = 'search' | 'similar' | 'clusters' | 'anomalies';
 interface Props {
@@ -51,6 +53,7 @@ const VIEWS: { id: View; label: string }[] = [
   { id: 'clusters', label: 'Clusters' },
   { id: 'anomalies', label: 'Anomalies' },
 ];
+const MAX_BROWSER_CHUNKS = 2000;
 
 export function MLDashboard({
   root, github, serverMode = 'local', onSelectFile,
@@ -72,6 +75,9 @@ export function MLDashboard({
   const [selectedPair, setSelectedPair] = useState(0);
   const [selectedChunk, setSelectedChunk] = useState<string | null>(null);
   const [search, setSearch] = useState<MLSearchResult | null>(null);
+  const [hybridOutcome, setHybridOutcome] = useState<HybridSearchOutcome | null>(null);
+  const [expandedCodeIds, setExpandedCodeIds] = useState<Record<string, boolean>>({});
+  const [showRelated, setShowRelated] = useState(false);
   const [similar, setSimilar] = useState<MLSimilarResult | null>(null);
   const [clusters, setClusters] = useState<MLClusterResult | null>(null);
   const [anomalies, setAnomalies] = useState<MLAnomalyResult | null>(null);
@@ -81,6 +87,9 @@ export function MLDashboard({
   const [browserProgress, setBrowserProgress] = useState<number | null>(null);
   const [browserFile, setBrowserFile] = useState('');
   const [browserEmbeddedCount, setBrowserEmbeddedCount] = useState(0);
+  const [browserTotalAvailable, setBrowserTotalAvailable] = useState(0);
+  const [browserDirsCovered, setBrowserDirsCovered] = useState(0);
+  const [browserDirsTotal, setBrowserDirsTotal] = useState(0);
   const [browserTruncated, setBrowserTruncated] = useState(false);
   const [browserError, setBrowserError] = useState<string | null>(null);
   const engineRef = useRef<BrowserSemanticEngine | null>(null);
@@ -89,22 +98,32 @@ export function MLDashboard({
   const browserOpVersion = useRef(0);
   const tabChosen = useRef(false);
 
+  function resetBrowserResults() {
+    setBrowserEmbeddedCount(0);
+    setBrowserTotalAvailable(0);
+    setBrowserDirsCovered(0);
+    setBrowserDirsTotal(0);
+    setBrowserTruncated(false);
+    setBrowserError(null);
+    setBrowserProgress(null);
+    setBrowserFile('');
+    setHybridOutcome(null);
+    setSearch(null);
+    setShowRelated(false);
+    setExpandedCodeIds({});
+  }
+
   useEffect(() => {
     let active = true;
     const version = statusVersion.current;
     const lVersion = ++lexVersion.current;
     tabChosen.current = false;
     setView(hosted ? 'similar' : 'search');
-    setSearch(null);
     setSimilar(null);
     setClusters(null);
     setAnomalies(null);
     setSelectedChunk(null);
-    setBrowserEmbeddedCount(0);
-    setBrowserTruncated(false);
-    setBrowserError(null);
-    setBrowserProgress(null);
-    setBrowserFile('');
+    resetBrowserResults();
     browserOpVersion.current += 1;
     if (engineRef.current) {
       const old = engineRef.current;
@@ -140,14 +159,9 @@ export function MLDashboard({
 
   useEffect(() => {
     if (!usesSharedLexical || sharedLexicalVersion === 0) return;
-    // Invalidate derived lexical outputs & browser embeddings when either panel re-indexes.
     setSimilar(null);
     setClusters(null);
-    setBrowserEmbeddedCount(0);
-    setBrowserTruncated(false);
-    setBrowserError(null);
-    setBrowserProgress(null);
-    setBrowserFile('');
+    resetBrowserResults();
     browserOpVersion.current += 1;
     if (engineRef.current) {
       const old = engineRef.current;
@@ -202,7 +216,7 @@ export function MLDashboard({
       if (!usesSharedLexical && lVersion === lexVersion.current) setLocalLexStatus(next);
       setSimilar(null);
       setClusters(null);
-      setBrowserEmbeddedCount(0);
+      resetBrowserResults();
       setBrowserState((prev) => (prev === 'ready' ? 'idle' : prev));
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Keyword indexing failed.');
@@ -241,11 +255,14 @@ export function MLDashboard({
       });
       if (opVersion !== browserOpVersion.current) return;
       setBrowserState('indexing');
-      setBrowserFile('Fetching bounded code chunks…');
+      setBrowserFile('Fetching directory-stratified code chunks…');
       setBrowserProgress(0);
-      const chunkPayload = await mlLexicalChunks(root, 300);
+      const chunkPayload = await mlLexicalChunks(root, MAX_BROWSER_CHUNKS);
       if (opVersion !== browserOpVersion.current) return;
       setBrowserTruncated(chunkPayload.truncated);
+      setBrowserTotalAvailable(chunkPayload.total_available);
+      setBrowserDirsCovered(chunkPayload.directories_covered ?? 0);
+      setBrowserDirsTotal(chunkPayload.directories_total ?? 0);
       if (chunkPayload.chunks.length === 0) {
         setBrowserState('error');
         setBrowserError('No fresh code chunks are available to embed.');
@@ -256,7 +273,7 @@ export function MLDashboard({
         chunkPayload.chunks,
         (idx) => {
           if (opVersion !== browserOpVersion.current) return;
-          setBrowserFile(`Embedding chunk ${idx.done} / ${idx.total} in browser…`);
+          setBrowserFile(`Embedding batch ${idx.done} / ${idx.total} chunks in browser…`);
           setBrowserProgress(Math.round((idx.done / Math.max(1, idx.total)) * 100));
         },
       );
@@ -272,6 +289,17 @@ export function MLDashboard({
     }
   }
 
+  async function cancelBrowserOperation() {
+    browserOpVersion.current += 1;
+    if (engineRef.current) {
+      await engineRef.current.cancel();
+    }
+    setBrowserState('idle');
+    setBrowserProgress(null);
+    setBrowserFile('');
+    setBrowserError('Browser indexing cancelled.');
+  }
+
   async function unloadBrowserModel() {
     browserOpVersion.current += 1;
     if (engineRef.current) {
@@ -280,12 +308,7 @@ export function MLDashboard({
       await old.unload();
     }
     setBrowserState('idle');
-    setBrowserProgress(null);
-    setBrowserFile('');
-    setBrowserEmbeddedCount(0);
-    setBrowserTruncated(false);
-    setBrowserError(null);
-    setSearch(null);
+    resetBrowserResults();
   }
 
   async function run(action: 'status' | 'index' | View) {
@@ -301,13 +324,26 @@ export function MLDashboard({
         statusVersion.current += 1;
         setStatus(nextStatus);
         setSearch(null);
+        setHybridOutcome(null);
         setSimilar(null);
         setClusters(null);
       } else if (action === 'search') {
+        const trimmed = query.trim();
+        setShowRelated(false);
+        setExpandedCodeIds({});
         if (useLocalPythonML) {
-          setSearch(await mlSearch(root, query.trim(), model, revision));
+          setHybridOutcome(null);
+          setSearch(await mlSearch(root, trimmed, model, revision));
         } else if (engineRef.current && browserReady) {
-          setSearch(await engineRef.current.search(root, query.trim(), 10));
+          // Fuse browser-local MiniLM vectors with full-repository FTS5/BM25 lexical hits.
+          const [semResult, lexResult] = await Promise.all([
+            engineRef.current.search(root, trimmed, 20),
+            lexicalIndexUsable && typeof lexicalSearch === 'function'
+              ? lexicalSearch(root, trimmed, 20).catch(() => null)
+              : Promise.resolve(null),
+          ]);
+          setSearch(semResult);
+          setHybridOutcome(rankHybridResults(trimmed, semResult.hits, lexResult?.hits ?? [], 10));
         }
       } else if (action === 'similar') {
         setSimilar(useLocalPythonML
@@ -338,6 +374,9 @@ export function MLDashboard({
     onSelectFile(path);
     document.getElementById('studio-graph')?.scrollIntoView({ behavior: 'smooth' });
   }
+  function toggleFullCode(id: string) {
+    setExpandedCodeIds((prev) => ({ ...prev, [id]: !prev[id] }));
+  }
   function reference(chunk: MLChunk) {
     const label = `${chunk.path}:L${chunk.start_line}-L${chunk.end_line}`;
     return <span className="ml-reference">
@@ -345,6 +384,49 @@ export function MLDashboard({
         target="_blank" rel="noopener noreferrer">{label} ↗</a> : <span>{label}</span>}
       <button type="button" onClick={() => showFile(chunk.path)}>Show in graph</button>
     </span>;
+  }
+
+  function renderHybridCard(hit: HybridHit, isBest: boolean) {
+    const expanded = Boolean(expandedCodeIds[hit.chunk.id]);
+    const snippet = expanded ? hit.chunk.text : hit.chunk.text.slice(0, 1200);
+    const truncated = hit.chunk.text.length > 1200;
+    return (
+      <article key={hit.chunk.id} className={isBest ? 'ml-best-match' : 'ml-result-row'}>
+        <div className="ml-hit-head">
+          <div className="ml-hit-title">
+            {isBest && <span className="ml-best-badge">Best match</span>}
+            <strong>{hit.chunk.name || hit.chunk.kind}</strong>
+            <span className={`ml-conf-badge ml-conf-${hit.confidence}`}>{hit.confidence} match</span>
+          </div>
+          <span className="ml-score-note">
+            {hit.semanticScore !== null && (
+              <abbr className="ml-tip" title="Vector similarity from -1 to 1. Not an accuracy percentage or correctness guarantee.">
+                cosine {hit.semanticScore.toFixed(3)}
+              </abbr>
+            )}
+            {hit.semanticRank !== null && hit.lexicalRank !== null && ' · '}
+            {hit.lexicalRank !== null && `keyword #${hit.lexicalRank}`}
+          </span>
+        </div>
+        {reference(hit.chunk)}
+        {hit.reasons.length > 0 && (
+          <div className="ml-why" aria-label="Why this matched">
+            <span className="ml-why-label">Why this matched:</span>
+            <ul>{hit.reasons.map((reason) => <li key={reason}>{reason}</li>)}</ul>
+          </div>
+        )}
+        <CodeSnippet
+          code={snippet}
+          startLine={hit.chunk.start_line}
+          highlightLines={hit.matchedLines}
+        />
+        {truncated && (
+          <button type="button" className="ml-expand-btn" onClick={() => toggleFullCode(hit.chunk.id)}>
+            {expanded ? 'Show compact snippet' : 'View full code'}
+          </button>
+        )}
+      </article>
+    );
   }
 
   const actionDisabled = (() => {
@@ -370,7 +452,7 @@ export function MLDashboard({
         <h2>ML insights</h2>
         <p>{useLocalPythonML
           ? 'Explore code patterns from this repository’s AST chunks.'
-          : 'Hosted-ready lexical similarity, clustering, syntax anomalies, and optional browser-local semantic search.'}</p>
+          : 'Scalable lexical similarity, clustering, syntax anomalies, and optional browser-local hybrid search.'}</p>
       </div>
       <span className="ml-model-badge">{useLocalPythonML && status
         ? `${status.model}@${status.revision.slice(0, 12)}`
@@ -402,9 +484,9 @@ export function MLDashboard({
           {lexStatus?.indexed ? 'Refresh keyword index' : 'Index repository'}</button>
       </div>
       <p className="ml-notice" role="status">
-        <strong>Independent readiness:</strong> Similar code (lexical TF-IDF), Clusters (sparse TF-IDF), and Anomalies run without server ML models or API keys.
+        <strong>Independent readiness:</strong> Similar code (<abbr className="ml-tip" title="Term Frequency–Inverse Document Frequency: compares shared rare code tokens, not semantic meaning.">TF-IDF</abbr>), Clusters, and Anomalies run without server ML models or API keys.
         {hosted
-          ? ' Semantic search can optionally run locally inside your browser via Transformers.js.'
+          ? ' Hybrid search fuses full-repo keyword hits with optional browser-local Transformer embeddings.'
           : ' Local Python ML is unavailable; install optional ML deps locally or use browser-local semantic search below.'}
       </p>
     </>}
@@ -418,21 +500,33 @@ export function MLDashboard({
     {view === 'search' && !useLocalPythonML && (
       <div className="ml-browser-model" role="region" aria-label="Browser semantic search">
         <p className="ml-notice">
-          <strong>Browser-local semantic search</strong> uses <code>{BROWSER_MODEL_ID}</code> ({BROWSER_MODEL_REVISION}, {BROWSER_MODEL_ESTIMATED_MB} download) inside a Web Worker.
+          <strong><abbr className="ml-tip" title="Combines SQLite FTS5/BM25 keyword retrieval with browser-local MiniLM embeddings via Reciprocal Rank Fusion.">Hybrid search</abbr></strong>
+          {' '}uses <code>{BROWSER_MODEL_ID}</code> ({BROWSER_MODEL_REVISION}, {BROWSER_MODEL_ESTIMATED_MB} download) inside a Web Worker.
           {' '}Source code and embeddings stay in browser memory only — nothing is sent to an external embedding provider.
         </p>
         <div className="ml-model-bar">
           {browserState !== 'ready' ? (
-            <button type="button" className="button button-primary"
-              disabled={browserState === 'downloading' || browserState === 'indexing' || !lexicalIndexUsable || !browserSupported}
-              onClick={() => void loadAndEmbedInBrowser()}>
-              {browserState === 'downloading' ? `Downloading… ${browserProgress ?? 0}%`
-                : browserState === 'indexing' ? `Embedding… ${browserProgress ?? 0}%`
-                : `Download & load model (${BROWSER_MODEL_ESTIMATED_MB})`}
-            </button>
+            <>
+              <button type="button" className="button button-primary"
+                disabled={browserState === 'downloading' || browserState === 'indexing' || !lexicalIndexUsable || !browserSupported}
+                onClick={() => void loadAndEmbedInBrowser()}>
+                {browserState === 'downloading' ? `Downloading… ${browserProgress ?? 0}%`
+                  : browserState === 'indexing' ? `Embedding… ${browserProgress ?? 0}%`
+                  : browserState === 'error' ? `Retry model (${BROWSER_MODEL_ESTIMATED_MB})`
+                  : `Download & load model (${BROWSER_MODEL_ESTIMATED_MB})`}
+              </button>
+              {(browserState === 'downloading' || browserState === 'indexing') && (
+                <button type="button" className="button button-secondary" onClick={() => void cancelBrowserOperation()}>
+                  Cancel
+                </button>
+              )}
+            </>
           ) : (
             <>
-              <span className="ml-model-badge">Ready · {browserEmbeddedCount} chunks in browser memory</span>
+              <span className="ml-model-badge">
+                Ready · {browserEmbeddedCount} / {browserTotalAvailable || browserEmbeddedCount} eligible chunks
+                {browserDirsTotal > 0 ? ` (${browserDirsCovered}/${browserDirsTotal} dirs)` : ''} in browser memory
+              </span>
               <button type="button" className="button button-secondary" onClick={() => void unloadBrowserModel()}>
                 Unload model
               </button>
@@ -446,7 +540,9 @@ export function MLDashboard({
           </div>
         )}
         {browserTruncated && (
-          <p className="ml-notice">Embedded a bounded subset of repository chunks to protect browser memory.</p>
+          <p className="ml-notice">
+            Partial browser coverage: embedded {browserEmbeddedCount} of {browserTotalAvailable} eligible chunks (directory-stratified to avoid alphabetical bias). Keyword index still covers the full repository.
+          </p>
         )}
         {!browserSupported && (
           <p className="ml-error">Web Workers or WebAssembly are unavailable. Use Keyword search (FTS5 · BM25) in the Evidence workspace below.</p>
@@ -467,7 +563,12 @@ export function MLDashboard({
         <input className="input" aria-label="Semantic query" value={query} maxLength={4096}
           disabled={useLocalPythonML ? !pythonIndexUsable : !browserReady}
           onChange={(event) => setQuery(event.target.value)} placeholder="Find code that validates a path" /></label>}
-      {view === 'similar' && <label>Minimum {useLocalPythonML ? 'cosine' : 'TF-IDF'} score
+      {view === 'similar' && <label>
+        <abbr className="ml-tip" title={useLocalPythonML
+          ? 'Minimum vector cosine similarity (-1 to 1) required to surface a pair.'
+          : 'Minimum sparse TF-IDF token similarity (0 to 1) required to surface a pair.'}>
+          Minimum {useLocalPythonML ? 'cosine' : 'TF-IDF'} score
+        </abbr>
         <input className="input" aria-label="Similarity threshold" type="number"
           min={useLocalPythonML ? '-1' : '0'} max="1" step="0.05"
           disabled={useLocalPythonML ? !pythonIndexUsable : !lexicalIndexUsable}
@@ -475,7 +576,10 @@ export function MLDashboard({
           onChange={(event) => useLocalPythonML
             ? setThreshold(Number(event.target.value))
             : setLexThreshold(Number(event.target.value))} /></label>}
-      {view === 'clusters' && <label>Cluster count
+      {view === 'clusters' && <label>
+        <abbr className="ml-tip" title="Target number of groups formed by deterministic spherical K-means clustering.">
+          Cluster count
+        </abbr>
         <input className="input" aria-label="Cluster count" type="number" min="2" max="20"
           disabled={useLocalPythonML ? !pythonIndexUsable : !lexicalIndexUsable}
           value={count} onChange={(event) => setCount(Number(event.target.value))} /></label>}
@@ -491,16 +595,62 @@ export function MLDashboard({
     {error && <p role="alert" className="ml-error">{error}</p>}
     {stale && stale.length > 0 && <p className="ml-notice">Stale files excluded: {stale.join(', ')}. Refresh the index.</p>}
 
-    {view === 'search' && search && <div className="ml-results">
+    {view === 'search' && hybridOutcome && <div className="ml-results">
+      <p className="ml-result-meta">
+        {hybridOutcome.mode === 'hybrid' ? 'Hybrid (Semantic + Keyword RRF)' : 'Browser Semantic'} · {hybridOutcome.hits.length} ranked matches · {BROWSER_MODEL_ID}
+      </p>
+      {hybridOutcome.bestMatch ? (
+        <>
+          {renderHybridCard(hybridOutcome.bestMatch, true)}
+          {hybridOutcome.related.length > 0 && (
+            <div className="ml-related-section">
+              <button type="button" className="button button-secondary ml-related-toggle"
+                aria-expanded={showRelated} onClick={() => setShowRelated((v) => !v)}>
+                {showRelated ? 'Hide related results' : `Related results (${hybridOutcome.related.length}) — Show more`}
+              </button>
+              {showRelated && (
+                <div className="ml-related-list">
+                  {hybridOutcome.related.map((hit) => renderHybridCard(hit, false))}
+                </div>
+              )}
+            </div>
+          )}
+        </>
+      ) : (
+        <>
+          <p className="ml-no-strong" role="status">
+            <strong>{hybridOutcome.message ?? 'No strong match found.'}</strong>
+          </p>
+          {hybridOutcome.related.length > 0 && (
+            <div className="ml-related-section">
+              <button type="button" className="button button-secondary ml-related-toggle"
+                aria-expanded={showRelated} onClick={() => setShowRelated((v) => !v)}>
+                {showRelated ? 'Hide weak matches' : `Show weak candidates (${hybridOutcome.related.length})`}
+              </button>
+              {showRelated && (
+                <div className="ml-related-list">
+                  {hybridOutcome.related.map((hit) => renderHybridCard(hit, false))}
+                </div>
+              )}
+            </div>
+          )}
+        </>
+      )}
+    </div>}
+
+    {view === 'search' && !hybridOutcome && search && <div className="ml-results">
       <p className="ml-result-meta">{search.hits.length} matches · {search.model}@{search.revision}</p>
       {search.hits.length === 0 && <p>No matching chunks.</p>}
       <ol>{search.hits.map((hit) => <li key={hit.chunk.id} className="ml-result-row">
-        <div><strong>{hit.chunk.name || hit.chunk.kind}</strong> <span>cosine {hit.score.toFixed(3)}</span></div>
+        <div><strong>{hit.chunk.name || hit.chunk.kind}</strong>{' '}
+          <abbr className="ml-tip" title="Vector similarity from -1 to 1. Not an accuracy percentage.">
+            cosine {hit.score.toFixed(3)}
+          </abbr></div>
         {reference(hit.chunk)}
         {hit.graph_context.imports.length + hit.graph_context.dependents.length > 0 && (
           <p>{hit.graph_context.imports.length} imports · {hit.graph_context.dependents.length} dependents</p>
         )}
-        <CodeSnippet code={hit.chunk.text.slice(0, 1600)} />
+        <CodeSnippet code={hit.chunk.text.slice(0, 1600)} startLine={hit.chunk.start_line} />
       </li>)}</ol>
     </div>}
 
@@ -508,6 +658,7 @@ export function MLDashboard({
       <p className="ml-result-meta">
         {similar.mode === 'lexical_tfidf' ? 'Lexical similarity (TF-IDF) · ' : ''}
         {similar.pairs.length} candidate pairs · {similar.model}@{similar.revision}
+        {similar.coverage && ` · ${similar.coverage.analyzed_chunks}/${similar.coverage.total_chunks} chunks${similar.coverage.truncated ? ' (partial)' : ''}`}
       </p>
       <p className="ml-notice">{similar.warning}</p>
       {similar.pairs.length === 0 && <p>No pairs meet this threshold.</p>}
@@ -517,7 +668,7 @@ export function MLDashboard({
           <strong>{pair.score.toFixed(3)}</strong></button>)}</div>
         <div className="ml-compare">{([currentPair.left, currentPair.right] as const).map((chunk) =>
           <article key={chunk.id}><h3>{chunk.name || chunk.kind}</h3>{reference(chunk)}
-            <CodeSnippet code={chunk.text.slice(0, 4000)} /></article>)}</div>
+            <CodeSnippet code={chunk.text.slice(0, 4000)} startLine={chunk.start_line} /></article>)}</div>
         <p className="ml-notice">{currentPair.exact_text ? 'Exact text match.' : 'Different source text.'}</p></>}
     </div>}
 
@@ -525,7 +676,17 @@ export function MLDashboard({
       <p className="ml-result-meta">
         {clusters.mode === 'lexical_tfidf' ? 'Lexical clusters (sparse TF-IDF) · ' : ''}
         {clusters.clusters.length} groups · {clusters.model}@{clusters.revision}
-        {clusters.silhouette !== null && ` · silhouette ${clusters.silhouette.toFixed(3)}`}
+        {clusters.silhouette !== null && (
+          <>
+            {' · '}
+            <abbr className="ml-tip" title="Cluster cohesion vs separation (-1 to 1). Higher indicates tighter, better-separated groups.">
+              silhouette {clusters.silhouette.toFixed(3)}
+            </abbr>
+            {clusters.silhouette_sampled && clusters.silhouette_sample_size
+              ? ` (sampled ${clusters.silhouette_sample_size})` : ''}
+          </>
+        )}
+        {clusters.coverage && ` · ${clusters.coverage.analyzed_chunks}/${clusters.coverage.total_chunks} chunks${clusters.coverage.truncated ? ' (partial)' : ''}`}
       </p>
       {clusters.insufficient_data && (
         <p className="ml-notice">{clusters.message ?? 'Insufficient indexed chunks for clustering.'}</p>
@@ -535,10 +696,12 @@ export function MLDashboard({
         {group.chunk_ids.map((id) => <button type="button" key={id}
           aria-pressed={selectedChunk === id} onClick={() => setSelectedChunk(id)}>
           {clusters.chunks[id]?.name || clusters.chunks[id]?.path || id}
-          {id === group.representative_id && <small> representative</small>}</button>)}
+          {id === group.representative_id && (
+            <small title="Chunk closest to this cluster’s center."> representative</small>
+          )}</button>)}
       </section>)}</div>
       {selected && <div className="ml-selected-chunk"><h3>{selected.name || selected.kind}</h3>
-        {reference(selected)}<CodeSnippet code={selected.text.slice(0, 4000)} /></div>}
+        {reference(selected)}<CodeSnippet code={selected.text.slice(0, 4000)} startLine={selected.start_line} /></div>}
     </div>}
 
     {view === 'anomalies' && anomalies && <div className="ml-results">

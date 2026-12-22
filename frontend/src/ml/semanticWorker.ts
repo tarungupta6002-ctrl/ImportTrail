@@ -1,9 +1,10 @@
-/** Web Worker running quantized browser-side embeddings via Transformers.js. */
+/** Web Worker running batched quantized browser-side embeddings via Transformers.js. */
 import type { MLChunk } from '../api/types';
 
 export const BROWSER_MODEL_ID = 'Xenova/all-MiniLM-L6-v2';
 export const BROWSER_MODEL_COMMIT = '751bff37182d3f1213fa05d7196b954e230abad9';
 export const BROWSER_MODEL_DTYPE = 'q8';
+const BATCH_SIZE = 8;
 
 type ProgressPayload = {
   status?: string;
@@ -22,6 +23,7 @@ type WorkerRequest =
   | { id: number; type: 'load' }
   | { id: number; type: 'index'; root: string; chunks: MLChunk[] }
   | { id: number; type: 'search'; root: string; query: string; limit: number }
+  | { id: number; type: 'cancel' }
   | { id: number; type: 'clear' }
   | { id: number; type: 'unload' };
 
@@ -29,6 +31,7 @@ let extractor: FeatureExtractor | null = null;
 let indexedRoot: string | null = null;
 let indexedChunks: MLChunk[] = [];
 let indexedVectors: Float32Array[] = [];
+let activeCancelToken = 0;
 
 function cosine(left: Float32Array, right: Float32Array): number {
   let dot = 0;
@@ -46,6 +49,21 @@ function cosine(left: Float32Array, right: Float32Array): number {
 
 function toVector(tensor: { data: Float32Array; dims: number[] }): Float32Array {
   return Float32Array.from(tensor.data);
+}
+
+function splitBatch(tensor: { data: Float32Array; dims: number[] }, count: number): Float32Array[] {
+  if (count === 1) return [Float32Array.from(tensor.data)];
+  const dim = tensor.dims.length >= 2 ? tensor.dims[tensor.dims.length - 1] : Math.floor(tensor.data.length / count);
+  const vectors: Float32Array[] = [];
+  for (let i = 0; i < count; i += 1) {
+    vectors.push(Float32Array.from(tensor.data.subarray(i * dim, (i + 1) * dim)));
+  }
+  return vectors;
+}
+
+function chunkInput(chunk: MLChunk): string {
+  const symbol = chunk.name ? `${chunk.kind} ${chunk.name}` : chunk.kind;
+  return `${chunk.path}\n${symbol}\n${chunk.text.slice(0, 1800)}`;
 }
 
 async function ensureModel(requestId: number): Promise<FeatureExtractor> {
@@ -75,12 +93,18 @@ async function ensureModel(requestId: number): Promise<FeatureExtractor> {
 self.onmessage = async (event: MessageEvent<WorkerRequest>) => {
   const message = event.data;
   try {
+    if (message.type === 'cancel') {
+      activeCancelToken += 1;
+      self.postMessage({ id: message.id, type: 'cancelled' });
+      return;
+    }
     if (message.type === 'load') {
       await ensureModel(message.id);
       self.postMessage({ id: message.id, type: 'ready', model: BROWSER_MODEL_ID, dtype: BROWSER_MODEL_DTYPE });
       return;
     }
     if (message.type === 'clear') {
+      activeCancelToken += 1;
       indexedRoot = null;
       indexedChunks = [];
       indexedVectors = [];
@@ -88,6 +112,7 @@ self.onmessage = async (event: MessageEvent<WorkerRequest>) => {
       return;
     }
     if (message.type === 'unload') {
+      activeCancelToken += 1;
       indexedRoot = null;
       indexedChunks = [];
       indexedVectors = [];
@@ -100,22 +125,34 @@ self.onmessage = async (event: MessageEvent<WorkerRequest>) => {
       return;
     }
     if (message.type === 'index') {
+      const token = activeCancelToken;
       const model = await ensureModel(message.id);
+      if (token !== activeCancelToken) {
+        self.postMessage({ id: message.id, type: 'error', message: 'Browser indexing cancelled.' });
+        return;
+      }
       const chunks = message.chunks;
       const vectors: Float32Array[] = [];
-      for (let i = 0; i < chunks.length; i += 1) {
-        const chunk = chunks[i];
-        const input = `${chunk.path}\n${chunk.name ?? chunk.kind}\n${chunk.text.slice(0, 1800)}`;
-        const output = await model(input, { pooling: 'mean', normalize: true });
-        vectors.push(toVector(output));
-        if (i === chunks.length - 1 || i % 4 === 0) {
-          self.postMessage({
-            id: message.id,
-            type: 'index_progress',
-            done: i + 1,
-            total: chunks.length,
-          });
+      for (let start = 0; start < chunks.length; start += BATCH_SIZE) {
+        if (token !== activeCancelToken) {
+          self.postMessage({ id: message.id, type: 'error', message: 'Browser indexing cancelled.' });
+          return;
         }
+        const batch = chunks.slice(start, start + BATCH_SIZE);
+        const inputs = batch.map(chunkInput);
+        const output = await model(inputs.length === 1 ? inputs[0] : inputs, { pooling: 'mean', normalize: true });
+        vectors.push(...splitBatch(output, inputs.length));
+        const done = Math.min(chunks.length, start + batch.length);
+        self.postMessage({
+          id: message.id,
+          type: 'index_progress',
+          done,
+          total: chunks.length,
+        });
+      }
+      if (token !== activeCancelToken) {
+        self.postMessage({ id: message.id, type: 'error', message: 'Browser indexing cancelled.' });
+        return;
       }
       indexedRoot = message.root;
       indexedChunks = chunks;

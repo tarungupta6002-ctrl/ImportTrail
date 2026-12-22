@@ -126,6 +126,15 @@ export class BrowserSemanticEngine {
     };
   }
 
+  async cancel(): Promise<void> {
+    if (!this.worker) return;
+    this.worker.postMessage({ id: -2, type: 'cancel' });
+    for (const entry of this.pending.values()) {
+      entry.reject(new Error('Browser semantic operation cancelled.'));
+    }
+    this.pending.clear();
+  }
+
   async clear(): Promise<void> {
     if (!this.worker) return;
     await this.call({ type: 'clear' });

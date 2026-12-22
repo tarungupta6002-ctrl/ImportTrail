@@ -113,6 +113,14 @@ export interface MLChunk {
 }
 
 export type IndexState = 'missing' | 'empty' | 'stale' | 'failed' | 'ready';
+export type MatchConfidence = 'strong' | 'moderate' | 'weak';
+
+export interface CoverageMeta {
+  analyzed_chunks: number;
+  total_chunks: number;
+  truncated: boolean;
+  candidate_pairs_checked?: number;
+}
 
 export interface MLStatus {
   indexed: boolean;
@@ -145,6 +153,7 @@ export interface MLSimilarResult {
   pairs: { left: MLChunk; right: MLChunk; score: number; exact_text: boolean }[];
   warning: string;
   stale_files: string[];
+  coverage?: CoverageMeta;
 }
 
 export interface MLClusterGroup {
@@ -162,9 +171,12 @@ export interface MLClusterResult {
   clusters: MLClusterGroup[];
   chunks: Record<string, MLChunk>;
   silhouette: number | null;
+  silhouette_sampled?: boolean;
+  silhouette_sample_size?: number;
   insufficient_data?: boolean;
   message?: string | null;
   stale_files: string[];
+  coverage?: CoverageMeta;
 }
 
 export interface LexicalChunksResult {
@@ -172,6 +184,10 @@ export interface LexicalChunksResult {
   stale_files: string[];
   truncated: boolean;
   total_available: number;
+  selected_count?: number;
+  coverage_ratio?: number;
+  directories_covered?: number;
+  directories_total?: number;
 }
 
 export interface MLAnomalyResult {
@@ -273,6 +289,11 @@ export interface LexicalHit {
   lexical_score: number | null;
   semantic_rank: number | null;
   semantic_score: number | null;
+  confidence?: MatchConfidence;
+  matched_terms?: string[];
+  matched_symbols?: string[];
+  matched_lines?: number[];
+  match_reasons?: string[];
 }
 
 export interface LexicalSearchResponse {

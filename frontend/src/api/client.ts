@@ -54,7 +54,7 @@ export function mlLexicalClusters(path: string, count: number): Promise<MLCluste
   return postJson('/api/ml/lexical/clusters', { path, count });
 }
 
-export function mlLexicalChunks(path: string, limit = 300): Promise<LexicalChunksResult> {
+export function mlLexicalChunks(path: string, limit = 2000): Promise<LexicalChunksResult> {
   return postJson('/api/ml/lexical/chunks', { path, limit });
 }
 
