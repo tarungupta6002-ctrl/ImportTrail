@@ -123,4 +123,43 @@ describe('hybridRank', () => {
     expect(outcome.hits[0].chunk.path).toBe('src/lib/wishlist.ts');
     expect(outcome.bestMatch?.chunk.name).toBe('addWishlistItem');
   });
+
+  it('amplifies decisive semantic matches when keyword misses the true library implementation', () => {
+    const target = {
+      ...healthChunk,
+      id: 'src/lib/catalog.ts:1:function',
+      path: 'src/lib/catalog.ts',
+      name: 'availableStock',
+      text: 'export function availableStock(qty: number, reserved: number) { return Math.max(0, qty - reserved); }',
+    };
+    const nearby = {
+      ...healthChunk,
+      id: 'src/lib/inventory.ts:1:function',
+      path: 'src/lib/inventory.ts',
+      name: 'formatStockLabel',
+      text: 'export function formatStockLabel(count: number) { return `${count} left`; }',
+    };
+    const noise = {
+      ...healthChunk,
+      id: 'src/components/product-card.tsx:1:function',
+      path: 'src/components/product-card.tsx',
+      name: 'ProductCard',
+      text: 'export function ProductCard() { return <div>product stock</div>; }',
+    };
+    const outcome = rankHybridResults(
+      'How is available product stock calculated?',
+      [
+        { chunk: target, score: 0.54, graph_context: { imports: [], dependents: [] } },
+        { chunk: nearby, score: 0.36, graph_context: { imports: [], dependents: [] } },
+      ],
+      [
+        {
+          chunk: noise, rank: 1, score: 0.016, lexical_rank: 1, lexical_score: 14,
+          semantic_rank: null, semantic_score: null, confidence: 'moderate',
+        },
+      ],
+    );
+    expect(outcome.hits[0].chunk.path).toBe('src/lib/catalog.ts');
+    expect(outcome.bestMatch?.chunk.name).toBe('availableStock');
+  });
 });

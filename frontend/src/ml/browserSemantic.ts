@@ -127,12 +127,15 @@ export class BrowserSemanticEngine {
   }
 
   async cancel(): Promise<void> {
-    if (!this.worker) return;
-    this.worker.postMessage({ id: -2, type: 'cancel' });
+    const worker = this.worker;
+    if (!worker) return;
+    // Terminate immediately so a blocking ONNX WASM batch stops at once and releases RAM.
+    this.worker = null;
     for (const entry of this.pending.values()) {
       entry.reject(new Error('Browser semantic operation cancelled.'));
     }
     this.pending.clear();
+    worker.terminate();
   }
 
   async clear(): Promise<void> {

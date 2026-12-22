@@ -39,7 +39,7 @@ const STOP_WORDS = new Set([
 ]);
 const TEST_INTENT = new Set(['test', 'tests', 'testing', 'spec', 'specs', 'mock', 'fixture', 'assert', 'vitest', 'pytest']);
 const SCRIPT_INTENT = new Set(['script', 'scripts', 'seed', 'seeding', 'migration', 'migrate', 'cli']);
-const RRF_K = 60;
+const RRF_K = 4;
 
 function stem(word: string): string {
   if (word.length <= 3) return word;
@@ -203,6 +203,35 @@ export function rankHybridResults(
   });
 
   const ranked: HybridHit[] = [];
+  // Adaptive, distribution-based source weighting (no query-specific rules):
+  // amplify a ranker when its top hit is decisive (sharp score & margin), and
+  // preserve sharp keyword hits when semantic evidence is flat or weak.
+  const semTop1 = semanticHits[0]?.score ?? 0;
+  const semTop2 = semanticHits[1]?.score ?? semTop1;
+  const semMargin = Math.max(0, semTop1 - semTop2);
+  const semSharp = semTop1 >= 0.45 && semMargin >= 0.04;
+  const semDecisive = semTop1 >= 0.50 || semMargin >= 0.08;
+  const lexTop1 = lexicalHits[0] ? (lexicalHits[0].lexical_score ?? lexicalHits[0].score) : 0;
+  const lexTop2 = lexicalHits[1] ? (lexicalHits[1].lexical_score ?? lexicalHits[1].score) : lexTop1;
+  const lexRelMargin = lexTop1 > 0 ? Math.max(0, (lexTop1 - lexTop2) / lexTop1) : 0;
+
+  let semWeight = 1.0;
+  let lexWeight = 1.15;
+  if (semanticHits.length > 0 && lexicalHits.length > 0) {
+    if (semDecisive) {
+      semWeight = 1.55;
+    } else if (semSharp) {
+      semWeight = 1.3;
+    } else if (semTop1 < 0.35 && semMargin < 0.03) {
+      semWeight = 0.72;
+    }
+    if (lexRelMargin >= 0.25 && lexTop1 >= 15) {
+      lexWeight = 1.45;
+    } else if (lexRelMargin >= 0.12 && lexTop1 >= 18) {
+      lexWeight = 1.28;
+    }
+  }
+
   for (const entry of byId.values()) {
     const { chunk } = entry;
     const nameToks = chunk.name ? textTokens(chunk.name) : new Set<string>();
@@ -227,35 +256,40 @@ export function rankHybridResults(
 
     const coverage = groups.length > 0 ? matchedLabels.length / groups.length : 0;
     const rrf =
-      (entry.semRank !== null ? 1.0 / (RRF_K + entry.semRank) : 0) +
-      (entry.lexRank !== null ? 1.15 / (RRF_K + entry.lexRank) : 0);
-    // Do not add a cliff-edge flat dual-list bonus: RRF already rewards consensus,
-    // and a flat bonus lets low-ranked callers crush rank-#1 single-source implementations.
+      (entry.semRank !== null ? semWeight / (RRF_K + entry.semRank) : 0) +
+      (entry.lexRank !== null ? lexWeight / (RRF_K + entry.lexRank) : 0);
+    // Scale tie-breaker bonuses proportionally to sharp RRF (K=4) so #10+#10 noise
+    // cannot overwhelm a decisive #1 implementation from either source.
+    const semCosBonus = entry.semScore !== null ? Math.max(0, entry.semScore - 0.30) * 0.18 : 0;
     const boostScale = 0.35 + 0.65 * coverage;
     const bonus =
-      (0.004 * nameHits + 0.0028 * pathHits) * boostScale +
-      0.005 * exactHits +
-      0.0038 * coverage +
-      (chunk.kind === 'module' && chunk.text.length > 1500 ? -0.003 : 0);
+      (0.036 * nameHits + 0.022 * pathHits) * boostScale +
+      0.045 * exactHits +
+      0.028 * coverage +
+      semCosBonus +
+      (chunk.kind === 'module' && chunk.text.length > 1500 ? -0.022 : 0);
 
     const score = Math.max(0, (rrf + bonus) * roleMultiplier(chunk.path, rawWords));
 
-    // Calibrated confidence: require strong dual-list rank consensus OR strong single-source evidence.
+    // Calibrated confidence: only mark strong when evidence is decisive (avoids noisy Best Match badges).
     let confidence: MatchConfidence = 'weak';
-    const semStrong = entry.semScore !== null && entry.semScore >= 0.45;
-    const semMod = entry.semScore !== null && entry.semScore >= 0.30;
+    const semStrongSingle =
+      entry.semRank === 1 && entry.semScore !== null &&
+      ((entry.semScore >= 0.48 && coverage >= 0.50) || (entry.semScore >= 0.45 && semMargin >= 0.06 && coverage >= 0.40));
+    const semMod = entry.semScore !== null && entry.semScore >= 0.32;
     const strongConsensus =
       entry.semRank !== null && entry.lexRank !== null &&
-      entry.semRank <= 5 && entry.lexRank <= 5 &&
+      entry.semRank <= 3 && entry.lexRank <= 3 &&
       coverage >= 0.50;
-    if (
-      strongConsensus ||
-      (entry.lexConfidence === 'strong' && (coverage >= 0.55 || nameHits >= 1 || pathHits >= 1)) ||
-      (exactHits >= 1 && coverage >= 0.45) ||
-      (semStrong && coverage >= 0.60)
-    ) {
+    const strongKeyword =
+      entry.lexRank === 1 && entry.lexConfidence === 'strong' &&
+      (nameHits >= 1 || exactHits >= 1 || pathHits >= 1) &&
+      coverage >= 0.55 &&
+      (lexRelMargin >= 0.12 || entry.semRank !== null);
+    if (strongConsensus || semStrongSingle || strongKeyword) {
       confidence = 'strong';
     } else if (
+      entry.lexConfidence === 'strong' ||
       entry.lexConfidence === 'moderate' ||
       (entry.semRank !== null && entry.lexRank !== null && coverage >= 0.35) ||
       (coverage >= 0.40 && matchedLabels.length >= 2) ||
@@ -311,7 +345,14 @@ export function rankHybridResults(
   }
   const hits = deduped;
   const top = hits[0] ?? null;
-  const hasStrongMatch = Boolean(top && top.confidence === 'strong');
+  const second = hits[1] ?? null;
+  // Require a meaningful margin over #2 unless top-1 itself has dual-list top-3 consensus.
+  const clearLead = !second || top === null || top.score >= second.score * 1.035;
+  const consensusLead = Boolean(
+    top && top.semanticRank !== null && top.lexicalRank !== null &&
+    top.semanticRank <= 3 && top.lexicalRank <= 3,
+  );
+  const hasStrongMatch = Boolean(top && top.confidence === 'strong' && (clearLead || consensusLead));
   const bestMatch = hasStrongMatch ? top : null;
   const related = bestMatch ? hits.slice(1) : hits;
   const message = hits.length === 0

@@ -503,6 +503,9 @@ export function MLDashboard({
           <strong><abbr className="ml-tip" title="Combines SQLite FTS5/BM25 keyword retrieval with browser-local MiniLM embeddings via Reciprocal Rank Fusion.">Hybrid search</abbr></strong>
           {' '}uses <code>{BROWSER_MODEL_ID}</code> ({BROWSER_MODEL_REVISION}, {BROWSER_MODEL_ESTIMATED_MB} download) inside a Web Worker.
           {' '}Source code and embeddings stay in browser memory only — nothing is sent to an external embedding provider.
+          {lexStatus && lexStatus.chunk_count > 300 && (
+            <> Large repository: CPU browser embedding may take 1–6 minutes (keyword search stays usable below while embedding runs).</>
+          )}
         </p>
         <div className="ml-model-bar">
           {browserState !== 'ready' ? (
