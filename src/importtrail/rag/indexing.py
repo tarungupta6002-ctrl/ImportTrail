@@ -1,24 +1,26 @@
 """Incremental, local repository indexing over the existing scanner and AST engine."""
 
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import asdict, dataclass
 from hashlib import sha256
 from importlib.metadata import version
 from pathlib import Path
+import threading
 from time import perf_counter
 from typing import Any
 
-from importtrail.ml.chunking import _chunk_scanned
+from importtrail.ml.chunking import _chunk_bytes
 from importtrail.ml.embeddings import EmbeddingProvider, encode_vectors
 from importtrail.ml.models import Chunk
 from importtrail.models import ImportRecord
 from importtrail.parser import extract_source
-from importtrail.rag.models import EmbeddingRecord, FileMetadata, IndexMetadata
+from importtrail.rag.models import EmbeddingRecord, FileMetadata, IndexedFile, IndexMetadata
 from importtrail.rag.storage import LEXICAL_MODEL, LEXICAL_REVISION, SQLiteIndex
 from importtrail.resolver import resolve_asset_import, resolve_import
 from importtrail.scanner import scan_repository
 
-CHUNKING_VERSION = "ast-chunks-1"
+CHUNKING_VERSION = "ast-chunks-3"
+_INDEX_BATCH_SIZE = 32
 
 
 @dataclass(frozen=True, slots=True)
@@ -86,9 +88,16 @@ def _resolve(repository: Path, record: ImportRecord, available: frozenset[str]) 
                         status, target, candidates)
 
 
+def _check_cancelled(cancel_event: threading.Event | None) -> None:
+    if cancel_event is not None and cancel_event.is_set():
+        raise RuntimeError("Indexing was cancelled")
+
+
 def _index_repository(root: Path | str, provider: EmbeddingProvider | None, *,
                       exclude: Iterable[str] = (),
-                      database_path: Path | str | None = None) -> IndexReport:
+                      database_path: Path | str | None = None,
+                      on_progress: Callable[[int, int], None] | None = None,
+                      cancel_event: threading.Event | None = None) -> IndexReport:
     started = perf_counter()
     repository = Path(root).resolve(strict=True)
     if not repository.is_dir():
@@ -99,11 +108,13 @@ def _index_repository(root: Path | str, provider: EmbeddingProvider | None, *,
     with SQLiteIndex(identity, database_path) as index, index.transaction():
         # BEGIN IMMEDIATE serializes this scan, plan, and commit with other
         # writers to the same repository index.
+        _check_cancelled(cancel_event)
         paths = scan_repository(repository, exclusions)
         available = frozenset(path.as_posix() for path in paths)
         previous = {} if index.needs_rebuild else {item.path: item for item in index.list_files()}
         current: dict[str, FileMetadata] = {}
         for path in paths:
+            _check_cancelled(cancel_event)
             absolute = repository / path
             contents = absolute.read_bytes()
             stat = absolute.stat()
@@ -120,45 +131,60 @@ def _index_repository(root: Path | str, provider: EmbeddingProvider | None, *,
         changed_paths = added_paths + modified_paths
         inventory_changed = bool(added_paths or deleted_paths or index.needs_rebuild)
 
-        parsed: dict[str, tuple[tuple[Chunk, ...], tuple[ImportRecord, ...]]] = {}
-        for relative in changed_paths:
-            file_path = Path(relative)
-            source = (repository / file_path).read_bytes()
-            raw_imports, _exports, _diagnostics = extract_source(relative, source)
-            chunk_report = _chunk_scanned(repository, [file_path])
-            if sha256((repository / file_path).read_bytes()).hexdigest() != current[relative].content_hash:
-                raise RuntimeError(f"Source changed during indexing: {relative}")
-            imports = tuple(ImportRecord(relative, item.line, item.specifier, item.kind,
-                                         "unresolved") for item in raw_imports)
-            parsed[relative] = (chunk_report.chunks, imports)
-
-        embeddings: list[EmbeddingRecord] = []
-        if provider is not None:
-            chunks = [chunk for relative in changed_paths for chunk in parsed[relative][0]]
-            vectors = encode_vectors(provider, [chunk.text for chunk in chunks]) if chunks else []
-            embeddings = [EmbeddingRecord(chunk.id, tuple(float(value) for value in vector),
-                                          identity.embedding_model, identity.embedding_revision)
-                          for chunk, vector in zip(chunks, vectors, strict=True)]
-        # A provider failure rolls back the whole transaction.
-        cached = {path: index.get_file(path) for path in unchanged_paths}
+        cached: dict[str, IndexedFile | None] = {path: index.get_file(path) for path in unchanged_paths}
         cached_imports = {path: item.imports for path, item in cached.items()
                           if item is not None and (inventory_changed or any(
                               record.resolution in ("asset", "unresolved")
                               for record in item.imports))}
-        reresolved = 0
+
+        # Stage deletes/reset inside the transaction; any failure or cancellation rolls back atomically.
         index.reset_for_configuration()
         for relative in deleted_paths + modified_paths:
             index.delete_file(relative)
-        for relative in changed_paths:
-            index.put_file(current[relative])
-            file_chunks, raw_imports = parsed[relative]
-            for chunk in file_chunks:
-                index.put_chunk(chunk)
-            resolved = tuple(_resolve(repository, item, available) for item in raw_imports)
-            index.put_imports(relative, resolved)
-            reresolved += len(resolved)
-        for embedding in embeddings:
-            index.put_embedding(embedding)
+
+        total_changed = len(changed_paths)
+        chunks_embedded = 0
+        reresolved = 0
+        for batch_start in range(0, total_changed, _INDEX_BATCH_SIZE):
+            _check_cancelled(cancel_event)
+            batch = changed_paths[batch_start: batch_start + _INDEX_BATCH_SIZE]
+            batch_parsed: list[tuple[str, list[Chunk], tuple[ImportRecord, ...]]] = []
+            for relative in batch:
+                file_path = repository / Path(relative)
+                source = file_path.read_bytes()
+                if sha256(source).hexdigest() != current[relative].content_hash:
+                    raise RuntimeError(f"Source changed during indexing: {relative}")
+                raw_imports, _exports, _diagnostics = extract_source(relative, source)
+                file_chunks, _chunk_diags = _chunk_bytes(relative, source)
+                imports = tuple(ImportRecord(relative, item.line, item.specifier, item.kind,
+                                             "unresolved") for item in raw_imports)
+                batch_parsed.append((relative, file_chunks, imports))
+
+            batch_embeddings: list[EmbeddingRecord] = []
+            if provider is not None:
+                batch_chunks = [chunk for _rel, fchunks, _imp in batch_parsed for chunk in fchunks]
+                if batch_chunks:
+                    vectors = encode_vectors(provider, [chunk.text for chunk in batch_chunks])
+                    batch_embeddings = [
+                        EmbeddingRecord(chunk.id, tuple(float(value) for value in vector),
+                                        identity.embedding_model, identity.embedding_revision)
+                        for chunk, vector in zip(batch_chunks, vectors, strict=True)
+                    ]
+
+            for relative, file_chunks, raw_imports in batch_parsed:
+                index.put_file(current[relative])
+                for chunk in file_chunks:
+                    index.put_chunk(chunk)
+                resolved = tuple(_resolve(repository, item, available) for item in raw_imports)
+                index.put_imports(relative, resolved)
+                reresolved += len(resolved)
+            for embedding in batch_embeddings:
+                index.put_embedding(embedding)
+                chunks_embedded += 1
+
+            if on_progress is not None:
+                on_progress(min(total_changed, batch_start + len(batch)), total_changed)
+
         for relative, records in cached_imports.items():
             if inventory_changed:
                 resolved = tuple(_resolve(repository, item, available) for item in records)
@@ -182,25 +208,32 @@ def _index_repository(root: Path | str, provider: EmbeddingProvider | None, *,
             if provider is not None else 0
         )
     return IndexReport(len(added_paths), len(modified_paths), len(deleted_paths),
-                       len(unchanged_paths), len(embeddings), reused, reresolved,
+                       len(unchanged_paths), chunks_embedded, reused, reresolved,
                        perf_counter() - started)
 
 
 def index_repository(root: Path | str, provider: EmbeddingProvider, *,
-                     exclude: Iterable[str] = (), database_path: Path | str | None = None) -> IndexReport:
+                     exclude: Iterable[str] = (), database_path: Path | str | None = None,
+                     on_progress: Callable[[int, int], None] | None = None,
+                     cancel_event: threading.Event | None = None) -> IndexReport:
     """Update a local index, encoding only chunks in added or changed files.
 
     The provider is supplied by the caller; this function never downloads a
     model or sends source to a service. Files are scanned and hashed every run.
-    Only changed files are parsed. Source inventory changes re-resolve cached
-    imports; asset and unresolved imports are rechecked on every pass.
-    All database changes commit together after parsing and inference succeed.
+    Only changed files are parsed in bounded batches. Source inventory changes
+    re-resolve cached imports; asset and unresolved imports are rechecked on
+    every pass. All database changes commit together after parsing and
+    inference succeed.
     """
-    return _index_repository(root, provider, exclude=exclude, database_path=database_path)
+    return _index_repository(root, provider, exclude=exclude, database_path=database_path,
+                             on_progress=on_progress, cancel_event=cancel_event)
 
 
 def index_repository_lexical(root: Path | str, *,
                              exclude: Iterable[str] = (),
-                             database_path: Path | str | None = None) -> IndexReport:
+                             database_path: Path | str | None = None,
+                             on_progress: Callable[[int, int], None] | None = None,
+                             cancel_event: threading.Event | None = None) -> IndexReport:
     """Incrementally index AST chunks for FTS5/BM25 search without any ML model."""
-    return _index_repository(root, None, exclude=exclude, database_path=database_path)
+    return _index_repository(root, None, exclude=exclude, database_path=database_path,
+                             on_progress=on_progress, cancel_event=cancel_event)

@@ -18,7 +18,7 @@ from importtrail.rag.models import EmbeddingRecord, FileMetadata, IndexedFile, I
 
 SCHEMA_VERSION = 1
 LEXICAL_MODEL = "lexical-fts5"
-LEXICAL_REVISION = "bm25-1"
+LEXICAL_REVISION = "bm25-2"
 
 
 def _cache_root() -> Path:

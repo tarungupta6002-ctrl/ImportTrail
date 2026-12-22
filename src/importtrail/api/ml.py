@@ -52,7 +52,7 @@ class LexicalClusterRequest(BaseModel):
 
 class LexicalChunksRequest(BaseModel):
     path: str = Field(min_length=1)
-    limit: int = Field(default=300, ge=1, le=300)
+    limit: int = Field(default=2000, ge=1, le=2000)
 
 
 def _error(error: Exception, *, hosted: bool = False) -> HTTPException:

@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+from collections import defaultdict
 from contextlib import contextmanager
+import os
 from pathlib import Path
 import threading
 from typing import Iterator
@@ -20,13 +22,52 @@ from importtrail.rag.service import (index_codebase, index_codebase_lexical, ind
                                      lexical_index_status, search_codebase_lexical)
 from importtrail.scanner import scan_repository
 
-MAX_FILES = 300
-MAX_BYTES = 8_000_000
-MAX_CHUNKS = 1200
-MAX_PAIR_CHUNKS = 300
-MAX_CLUSTER_CHUNKS = 300
+# Defaults sized for Render 512 MiB; override via bounded env vars (never exceeding ceilings).
+MAX_FILES = 600
+MAX_BYTES = 12_000_000
+MAX_CHUNKS = 5_000
+MAX_PAIR_CHUNKS = 2_000
+MAX_CLUSTER_CHUNKS = 2_000
+MAX_BROWSER_CHUNKS = 2_000
+_HARD_MAX_FILES = 1_000
+_HARD_MAX_BYTES = 24_000_000
+_HARD_MAX_CHUNKS = 8_000
+_HARD_MAX_ANALYSIS_CHUNKS = 3_000
 _locks: dict[str, threading.Lock] = {}
 _registry_lock = threading.Lock()
+
+
+def _bounded_env(name: str, default: int, ceiling: int) -> int:
+    raw = os.environ.get(name, "").strip()
+    if not raw:
+        return default
+    try:
+        parsed = int(raw)
+        if parsed > 0:
+            return min(parsed, ceiling)
+    except ValueError:
+        pass
+    return default
+
+
+def _max_files() -> int:
+    return _bounded_env("IMPORTTRAIL_ML_MAX_FILES", MAX_FILES, _HARD_MAX_FILES)
+
+
+def _max_bytes() -> int:
+    return _bounded_env("IMPORTTRAIL_ML_MAX_BYTES", MAX_BYTES, _HARD_MAX_BYTES)
+
+
+def _max_chunks() -> int:
+    return _bounded_env("IMPORTTRAIL_ML_MAX_CHUNKS", MAX_CHUNKS, _HARD_MAX_CHUNKS)
+
+
+def _max_pair_chunks() -> int:
+    return _bounded_env("IMPORTTRAIL_ML_MAX_PAIR_CHUNKS", MAX_PAIR_CHUNKS, _HARD_MAX_ANALYSIS_CHUNKS)
+
+
+def _max_cluster_chunks() -> int:
+    return _bounded_env("IMPORTTRAIL_ML_MAX_CLUSTER_CHUNKS", MAX_CLUSTER_CHUNKS, _HARD_MAX_ANALYSIS_CHUNKS)
 
 
 class MLLimitError(ValueError):
@@ -39,19 +80,49 @@ class MLBusyError(RuntimeError):
 
 def _budget(root: Path) -> None:
     """Bound work before parsing or model inference."""
+    max_files = _max_files()
+    max_bytes = _max_bytes()
+    max_chunks = _max_chunks()
     paths = scan_repository(root)
-    if len(paths) > MAX_FILES:
-        raise MLLimitError(f"ML dashboard supports at most {MAX_FILES} source files")
+    if len(paths) > max_files:
+        raise MLLimitError(f"ML dashboard supports at most {max_files} source files")
     total = 0
     for relative in paths:
         size = (root / relative).stat().st_size
         if size > 256_000:
             raise MLLimitError("A source file exceeds the 256 KB ML limit")
         total += size
-        if total > MAX_BYTES:
-            raise MLLimitError("Repository source exceeds the 8 MB ML limit")
-    if len(chunk_repository(root).chunks) > MAX_CHUNKS:
-        raise MLLimitError(f"ML dashboard supports at most {MAX_CHUNKS} chunks")
+        if total > max_bytes:
+            raise MLLimitError(f"Repository source exceeds the {max_bytes // 1_000_000} MB ML limit")
+    if len(chunk_repository(root).chunks) > max_chunks:
+        raise MLLimitError(f"ML dashboard supports at most {max_chunks} chunks")
+
+
+def _stratify_chunks(chunks: list[Chunk], limit: int) -> tuple[list[Chunk], bool]:
+    """Select chunks evenly across top-level directories/files instead of alphabetically."""
+    if len(chunks) <= limit:
+        return sorted(chunks, key=lambda chunk: chunk.id), False
+    by_dir: dict[str, list[Chunk]] = defaultdict(list)
+    for chunk in sorted(chunks, key=lambda c: (c.path, c.start_line, c.id)):
+        parts = chunk.path.split("/")
+        bucket = "/".join(parts[:2]) if len(parts) > 2 else parts[0]
+        by_dir[bucket].append(chunk)
+    buckets = sorted(by_dir.values(), key=lambda items: items[0].path)
+    chosen: list[Chunk] = []
+    idx = 0
+    while len(chosen) < limit:
+        progressed = False
+        for bucket in buckets:
+            if idx < len(bucket):
+                chosen.append(bucket[idx])
+                progressed = True
+                if len(chosen) >= limit:
+                    break
+        if not progressed:
+            break
+        idx += 1
+    chosen.sort(key=lambda chunk: chunk.id)
+    return chosen, True
 
 
 @contextmanager
@@ -103,10 +174,15 @@ def lexical_dashboard_search(root: Path, query: str, limit: int = 10) -> dict[st
         raise ValueError("Search limit must be between 1 and 30")
     if not lexical_index_status(root)["indexed"]:
         raise ValueError("Lexical index is missing or empty; index this repository first")
-    with open_lexical_index(root) as index, index.snapshot():
-        if len(index.list_chunks()) > MAX_CHUNKS:
-            raise MLLimitError(f"Lexical index exceeds {MAX_CHUNKS} chunks")
-    return search_codebase_lexical(root, query, limit=limit).to_dict()
+    max_chunks = _max_chunks()
+    with open_lexical_index(root) as index:
+        with index.snapshot():
+            if len(index.list_chunks()) > max_chunks:
+                raise MLLimitError(f"Lexical index exceeds {max_chunks} chunks")
+        return retrieve(
+            index, query, mode="lexical", provider=None, limit=limit,
+            filter_stop_words=True, require_coverage=False,
+        ).to_dict()
 
 
 def _require_index(root: Path, provider: EmbeddingProvider) -> None:
@@ -134,19 +210,25 @@ def _stored_chunks(root: Path, provider: EmbeddingProvider, limit: int
                    ) -> tuple[tuple[Chunk, ...], tuple[tuple[float, ...], ...], tuple[str, ...]]:
     """Load only fresh, correctly identified vectors from one index snapshot."""
     _require_index(root, provider)
+    max_files = _max_files()
+    max_bytes = _max_bytes()
+    max_chunks = _max_chunks()
     with open_repository_index(root, provider) as index, index.snapshot():
         if index.needs_rebuild:
             raise ValueError("ML index configuration is stale; refresh it first")
         files = index.list_files()
-        if len(files) > MAX_FILES or sum(file.size_bytes for file in files) > MAX_BYTES:
+        if len(files) > max_files or sum(file.size_bytes for file in files) > max_bytes:
             raise MLLimitError("ML index exceeds the repository processing budget")
         valid, stale = _fresh_paths(root, files)
         all_chunks = [chunk for chunk in index.list_chunks() if chunk.path in valid]
-        if len(all_chunks) > MAX_CHUNKS:
-            raise MLLimitError(f"ML index exceeds {MAX_CHUNKS} chunks")
-        selected = [chunk for chunk in all_chunks if chunk.kind != "module"] or all_chunks
-        if len(selected) > limit:
-            raise MLLimitError(f"Operation supports at most {limit} chunks")
+        if len(all_chunks) > max_chunks:
+            raise MLLimitError(f"ML index exceeds {max_chunks} chunks")
+        declaration_files = {chunk.path for chunk in all_chunks if chunk.kind != "module"}
+        eligible = [
+            chunk for chunk in all_chunks
+            if chunk.kind != "module" or chunk.path not in declaration_files
+        ] or all_chunks
+        selected, _truncated = _stratify_chunks(eligible, limit)
         pairs: list[tuple[Chunk, tuple[float, ...]]] = []
         for chunk in selected:
             embedding = index.get_embedding(chunk.id)
@@ -163,10 +245,11 @@ def dashboard_search(root: Path, query: str, provider: EmbeddingProvider,
     if limit < 1 or limit > 30:
         raise ValueError("Search limit must be between 1 and 30")
     _require_index(root, provider)
+    max_chunks = _max_chunks()
     with open_repository_index(root, provider) as index:
         with index.snapshot():
-            if len(index.list_chunks()) > MAX_CHUNKS:
-                raise MLLimitError(f"ML index exceeds {MAX_CHUNKS} chunks")
+            if len(index.list_chunks()) > max_chunks:
+                raise MLLimitError(f"ML index exceeds {max_chunks} chunks")
         report = retrieve(index, query, mode="semantic", provider=provider, limit=limit)
         if report.configuration_stale:
             raise ValueError("ML index configuration is stale; refresh it first")
@@ -202,7 +285,7 @@ def dashboard_similar(root: Path, provider: EmbeddingProvider, threshold: float 
     """Rank candidate pairs from stored embeddings without re-encoding code."""
     if limit < 1 or limit > 50:
         raise ValueError("Pair limit must be between 1 and 50")
-    chunks, vectors, stale = _stored_chunks(root, provider, MAX_PAIR_CHUNKS)
+    chunks, vectors, stale = _stored_chunks(root, provider, _max_pair_chunks())
     report = find_similar_code(chunks, _StoredVectors(provider.identity, chunks, vectors),
                                threshold=threshold, limit=limit)
     return {**report.to_dict(), "stale_files": list(stale)}
@@ -213,81 +296,108 @@ def dashboard_clusters(root: Path, provider: EmbeddingProvider, count: int = 3
     """Cluster fresh stored vectors and return real member source spans."""
     if count < 2 or count > 20:
         raise ValueError("Cluster count must be between 2 and 20")
-    chunks, vectors, stale = _stored_chunks(root, provider, MAX_CLUSTER_CHUNKS)
+    chunks, vectors, stale = _stored_chunks(root, provider, _max_cluster_chunks())
     report = cluster_code(chunks, _StoredVectors(provider.identity, chunks, vectors),
                           clusters=count)
     return {**report.to_dict(), "chunks": {chunk.id: chunk.to_dict() for chunk in chunks},
             "stale_files": list(stale)}
 
 
-def _lexical_chunks_for_ml(root: Path, limit: int) -> tuple[tuple[Chunk, ...], tuple[str, ...]]:
-    """Load fresh, bounded chunks from the separate lexical FTS5 index."""
+def _lexical_chunks_for_ml(
+    root: Path,
+    limit: int,
+) -> tuple[tuple[Chunk, ...], tuple[str, ...], int, bool]:
+    """Load fresh, directory-stratified bounded chunks from the lexical FTS5 index."""
     status = lexical_index_status(root)
     if not status["indexed"]:
         raise ValueError("Keyword index is missing or empty; index this repository first")
+    max_files = _max_files()
+    max_bytes = _max_bytes()
+    max_chunks = _max_chunks()
     with open_lexical_index(root) as index, index.snapshot():
         files = index.list_files()
-        if len(files) > MAX_FILES or sum(file.size_bytes for file in files) > MAX_BYTES:
+        if len(files) > max_files or sum(file.size_bytes for file in files) > max_bytes:
             raise MLLimitError("Keyword index exceeds the repository processing budget")
         valid, stale = _fresh_paths(root, files)
         all_chunks = [chunk for chunk in index.list_chunks() if chunk.path in valid]
-        if len(all_chunks) > MAX_CHUNKS:
-            raise MLLimitError(f"Keyword index exceeds {MAX_CHUNKS} chunks")
+        if len(all_chunks) > max_chunks:
+            raise MLLimitError(f"Keyword index exceeds {max_chunks} chunks")
         # Prefer declaration chunks over overlapping whole-file module chunks,
         # while retaining module chunks for files that only contain module-level code.
         declaration_files = {chunk.path for chunk in all_chunks if chunk.kind != "module"}
-        selected = [
+        eligible = [
             chunk for chunk in all_chunks
             if chunk.kind != "module" or chunk.path not in declaration_files
         ] or all_chunks
-        if len(selected) > limit:
-            raise MLLimitError(f"Operation supports at most {limit} chunks")
-    return tuple(sorted(selected, key=lambda chunk: chunk.id)), tuple(sorted(stale))
+        selected, truncated = _stratify_chunks(eligible, limit)
+    return tuple(selected), tuple(sorted(stale)), len(eligible), truncated
 
 
 def lexical_dashboard_similar(root: Path, threshold: float = 0.25, limit: int = 30) -> dict[str, object]:
     """Find non-overlapping lexically similar code pairs without heavy ML deps."""
-    chunks, stale = _lexical_chunks_for_ml(root, MAX_PAIR_CHUNKS)
-    return {**find_similar_lexical(chunks, threshold=threshold, limit=limit), "stale_files": list(stale)}
+    chunks, stale, total_available, truncated = _lexical_chunks_for_ml(root, _max_pair_chunks())
+    return {
+        **find_similar_lexical(
+            chunks,
+            threshold=threshold,
+            limit=limit,
+            total_chunks=total_available,
+            truncated=truncated,
+        ),
+        "stale_files": list(stale),
+    }
 
 
 def lexical_dashboard_clusters(root: Path, count: int = 3) -> dict[str, object]:
-    """Cluster indexed code chunks using sparse TF-IDF spherical K-means."""
-    chunks, stale = _lexical_chunks_for_ml(root, MAX_CLUSTER_CHUNKS)
-    return {**cluster_lexical(chunks, count=count), "stale_files": list(stale)}
+    """Cluster indexed code chunks using sparse TF-IDF spherical K-means++."""
+    chunks, stale, total_available, truncated = _lexical_chunks_for_ml(root, _max_cluster_chunks())
+    return {
+        **cluster_lexical(
+            chunks,
+            count=count,
+            total_chunks=total_available,
+            truncated=truncated,
+        ),
+        "stale_files": list(stale),
+    }
 
 
-def lexical_dashboard_chunks(root: Path, limit: int = MAX_PAIR_CHUNKS) -> dict[str, object]:
-    """Return bounded fresh code chunks for browser-local embedding computation."""
-    capped = max(1, min(limit, MAX_PAIR_CHUNKS))
-    chunks, stale = _lexical_chunks_for_ml(root, MAX_CHUNKS)
-    # Enforce both chunk count and total character payload bounds for mobile browsers.
-    max_total_chars = 400_000
+def lexical_dashboard_chunks(root: Path, limit: int = MAX_BROWSER_CHUNKS) -> dict[str, object]:
+    """Return directory-stratified fresh code chunks for browser-local embedding."""
+    capped = max(1, min(limit, MAX_BROWSER_CHUNKS))
+    chunks, stale, total_available, count_truncated = _lexical_chunks_for_ml(root, capped)
+    # Bounded total payload protects mobile/low-memory browsers while keeping broad file coverage.
+    max_total_chars = 2_400_000
     selected: list[dict[str, object]] = []
     used = 0
     for chunk in chunks:
-        if len(selected) >= capped:
-            break
-        text = chunk.text[:4000]
+        text = chunk.text[:3200]
         if used + len(text) > max_total_chars and selected:
             break
         used += len(text)
         selected.append({**chunk.to_dict(), "text": text})
-    truncated = len(selected) < len(chunks)
+    total_dirs = len({c.path.split("/")[0] for c in chunks})
+    covered_dirs = len({str(c["path"]).split("/")[0] for c in selected})
+    truncated = count_truncated or len(selected) < total_available
     return {
         "chunks": selected,
         "stale_files": list(stale),
         "truncated": truncated,
-        "total_available": len(chunks),
+        "total_available": total_available,
+        "selected_count": len(selected),
+        "coverage_ratio": round(len(selected) / max(1, total_available), 4),
+        "directories_covered": covered_dirs,
+        "directories_total": total_dirs,
     }
 
 
 def dashboard_anomalies(root: Path) -> dict[str, object]:
     """Measure current source syntax without requiring a model or index."""
     _budget(root)
+    max_chunks = _max_chunks()
     chunks = chunk_repository(root).chunks
-    if len(chunks) > MAX_CHUNKS:
-        raise MLLimitError(f"ML analysis exceeds {MAX_CHUNKS} chunks")
+    if len(chunks) > max_chunks:
+        raise MLLimitError(f"ML analysis exceeds {max_chunks} chunks")
     report = detect_code_anomalies(chunks)
     by_id = {chunk.id: chunk for chunk in chunks}
     return {**report.to_dict(), "chunks": {item.chunk_id: by_id[item.chunk_id].to_dict()

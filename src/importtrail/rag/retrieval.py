@@ -1,8 +1,9 @@
 """Local lexical, semantic, and reciprocal-rank-fused code retrieval."""
 
+from collections import Counter
 from dataclasses import dataclass
 from hashlib import sha256
-from math import isfinite, sqrt
+from math import isfinite, log, sqrt
 from pathlib import Path
 import re
 from typing import Any, Literal
@@ -13,6 +14,7 @@ from importtrail.rag.models import FileMetadata
 from importtrail.rag.storage import SQLiteIndex
 
 RetrievalMode = Literal["lexical", "semantic", "hybrid"]
+MatchConfidence = Literal["strong", "moderate", "weak"]
 _QUERY_TERMS = re.compile(r"\w+", re.UNICODE)
 _CAMEL_BOUNDARY = re.compile(r"([a-z0-9])([A-Z])|([A-Z]+)([A-Z][a-z])")
 _STOP_WORDS = frozenset({
@@ -26,7 +28,26 @@ _STOP_WORDS = frozenset({
     "when", "where", "which", "who", "why", "will", "with", "work", "works",
     "would", "you", "your",
 })
-_KIND_BONUS = {"function": 1.35, "method": 1.3, "class": 1.25, "module": 0.9}
+_TEST_INTENT_WORDS = frozenset({"test", "tests", "testing", "spec", "specs", "mock", "fixture", "assert", "vitest", "pytest"})
+_SCRIPT_INTENT_WORDS = frozenset({"script", "scripts", "seed", "seeding", "migration", "migrate", "cli"})
+_KIND_BONUS = {"function": 1.32, "method": 1.28, "class": 1.26, "module": 0.92}
+
+
+def _stem_token(word: str) -> str:
+    """Tiny, deterministic English suffix stemmer for code queries (no external NLP)."""
+    if len(word) <= 3:
+        return word
+    if word.endswith("ies") and len(word) > 4:
+        return word[:-3] + "y"
+    if word.endswith("ing") and len(word) > 5:
+        return word[:-3]
+    if word.endswith("ed") and len(word) > 4:
+        return word[:-2]
+    if word.endswith("es") and len(word) > 4 and word[-3] in "sxzho":
+        return word[:-2]
+    if word.endswith("s") and not word.endswith("ss") and len(word) > 3:
+        return word[:-1]
+    return word
 
 
 def _split_identifier(token: str) -> list[str]:
@@ -54,19 +75,47 @@ def extract_query_terms(query: str) -> tuple[str, ...]:
             if part not in _STOP_WORDS and len(part) >= 2 and part not in seen:
                 seen.add(part)
                 ordered.append(part)
+            stem = _stem_token(part)
+            if stem != part and stem not in _STOP_WORDS and len(stem) >= 3 and stem not in seen:
+                seen.add(stem)
+                ordered.append(stem)
         if len(ordered) >= 32:
             break
     if not ordered:
-        # Pure stop-word queries should yield no terms for lexical QA gating.
         return ()
     return tuple(ordered[:32])
 
 
-def _chunk_tokens(chunk: Chunk) -> set[str]:
+def _concept_groups(query: str) -> tuple[list[frozenset[str]], list[str]]:
+    """Group query words with their identifier splits and stems without double counting."""
+    raw_concepts = tuple(dict.fromkeys(
+        tok.lower() for tok in _QUERY_TERMS.findall(query)
+        if tok.lower() not in _STOP_WORDS and len(tok) >= 2
+    ))
+    groups: list[frozenset[str]] = []
+    labels: list[str] = []
+    for tok in raw_concepts:
+        variants: set[str] = {tok, _stem_token(tok)}
+        for part in _split_identifier(tok):
+            if part not in _STOP_WORDS and len(part) >= 2:
+                variants.add(part)
+                variants.add(_stem_token(part))
+        variants -= _STOP_WORDS
+        if variants:
+            groups.append(frozenset(variants))
+            labels.append(tok)
+    return groups, labels
+
+
+def _text_token_set(text: str) -> set[str]:
     tokens: set[str] = set()
-    for raw in _QUERY_TERMS.findall(f"{chunk.name or ''} {chunk.path} {chunk.text}"):
-        tokens.add(raw.lower())
-        tokens.update(_split_identifier(raw))
+    for raw in _QUERY_TERMS.findall(text):
+        low = raw.lower()
+        tokens.add(low)
+        tokens.add(_stem_token(low))
+        for part in _split_identifier(raw):
+            tokens.add(part)
+            tokens.add(_stem_token(part))
     return tokens
 
 
@@ -76,6 +125,20 @@ def _min_lexical_matches(raw_term_count: int) -> int:
     if raw_term_count <= 3:
         return min(2, raw_term_count)
     return max(2, (raw_term_count + 1) // 2)
+
+
+def _matching_lines(chunk: Chunk, concept_groups: list[frozenset[str]], limit: int = 8) -> list[int]:
+    """Identify exact original line numbers inside a chunk containing matched concepts."""
+    if not concept_groups:
+        return []
+    hits: list[int] = []
+    for offset, line in enumerate(chunk.text.splitlines()):
+        line_tokens = _text_token_set(line)
+        if any(group & line_tokens for group in concept_groups):
+            hits.append(chunk.start_line + offset)
+            if len(hits) >= limit:
+                break
+    return hits
 
 
 @dataclass(frozen=True, slots=True)
@@ -89,12 +152,34 @@ class RetrievalHit:
     lexical_score: float | None
     semantic_rank: int | None
     semantic_score: float | None
+    confidence: MatchConfidence | None = None
+    matched_terms: tuple[str, ...] = ()
+    matched_symbols: tuple[str, ...] = ()
+    matched_lines: tuple[int, ...] = ()
+    match_reasons: tuple[str, ...] = ()
 
     def to_dict(self) -> dict[str, Any]:
-        """Return a JSON-safe hit including source path and line range."""
-        return {"chunk": self.chunk.to_dict(), "rank": self.rank, "score": self.score,
-                "lexical_rank": self.lexical_rank, "lexical_score": self.lexical_score,
-                "semantic_rank": self.semantic_rank, "semantic_score": self.semantic_score}
+        """Return a JSON-safe hit including source path, lines, and evidence metadata."""
+        payload: dict[str, Any] = {
+            "chunk": self.chunk.to_dict(),
+            "rank": self.rank,
+            "score": self.score,
+            "lexical_rank": self.lexical_rank,
+            "lexical_score": self.lexical_score,
+            "semantic_rank": self.semantic_rank,
+            "semantic_score": self.semantic_score,
+        }
+        if self.confidence is not None:
+            payload["confidence"] = self.confidence
+        if self.matched_terms:
+            payload["matched_terms"] = list(self.matched_terms)
+        if self.matched_symbols:
+            payload["matched_symbols"] = list(self.matched_symbols)
+        if self.matched_lines:
+            payload["matched_lines"] = list(self.matched_lines)
+        if self.match_reasons:
+            payload["match_reasons"] = list(self.match_reasons)
+        return payload
 
 
 @dataclass(frozen=True, slots=True)
@@ -159,6 +244,56 @@ def _fresh_paths(root: Path, files: tuple[FileMetadata, ...]) -> tuple[set[str],
     return valid, stale
 
 
+def _classify_confidence(
+    coverage: float,
+    matched_concepts: int,
+    total_concepts: int,
+    name_hits: int,
+    path_hits: int,
+    exact_hits: int,
+    idf_coverage: float,
+) -> MatchConfidence:
+    """Calibrate lexical match confidence to avoid false Best Match promotions."""
+    if total_concepts == 0 or matched_concepts == 0:
+        return "weak"
+    if total_concepts == 1:
+        return "strong" if (name_hits > 0 or path_hits > 0 or exact_hits > 0) else "moderate"
+    if (
+        (coverage >= 0.65 and idf_coverage >= 0.60)
+        or (matched_concepts >= 2 and (name_hits >= 1 or path_hits >= 1) and idf_coverage >= 0.50)
+        or (exact_hits >= 1 and idf_coverage >= 0.65)
+    ):
+        return "strong"
+    if coverage >= 0.40 or (matched_concepts >= 2 and idf_coverage >= 0.35):
+        return "moderate"
+    return "weak"
+
+
+def _file_role_multiplier(path: str, query_words: set[str]) -> float:
+    """Apply intent-aware weighting to test/seed/script and UI page files."""
+    low = path.lower()
+    wants_test = bool(query_words & _TEST_INTENT_WORDS)
+    wants_script = bool(query_words & _SCRIPT_INTENT_WORDS)
+    wants_ui = bool(query_words & {"page", "modal", "button", "dialog", "banner", "header", "footer", "drawer", "panel", "card", "component"})
+    is_test = (
+        ".test." in low or ".spec." in low
+        or low.startswith("tests/") or "/tests/" in low
+        or "/__tests__/" in low
+    )
+    if is_test and not wants_test:
+        return 0.60
+    is_script = low.startswith("scripts/") or "/seed-" in low or low.startswith("seed-")
+    if is_script and not wants_script:
+        return 0.66
+    # Prefer core logic modules over UI wrapper components unless the query asks for UI.
+    if not wants_ui and (
+        "/lib/" in low or low.startswith("lib/")
+        or "/graph/" in low or "/api/" in low or "/ml/" in low or "/rag/" in low
+    ):
+        return 1.16
+    return 1.0
+
+
 def retrieve(index: SQLiteIndex, query: str, *, mode: RetrievalMode = "hybrid",
              provider: EmbeddingProvider | None = None, limit: int = 10,
              rrf_k: int = 60, filter_stop_words: bool = False,
@@ -180,6 +315,7 @@ def retrieve(index: SQLiteIndex, query: str, *, mode: RetrievalMode = "hybrid",
             index.metadata.embedding_model, index.metadata.embedding_revision):
         raise ValueError("Provider identity does not match the index")
 
+    hit_meta: dict[str, dict[str, Any]] = {}
     with index.snapshot():
         if index.needs_rebuild:
             return RetrievalReport(query, mode, (), (), True, 0)
@@ -198,52 +334,132 @@ def retrieve(index: SQLiteIndex, query: str, *, mode: RetrievalMode = "hybrid",
                     if chunk_id in chunks
                 }
             if mode == "lexical" and filter_stop_words:
-                term_set = tuple(dict.fromkeys(t.lower() for t in (terms or ())))
-                # Also match split camelCase/snake_case identifiers for natural questions.
-                if term_set:
-                    # Distinct root concepts (don't double-count "serverHealth" + "server" + "health").
-                    raw_concepts = tuple(dict.fromkeys(
-                        tok.lower() for tok in _QUERY_TERMS.findall(query)
-                        if tok.lower() not in _STOP_WORDS and len(tok) >= 2
-                    ))
-                    concept_groups = [
-                        {tok, *_split_identifier(tok)} - _STOP_WORDS
-                        for tok in raw_concepts
-                    ] or [{t} for t in term_set]
+                concept_groups, concept_labels = _concept_groups(query)
+                if concept_groups:
+                    query_words = {tok.lower() for tok in _QUERY_TERMS.findall(query)}
                     min_needed = _min_lexical_matches(len(concept_groups)) if require_coverage else 1
+
+                    # Candidate selection: top FTS5 matches plus any chunks whose path or symbol matches.
+                    concept_union = set().union(*concept_groups)
+                    candidate_ids: set[str] = {
+                        cid for cid, _ in sorted(fts_scores.items(), key=lambda kv: (-kv[1], kv[0]))[:180]
+                    }
+                    # Cheap lowercase substring pre-filter avoids tokenizing thousands of unrelated chunks.
+                    for cid, chunk in chunks.items():
+                        if cid in candidate_ids:
+                            continue
+                        hay = f"{chunk.path} {chunk.name or ''}".lower()
+                        if any(tok in hay for tok in concept_union):
+                            path_tokens = _text_token_set(chunk.path)
+                            name_tokens = _text_token_set(chunk.name) if chunk.name else set()
+                            if (path_tokens | name_tokens) & concept_union:
+                                candidate_ids.add(cid)
+
+                    # Compute lightweight IDF over candidate documents (fast & accurate for natural queries).
+                    doc_freq: Counter[int] = Counter()
+                    cand_body_toks: dict[str, set[str]] = {}
+                    cand_name_toks: dict[str, set[str]] = {}
+                    cand_path_toks: dict[str, set[str]] = {}
+                    for cid in candidate_ids:
+                        chunk = chunks[cid]
+                        n_toks = _text_token_set(chunk.name) if chunk.name else set()
+                        p_toks = _text_token_set(chunk.path)
+                        b_toks = _text_token_set(chunk.text[:4500])
+                        all_toks = n_toks | p_toks | b_toks
+                        cand_name_toks[cid] = n_toks
+                        cand_path_toks[cid] = p_toks
+                        cand_body_toks[cid] = all_toks
+                        for idx, group in enumerate(concept_groups):
+                            if group & all_toks:
+                                doc_freq[idx] += 1
+                    total_docs = max(len(chunks), len(candidate_ids), 1)
+                    # Unseen terms get high IDF so unrelated concepts (e.g. "ffmpeg", "graphql")
+                    # prevent weak partial matches from looking strong!
+                    concept_idf = [
+                        log((1.0 + total_docs) / (1.0 + doc_freq[idx])) + 1.0
+                        for idx in range(len(concept_groups))
+                    ]
+                    total_idf = sum(concept_idf) or 1.0
+
+                    # Exact compound identifiers in query (camelCase/snake_case).
+                    exact_idents = [
+                        tok.lower() for tok in _QUERY_TERMS.findall(query)
+                        if ("_" in tok or any(ch.isupper() for ch in tok[1:])) and len(tok) >= 4
+                    ]
                     ranked: list[tuple[str, float]] = []
-                    for chunk_id, chunk in chunks.items():
-                        toks = _chunk_tokens(chunk)
-                        matched_concepts = sum(1 for group in concept_groups if group & toks)
+                    for cid in candidate_ids:
+                        chunk = chunks[cid]
+                        all_toks = cand_body_toks[cid]
+                        n_toks = cand_name_toks[cid]
+                        p_toks = cand_path_toks[cid]
+                        matched_idxs = [idx for idx, g in enumerate(concept_groups) if g & all_toks]
+                        matched_concepts = len(matched_idxs)
                         if matched_concepts < min_needed:
                             continue
-                        name_toks = (
-                            {chunk.name.lower(), *_split_identifier(chunk.name)}
-                            if chunk.name else set()
+                        name_hits = sum(1 for idx in matched_idxs if concept_groups[idx] & n_toks)
+                        path_hits = sum(1 for idx in matched_idxs if concept_groups[idx] & p_toks)
+                        # Bonus when the file's basename itself matches a query concept (e.g. layout.ts, wishlist.ts).
+                        stem_toks = _text_token_set(chunk.path.rsplit("/", 1)[-1].rsplit(".", 1)[0])
+                        stem_hits = sum(1 for idx in matched_idxs if concept_groups[idx] & stem_toks)
+                        text_lower = chunk.text[:4500].lower()
+                        exact_hits = sum(
+                            1 for ident in exact_idents
+                            if ident in (chunk.name or "").lower() or ident in text_lower
                         )
-                        name_hits = sum(1 for group in concept_groups if group & name_toks)
+                        matched_idf = sum(concept_idf[idx] for idx in matched_idxs)
+                        idf_coverage = matched_idf / total_idf
                         coverage = matched_concepts / len(concept_groups)
-                        bm25_val = max(0.0, fts_scores.get(chunk_id, 0.0))
+                        bm25_val = min(12.0, max(0.0, fts_scores.get(cid, 0.0)))
                         kind_mult = _KIND_BONUS.get(chunk.kind, 1.0)
                         if chunk.kind == "module" and len(chunk.text) > 1500:
-                            kind_mult *= 0.65
-                        elif len(chunk.text) > 4000:
-                            # Prefer focused functions/classes over huge component bodies.
-                            kind_mult *= 0.6
-                        # Prefer direct file source over test files when otherwise similar.
-                        lower_path = chunk.path.lower()
-                        is_test = (
-                            ".test." in lower_path or ".spec." in lower_path
-                            or lower_path.startswith("tests/") or "/tests/" in lower_path
-                        )
-                        test_mult = 0.72 if is_test else 1.0
+                            kind_mult *= 0.72
+                        elif len(chunk.text) > 4800:
+                            kind_mult *= 0.85
+                        role_mult = _file_role_multiplier(chunk.path, query_words)
+                        # Prefer canonical TS implementation over duplicate JS shim when names match.
+                        ext_mult = 1.05 if chunk.path.endswith((".ts", ".tsx")) else 1.0
                         combined = (
-                            (bm25_val + 2.0 * coverage + 1.5 * name_hits + 0.5 * matched_concepts)
+                            (
+                                0.55 * bm25_val
+                                + 4.5 * idf_coverage
+                                + 2.8 * coverage
+                                + 2.6 * name_hits
+                                + 1.6 * path_hits
+                                + 1.4 * stem_hits
+                                + 2.2 * exact_hits
+                                + 0.4 * matched_concepts
+                            )
                             * kind_mult
-                            * test_mult
+                            * role_mult
+                            * ext_mult
                         )
-                        if combined > 0:
-                            ranked.append((chunk_id, combined))
+                        if combined <= 0:
+                            continue
+                        matched_terms = tuple(concept_labels[idx] for idx in matched_idxs)
+                        matched_symbols = (chunk.name,) if (chunk.name and name_hits > 0) else ()
+                        reasons: list[str] = []
+                        if exact_hits > 0:
+                            reasons.append("Exact identifier match")
+                        if matched_symbols:
+                            reasons.append(f"Symbol match: {chunk.name}")
+                        if path_hits > 0:
+                            reasons.append(f"Path matches query terms ({chunk.path})")
+                        if matched_terms:
+                            reasons.append(
+                                f"Covers {matched_concepts}/{len(concept_groups)} query concepts"
+                            )
+                        confidence = _classify_confidence(
+                            coverage, matched_concepts, len(concept_groups),
+                            name_hits, path_hits, exact_hits, idf_coverage,
+                        )
+                        hit_meta[cid] = {
+                            "confidence": confidence,
+                            "matched_terms": matched_terms,
+                            "matched_symbols": matched_symbols,
+                            "match_reasons": tuple(reasons),
+                            "lines": tuple(_matching_lines(chunk, concept_groups)),
+                        }
+                        ranked.append((cid, combined))
                     ranked.sort(key=lambda item: (-item[1], item[0]))
                     lexical = ranked
             elif fts_scores:
@@ -269,8 +485,6 @@ def retrieve(index: SQLiteIndex, query: str, *, mode: RetrievalMode = "hybrid",
         semantic = [(chunk_id, _cosine(query_vector, vector))
                     for chunk_id, vector in vectors.items()]
         semantic.sort(key=lambda item: (-item[1], item[0]))
-        # Model loading can take time. Do not return a source file that changed
-        # while the query was being encoded.
         fresh_after_inference, newly_stale = _fresh_paths(root, files)
         stale.update(newly_stale)
         valid_paths.intersection_update(fresh_after_inference)
@@ -288,12 +502,37 @@ def retrieve(index: SQLiteIndex, query: str, *, mode: RetrievalMode = "hybrid",
         -(sum(1 / (rrf_k + rank) for rank in
                (lexical_ranks.get(chunk_id), semantic_ranks.get(chunk_id)) if rank is not None)),
         chunk_id))
-    hits = tuple(RetrievalHit(
-        chunks[chunk_id], rank,
-        sum(1 / (rrf_k + component_rank) for component_rank in
-            (lexical_ranks.get(chunk_id), semantic_ranks.get(chunk_id))
-            if component_rank is not None),
-        lexical_ranks.get(chunk_id), lexical_scores.get(chunk_id),
-        semantic_ranks.get(chunk_id), semantic_scores.get(chunk_id))
-        for rank, chunk_id in enumerate(fused[:limit], 1))
-    return RetrievalReport(query, mode, hits, tuple(sorted(stale)), False, missing)
+    # Deduplicate overlapping window slices of the same symbol so one huge function
+    # cannot flood all top results (keep the highest-ranked slice per symbol).
+    if mode == "lexical" and filter_stop_words:
+        deduped: list[str] = []
+        seen_symbols: set[tuple[str, str | None, str]] = set()
+        for chunk_id in fused:
+            chunk = chunks[chunk_id]
+            key = (chunk.path, chunk.name, chunk.kind)
+            if key in seen_symbols:
+                continue
+            seen_symbols.add(key)
+            deduped.append(chunk_id)
+            if len(deduped) >= limit:
+                break
+        selected_ids = deduped
+    else:
+        selected_ids = fused[:limit]
+    hits: list[RetrievalHit] = []
+    for rank, chunk_id in enumerate(selected_ids, 1):
+        meta = hit_meta.get(chunk_id)
+        rrf_score = sum(1 / (rrf_k + component_rank) for component_rank in
+                        (lexical_ranks.get(chunk_id), semantic_ranks.get(chunk_id))
+                        if component_rank is not None)
+        hits.append(RetrievalHit(
+            chunks[chunk_id], rank, rrf_score,
+            lexical_ranks.get(chunk_id), lexical_scores.get(chunk_id),
+            semantic_ranks.get(chunk_id), semantic_scores.get(chunk_id),
+            confidence=meta["confidence"] if meta else None,
+            matched_terms=meta["matched_terms"] if meta else (),
+            matched_symbols=meta["matched_symbols"] if meta else (),
+            matched_lines=meta["lines"] if meta else (),
+            match_reasons=meta["match_reasons"] if meta else (),
+        ))
+    return RetrievalReport(query, mode, tuple(hits), tuple(sorted(stale)), False, missing)

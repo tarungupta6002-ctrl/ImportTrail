@@ -1,0 +1,335 @@
+{
+  "version": "1.0",
+  "description": "Independently verified natural-language code retrieval benchmark for ImportTrail (frontend/) and Vyntra (ebd4fcd). Split into dev, held_out, and no_answer groups.",
+  "repos": {
+    "importtrail": "frontend",
+    "vyntra": "external:vyntra-baseline@ebd4fcdcb669ff0e0f28b83355d751488b6115c6"
+  },
+  "queries": [
+    {
+      "id": "it-reg-theme",
+      "repo": "importtrail",
+      "split": "dev",
+      "query": "Where is the dark and light theme handled?",
+      "expected_paths": ["src/RootApp.tsx"],
+      "expected_symbols": ["RootApp"]
+    },
+    {
+      "id": "it-reg-theme-storage",
+      "repo": "importtrail",
+      "split": "dev",
+      "query": "Where is the user's preferred color theme saved and restored from browser storage?",
+      "expected_paths": ["src/RootApp.tsx"],
+      "expected_symbols": ["RootApp"]
+    },
+    {
+      "id": "it-reg-stale-response",
+      "repo": "importtrail",
+      "split": "dev",
+      "query": "How does the application prevent outdated API responses from overwriting newer repository analysis results?",
+      "expected_paths": ["src/StudioPage.tsx"],
+      "expected_symbols": ["StudioPage"]
+    },
+    {
+      "id": "it-reg-server-health",
+      "repo": "importtrail",
+      "split": "dev",
+      "query": "How does the application check server health?",
+      "expected_paths": ["src/api/client.ts"],
+      "expected_symbols": ["serverHealth"]
+    },
+    {
+      "id": "it-reg-browser-model",
+      "repo": "importtrail",
+      "split": "dev",
+      "query": "How is the browser ML model loaded and unloaded?",
+      "expected_paths": ["src/ml/browserSemantic.ts", "src/components/ml/MLDashboard.tsx", "src/ml/semanticWorker.ts"],
+      "expected_symbols": ["BrowserSemanticEngine", "loadModel", "unload", "loadAndEmbedInBrowser", "unloadBrowserModel"]
+    },
+    {
+      "id": "it-reg-lexical-sync",
+      "repo": "importtrail",
+      "split": "dev",
+      "query": "How is lexical indexing synchronized between panels?",
+      "expected_paths": ["src/StudioPage.tsx"],
+      "expected_symbols": ["StudioPage", "runSharedLexicalIndex"]
+    },
+    {
+      "id": "it-reg-graph-layout",
+      "repo": "importtrail",
+      "split": "dev",
+      "query": "How are dependency graph nodes positioned?",
+      "expected_paths": ["src/graph/layout.ts"],
+      "expected_symbols": ["computeFlowLayout", "toFlow"]
+    },
+    {
+      "id": "it-dev-syntax-highlight",
+      "repo": "importtrail",
+      "split": "dev",
+      "query": "Where is syntax highlighting for code snippets implemented?",
+      "expected_paths": ["src/components/CodeSnippet.tsx"],
+      "expected_symbols": ["CodeSnippet"]
+    },
+    {
+      "id": "it-held-github-url",
+      "repo": "importtrail",
+      "split": "held_out",
+      "query": "How are GitHub source line link URLs constructed?",
+      "expected_paths": ["src/api/client.ts"],
+      "expected_symbols": ["githubSource"]
+    },
+    {
+      "id": "it-held-rate-limit-retry",
+      "repo": "importtrail",
+      "split": "held_out",
+      "query": "Where is the Retry-After header parsed for HTTP 429 errors?",
+      "expected_paths": ["src/api/client.ts"],
+      "expected_symbols": ["postJson"]
+    },
+    {
+      "id": "it-held-selection-styling",
+      "repo": "importtrail",
+      "split": "held_out",
+      "query": "How are selected graph edges and impact nodes styled without re-running layout?",
+      "expected_paths": ["src/graph/layout.ts"],
+      "expected_symbols": ["styleFlowLayout"]
+    },
+    {
+      "id": "it-held-group-hits",
+      "repo": "importtrail",
+      "split": "held_out",
+      "query": "How are overlapping search hits grouped together in chat?",
+      "expected_paths": ["src/components/CodebaseChat.tsx"],
+      "expected_symbols": ["groupSearchHits"]
+    },
+    {
+      "id": "it-held-provider-selectable",
+      "repo": "importtrail",
+      "split": "held_out",
+      "query": "How does chat decide whether an AI provider is selectable?",
+      "expected_paths": ["src/components/CodebaseChat.tsx"],
+      "expected_symbols": ["isProviderSelectable"]
+    },
+    {
+      "id": "it-held-worker-cosine",
+      "repo": "importtrail",
+      "split": "held_out",
+      "query": "Where is cosine similarity computed inside the Web Worker?",
+      "expected_paths": ["src/ml/semanticWorker.ts"],
+      "expected_symbols": ["cosine"]
+    },
+    {
+      "id": "it-held-browser-support",
+      "repo": "importtrail",
+      "split": "held_out",
+      "query": "How does the app check if Web Workers and WebAssembly are supported?",
+      "expected_paths": ["src/ml/browserSemantic.ts"],
+      "expected_symbols": ["browserSemanticSupported"]
+    },
+    {
+      "id": "it-held-diagnostics-ui",
+      "repo": "importtrail",
+      "split": "held_out",
+      "query": "Where are analysis diagnostics and skipped files rendered?",
+      "expected_paths": ["src/components/DiagnosticsPanel.tsx"],
+      "expected_symbols": ["DiagnosticsPanel"]
+    },
+    {
+      "id": "vy-reg-available-stock",
+      "repo": "vyntra",
+      "split": "dev",
+      "query": "How is available product stock calculated?",
+      "expected_paths": ["src/lib/catalog.ts"],
+      "expected_symbols": ["availableStock"]
+    },
+    {
+      "id": "vy-reg-wishlist-dup",
+      "repo": "vyntra",
+      "split": "dev",
+      "query": "How are duplicate wishlist items prevented?",
+      "expected_paths": ["src/lib/wishlist.ts"],
+      "expected_symbols": ["addWishlistItem"]
+    },
+    {
+      "id": "vy-reg-add-cart",
+      "repo": "vyntra",
+      "split": "dev",
+      "query": "How is a product added to the shopping cart?",
+      "expected_paths": ["src/app/api/cart/route.ts", "src/lib/cart.ts"],
+      "expected_symbols": ["POST", "getOrCreateUserCart", "validateAndResolveVariant"]
+    },
+    {
+      "id": "vy-reg-search-tokenize",
+      "repo": "vyntra",
+      "split": "dev",
+      "query": "How are product search queries tokenized?",
+      "expected_paths": ["src/lib/search.ts"],
+      "expected_symbols": ["tokenizeQuery"]
+    },
+    {
+      "id": "vy-reg-publish-status",
+      "repo": "vyntra",
+      "split": "dev",
+      "query": "Where is product publication status checked?",
+      "expected_paths": [
+        "src/app/api/vendor/products/[id]/publish/route.ts",
+        "src/lib/catalog/product-review.ts",
+        "src/lib/cart.ts",
+        "src/app/api/admin/products/[id]/status/route.ts"
+      ],
+      "expected_symbols": ["PATCH", "validateAndResolveVariant"]
+    },
+    {
+      "id": "vy-reg-checkout-total",
+      "repo": "vyntra",
+      "split": "dev",
+      "query": "How are checkout totals calculated?",
+      "expected_paths": ["src/lib/checkout-calculator.ts"],
+      "expected_symbols": ["calculateTrustedCheckoutAmount"]
+    },
+    {
+      "id": "vy-dev-buy-box",
+      "repo": "vyntra",
+      "split": "dev",
+      "query": "How is the winning buy box offer scored and selected?",
+      "expected_paths": ["src/lib/buy-box.ts"],
+      "expected_symbols": ["calculateBuyBoxScore", "resolveBuyBox"]
+    },
+    {
+      "id": "vy-dev-razorpay-sig",
+      "repo": "vyntra",
+      "split": "dev",
+      "query": "Where are Razorpay payment webhook signatures verified?",
+      "expected_paths": ["src/lib/razorpay.ts"],
+      "expected_symbols": ["verifyRazorpayWebhookSignature", "verifyRazorpaySignature"]
+    },
+    {
+      "id": "vy-held-refund-shares",
+      "repo": "vyntra",
+      "split": "held_out",
+      "query": "How are pro-rata shipping refund shares calculated?",
+      "expected_paths": ["src/lib/refund-math.ts"],
+      "expected_symbols": ["calculateProRataShippingShare", "calculateRefundShares"]
+    },
+    {
+      "id": "vy-held-order-discount",
+      "repo": "vyntra",
+      "split": "held_out",
+      "query": "How are order discounts allocated across line items?",
+      "expected_paths": ["src/lib/discounts.ts"],
+      "expected_symbols": ["allocateOrderDiscount"]
+    },
+    {
+      "id": "vy-held-rate-limit",
+      "repo": "vyntra",
+      "split": "held_out",
+      "query": "Where is client IP rate limiting checked?",
+      "expected_paths": ["src/lib/rate-limit.ts"],
+      "expected_symbols": ["checkRateLimit", "getClientIp"]
+    },
+    {
+      "id": "vy-held-ist-return",
+      "repo": "vyntra",
+      "split": "held_out",
+      "query": "How are IST return and dispute deadlines computed?",
+      "expected_paths": ["src/lib/date-utils.ts"],
+      "expected_symbols": ["computeIstReturnDeadline", "computeIstDisputeDeadline"]
+    },
+    {
+      "id": "vy-held-non-returnable",
+      "repo": "vyntra",
+      "split": "held_out",
+      "query": "Where are non-returnable product categories checked?",
+      "expected_paths": ["src/lib/policy-constants.ts"],
+      "expected_symbols": ["isNonReturnableCategory", "NON_RETURNABLE_CATEGORY_SLUGS"]
+    },
+    {
+      "id": "vy-held-review-rating",
+      "repo": "vyntra",
+      "split": "held_out",
+      "query": "How is a product rating recalculated after reviews?",
+      "expected_paths": ["src/lib/review-service.ts"],
+      "expected_symbols": ["recalculateProductRating"]
+    },
+    {
+      "id": "vy-held-password-rules",
+      "repo": "vyntra",
+      "split": "held_out",
+      "query": "Where are minimum password validation rules enforced?",
+      "expected_paths": ["src/lib/password-rules.ts"],
+      "expected_symbols": ["passwordProblem", "PASSWORD_MIN_LENGTH"]
+    },
+    {
+      "id": "vy-held-courier-url",
+      "repo": "vyntra",
+      "split": "held_out",
+      "query": "How are courier tracking URLs built?",
+      "expected_paths": ["src/lib/courier-tracking.ts"],
+      "expected_symbols": ["getCourierTrackingUrl"]
+    },
+    {
+      "id": "it-no-credit-card",
+      "repo": "importtrail",
+      "split": "no_answer",
+      "query": "How does this app process credit card payments?",
+      "expected_paths": [],
+      "expected_symbols": []
+    },
+    {
+      "id": "it-no-blockchain",
+      "repo": "importtrail",
+      "split": "no_answer",
+      "query": "Where are Ethereum smart contracts deployed?",
+      "expected_paths": [],
+      "expected_symbols": []
+    },
+    {
+      "id": "it-no-kubernetes",
+      "repo": "importtrail",
+      "split": "no_answer",
+      "query": "How is Kubernetes autoscaling configured for pods?",
+      "expected_paths": [],
+      "expected_symbols": []
+    },
+    {
+      "id": "it-no-weather",
+      "repo": "importtrail",
+      "split": "no_answer",
+      "query": "Where does the app forecast tomorrow's weather rainfall?",
+      "expected_paths": [],
+      "expected_symbols": []
+    },
+    {
+      "id": "vy-no-graphql",
+      "repo": "vyntra",
+      "split": "no_answer",
+      "query": "Where are GraphQL subscriptions resolved over WebSockets?",
+      "expected_paths": [],
+      "expected_symbols": []
+    },
+    {
+      "id": "vy-no-ffmpeg",
+      "repo": "vyntra",
+      "split": "no_answer",
+      "query": "How are 4K video streams transcoded with FFmpeg?",
+      "expected_paths": [],
+      "expected_symbols": []
+    },
+    {
+      "id": "vy-no-grpc",
+      "repo": "vyntra",
+      "split": "no_answer",
+      "query": "Where are protobuf gRPC microservices defined?",
+      "expected_paths": [],
+      "expected_symbols": []
+    },
+    {
+      "id": "vy-no-flight",
+      "repo": "vyntra",
+      "split": "no_answer",
+      "query": "How are airline seat reservations and boarding passes booked?",
+      "expected_paths": [],
+      "expected_symbols": []
+    }
+  ]
+}
