@@ -2,9 +2,11 @@
 
 **Follow the imports. See what a change could affect.**
 
-ImportTrail is an open-source codebase intelligence and change-impact analysis tool for JavaScript and TypeScript projects. Open a local folder or a public GitHub repository in Studio, select a file, and trace direct and indirect dependents in an interactive graph. Add zero-ML keyword search, lightweight TF-IDF similarity and clustering, opt-in browser-local semantic search, or cited AI chat when you need deeper exploration.
+ImportTrail is an open-source codebase intelligence and change-impact analysis tool for JavaScript and TypeScript projects. Open a local folder or a public GitHub repository in Studio, select a file, and trace direct and indirect dependents in an interactive graph. Explore keyword search without an ML model, lightweight TF-IDF similarity and clustering, opt-in browser-local semantic search, or cited AI chat when you need deeper exploration.
 
-Try the **hosted live demo**: **[https://importtrail.onrender.com/](https://importtrail.onrender.com/)** *(public GitHub repositories only; cold starts may take a few seconds on Render's free tier).*
+[Live demo](https://importtrail.onrender.com/) · [Source tag v0.6.2](https://github.com/tarungupta6002-ctrl/ImportTrail/tree/v0.6.2) · [Release notes](https://github.com/tarungupta6002-ctrl/ImportTrail/blob/v0.6.2/docs/releases/0.6.2.md) · [Changes since v0.6.1](https://github.com/tarungupta6002-ctrl/ImportTrail/compare/v0.6.1...v0.6.2)
+
+The hosted demo accepts public GitHub repositories. The first request may take longer while the server starts.
 
 [![Python 3.12+](https://img.shields.io/badge/python-3.12%2B-265fbb.svg)](https://www.python.org/downloads/)
 [![PyPI version](https://img.shields.io/pypi/v/importtrail.svg)](https://pypi.org/project/importtrail/)
@@ -13,7 +15,7 @@ Try the **hosted live demo**: **[https://importtrail.onrender.com/](https://impo
 
 ![Studio highlights the files that depend on src/api/client.ts and shows its imports and exports in the Inspector](https://raw.githubusercontent.com/tarungupta6002-ctrl/ImportTrail/v0.6.2/docs/images/studio-impact-dark.png)
 
-*At [commit a52d7df](https://github.com/tarungupta6002-ctrl/ImportTrail/tree/a52d7df4e39bd1bfd3a4816254dd2263a55f1f3a/frontend), Studio flags **17 files** for review when you select `src/api/client.ts` in ImportTrail’s frontend (**7** direct, **10** indirect).*
+*The screenshot shows an earlier revision. In the [v0.6.2 frontend](https://github.com/tarungupta6002-ctrl/ImportTrail/tree/v0.6.2/frontend), changing `src/api/client.ts` could affect **18 files**. **7** import it directly and **11** depend on it indirectly.*
 
 ## Install and open Studio
 
@@ -23,6 +25,8 @@ Use Python 3.12 or later in a virtual environment. The package includes the buil
 python -m pip install importtrail
 importtrail-cli serve
 ```
+
+To upgrade an existing installation, run `python -m pip install --upgrade importtrail`. To install this exact release, run `python -m pip install importtrail==0.6.2`.
 
 Open [Studio](http://127.0.0.1:8000) in your browser (or pass `--port 8080`).
 
@@ -42,7 +46,7 @@ python -m pip install "importtrail[ml]"
 - **FTS5 / BM25 keyword search:** Index repositories without embeddings or API keys for ranked snippets, line ranges, and commit-pinned GitHub citations.
 - **Hosted AI codebase chat:** Grounded answers over lexical evidence with backend-configured provider/model allowlists, outbound token caps, daily quotas, strict citation checks, and per-question consent.
 - **Hosted ML insights:** Pure-stdlib sparse TF-IDF **Similar code** and deterministic **Clusters** (module-only files retained), plus offline **Anomalies**.
-- **Opt-in browser-local semantic search:** `@huggingface/transformers` (`4.3.2`, Apache-2.0) running pinned `Xenova/all-MiniLM-L6-v2` (`q8-onnx@751bff37182d`, Apache-2.0) in a Web Worker — **`~28 MB`** first-time download (`22.6 MB` model/tokenizer + `5.3 MB` ONNX WASM runtime). Code and embeddings stay strictly in browser memory.
+- **Opt-in browser-local semantic search:** `@huggingface/transformers` (`4.3.2`, Apache-2.0) running pinned `Xenova/all-MiniLM-L6-v2` (`q8-onnx@751bff37182d`, Apache-2.0) in a Web Worker — **`~28 MB`** first-time download (`22.6 MB` model/tokenizer + `5.3 MB` ONNX WASM runtime). The browser computes embeddings without sending snippets to an external embedding provider.
 - **Live index sync & workspace persistence:** Indexing or refreshing in **ML insights** or **Codebase search and chat** updates both panels immediately with one shared status fetch; selected file and impact state persist across navigation.
 
 ## Explore Studio
@@ -95,7 +99,7 @@ importtrail-cli export . --format graphml --output dependencies.graphml
 ## Privacy, resource limits & known limitations
 
 - Static analysis uses Tree-sitter only; imported repository code is never executed.
-- Browser semantic search keeps code and embeddings strictly inside Web Worker memory (never sent to an external embedding provider). Requires outbound access to Hugging Face and jsDelivr on first load; falls back to keyword search when offline or blocked.
+- The hosted server processes public repositories. Browser semantic search computes embeddings locally from indexed snippets. The first model download requires Hugging Face and jsDelivr. If it fails, use keyword search while connected to Studio.
 - Remote AI answers require explicit per-question consent before sending up to 6 retrieved excerpts.
 - Hosted budgets: `1,000` files / `32 MB` analysis; `300` files / `256 KB` per source file / `8 MB` total / `1,200` chunks for indexing; `300` chunks / `400,000` chars max browser export.
 - Lexical TF-IDF measures token overlap, not semantic equivalence. Hosted deployments enforce `IMPORTTRAIL_WORKERS=1`.

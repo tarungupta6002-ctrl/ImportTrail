@@ -2,9 +2,11 @@
 
 **Follow the imports. See what a change could affect.**
 
-ImportTrail is an open-source codebase intelligence and change-impact analysis tool for JavaScript and TypeScript projects. Open a local folder or a public GitHub repository in Studio, select a file, and trace every direct and indirect dependent in an interactive graph. Add zero-ML keyword search, lightweight TF-IDF similarity and clustering, opt-in browser-local semantic search, or cited AI chat when you need deeper exploration.
+ImportTrail is an open-source codebase intelligence and change-impact analysis tool for JavaScript and TypeScript projects. Open a local folder or a public GitHub repository in Studio, select a file, and trace direct and indirect dependents in an interactive graph. Explore keyword search without an ML model, lightweight TF-IDF similarity and clustering, opt-in browser-local semantic search, or cited AI chat when you need deeper exploration.
 
-Try the **hosted live demo**: **[https://importtrail.onrender.com/](https://importtrail.onrender.com/)** *(public GitHub repositories only; cold starts may take a few seconds on Render's free tier).*
+[Live demo](https://importtrail.onrender.com/) · [Source tag v0.6.2](https://github.com/tarungupta6002-ctrl/ImportTrail/tree/v0.6.2) · [Release notes](https://github.com/tarungupta6002-ctrl/ImportTrail/blob/v0.6.2/docs/releases/0.6.2.md) · [Changes since v0.6.1](https://github.com/tarungupta6002-ctrl/ImportTrail/compare/v0.6.1...v0.6.2)
+
+The hosted demo accepts public GitHub repositories. The first request may take longer while the server starts.
 
 [![Python 3.12+](https://img.shields.io/badge/python-3.12%2B-265fbb.svg)](https://www.python.org/downloads/)
 [![PyPI version](https://img.shields.io/pypi/v/importtrail.svg)](https://pypi.org/project/importtrail/)
@@ -13,7 +15,7 @@ Try the **hosted live demo**: **[https://importtrail.onrender.com/](https://impo
 
 ![Studio highlights the files that depend on src/api/client.ts and shows its imports and exports in the Inspector](docs/images/studio-impact-dark.png)
 
-*At [commit a52d7df](https://github.com/tarungupta6002-ctrl/ImportTrail/tree/a52d7df4e39bd1bfd3a4816254dd2263a55f1f3a/frontend), Studio flags **17 files** for review when you select `src/api/client.ts` in ImportTrail’s frontend (**7** direct, **10** indirect).*
+*The screenshot shows an earlier revision. In the [v0.6.2 frontend](https://github.com/tarungupta6002-ctrl/ImportTrail/tree/v0.6.2/frontend), changing `src/api/client.ts` could affect **18 files**. **7** import it directly and **11** depend on it indirectly.*
 
 ## Quick start
 
@@ -23,6 +25,8 @@ Install [ImportTrail from PyPI](https://pypi.org/project/importtrail/) in a Pyth
 pip install importtrail
 importtrail-cli serve
 ```
+
+To upgrade an existing installation, run `python -m pip install --upgrade importtrail`. To install this exact release, run `python -m pip install importtrail==0.6.2`.
 
 Open [Studio at http://127.0.0.1:8000](http://127.0.0.1:8000) (or pass `--port 8080`). Choose **Local repository**, enter a full path to a JS/TS project, and click **Analyze repository**. Select a file and click **Analyze Impact** to inspect dependents.
 
@@ -38,7 +42,7 @@ pip install "importtrail[ml]"
 - **Lightweight FTS5 / BM25 keyword search:** Index public GitHub snapshots or local projects without embeddings or API keys, returning ranked snippets, line ranges, and commit-pinned GitHub citations.
 - **Hosted AI codebase chat:** Grounded answers over lexical evidence using backend-configured Gemini, Groq, OpenAI, or OpenRouter allowlists, strict citation verification, outbound token caps, daily quotas, and explicit per-question consent.
 - **Hosted ML insights (independent readiness):** Pure-stdlib sparse TF-IDF **Similar code** (camelCase / `snake_case` tokenization, overlap exclusion) and deterministic **Clusters** (centroid labels, module-only files retained), plus offline **Anomalies**.
-- **Opt-in browser-local semantic search:** `@huggingface/transformers` (`4.3.2`, Apache-2.0) running pinned `Xenova/all-MiniLM-L6-v2` (`q8-onnx@751bff37182d`, Apache-2.0) inside a Web Worker — **`~28 MB`** first-time download (`22.6 MB` model/tokenizer + `5.3 MB` ONNX WASM runtime). Code and embeddings stay in browser memory only.
+- **Opt-in browser-local semantic search:** `@huggingface/transformers` (`4.3.2`, Apache-2.0) running pinned `Xenova/all-MiniLM-L6-v2` (`q8-onnx@751bff37182d`, Apache-2.0) inside a Web Worker — **`~28 MB`** first-time download (`22.6 MB` model/tokenizer + `5.3 MB` ONNX WASM runtime). The browser computes embeddings without sending snippets to an external embedding provider.
 - **Live index sync & workspace persistence:** Indexing or refreshing in **ML insights** or **Codebase search and chat** updates both panels immediately with one shared status fetch and no duplicate indexing; selected file and impact state persist across navigation.
 - **Hardened GitHub snapshot importer:** Skips unnecessary binary/non-source asset downloads (preserving asset import resolution), caches verified public blobs, and respects rate-limit `Retry-After` headers.
 
@@ -168,7 +172,7 @@ Runs as a non-root user with a read-only root filesystem, health checks, and per
 ## Privacy, resource limits & known limitations
 
 - **No code execution:** Static analysis uses Tree-sitter only; imported repository code is never executed.
-- **Browser semantic privacy:** Source code and embeddings stay in browser memory inside a Web Worker and are never sent to an external embedding provider.
+- **Browser semantic privacy:** The hosted server processes public repositories and sends indexed snippets to your browser. A Web Worker computes embeddings locally without contacting an external embedding provider.
 - **Remote AI consent:** Excerpts (up to 6 chunks, capped by server limits) are sent to a remote LLM **only** when the user explicitly consents for that specific question.
 - **Hosted budgets:** Analysis defaults to `1,000` files / `32 MB`; lexical/ML/RAG APIs enforce `300` files, `256 KB`/source file, `8 MB` total source, `1,200` chunks, `300` chunks for similarity/clustering/browser export, and `400,000` chars max browser chunk payload.
 - **Known limitations:**
