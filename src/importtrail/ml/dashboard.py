@@ -13,7 +13,7 @@ from importtrail.ml.chunking import chunk_repository
 from importtrail.ml.clustering import cluster_code
 from importtrail.ml.embeddings import EmbeddingProvider
 from importtrail.ml.lexical import cluster_lexical, find_similar_lexical
-from importtrail.ml.metrics import detect_code_anomalies
+from importtrail.ml.metrics import analyze_repository_anomalies
 from importtrail.ml.models import Chunk, ModelIdentity
 from importtrail.ml.search import find_similar_code
 from importtrail.rag.indexing import IndexReport, open_lexical_index, open_repository_index
@@ -416,13 +416,26 @@ def lexical_dashboard_chunks(root: Path, limit: int = MAX_BROWSER_CHUNKS) -> dic
 
 
 def dashboard_anomalies(root: Path) -> dict[str, object]:
-    """Measure current source syntax without requiring a model or index."""
-    _budget(root)
+    """Measure intact AST declarations in a single scan/parse pass (no retrieval slices)."""
+    max_files = _max_files()
+    max_bytes = _max_bytes()
     max_chunks = _max_chunks()
-    chunks = chunk_repository(root).chunks
-    if len(chunks) > max_chunks:
-        raise MLLimitError(f"ML analysis exceeds {max_chunks} chunks")
-    report = detect_code_anomalies(chunks)
-    by_id = {chunk.id: chunk for chunk in chunks}
-    return {**report.to_dict(), "chunks": {item.chunk_id: by_id[item.chunk_id].to_dict()
-                                           for item in report.anomalies}}
+    paths = scan_repository(root)
+    if len(paths) > max_files:
+        raise MLLimitError(f"ML dashboard supports at most {max_files} source files")
+    total = 0
+    for relative in paths:
+        size = (root / relative).stat().st_size
+        if size > 256_000:
+            raise MLLimitError("A source file exceeds the 256 KB ML limit")
+        total += size
+        if total > max_bytes:
+            raise MLLimitError(f"Repository source exceeds the {max_bytes // 1_000_000} MB ML limit")
+    try:
+        report, chunks = analyze_repository_anomalies(root, paths, max_chunks=max_chunks)
+    except ValueError as error:
+        raise MLLimitError(str(error)) from error
+    return {
+        **report.to_dict(),
+        "chunks": {cid: chunk.to_dict() for cid, chunk in chunks.items()},
+    }

@@ -135,13 +135,19 @@ class ClusterReport:
 
 @dataclass(frozen=True, slots=True)
 class Anomaly:
-    """An explainable metric threshold exceeded by one chunk."""
+    """An explainable metric threshold exceeded by one declaration."""
 
     chunk_id: str
     path: str
     metric: str
     value: int
     threshold: int
+    name: str | None = None
+    kind: str = "function"
+    start_line: int = 1
+    end_line: int = 1
+    reason: str = ""
+    suggestion: str = ""
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -152,6 +158,20 @@ class AnomalyReport:
     """Experimental review hints; no model inference is involved."""
 
     anomalies: tuple[Anomaly, ...]
+    files_analyzed: int = 0
+    declarations_measured: int = 0
 
     def to_dict(self) -> dict[str, Any]:
-        return {"experimental": True, "anomalies": [x.to_dict() for x in self.anomalies]}
+        by_metric: dict[str, int] = {}
+        for item in self.anomalies:
+            by_metric[item.metric] = by_metric.get(item.metric, 0) + 1
+        return {
+            "experimental": True,
+            "anomalies": [x.to_dict() for x in self.anomalies],
+            "summary": {
+                "total": len(self.anomalies),
+                "by_metric": dict(sorted(by_metric.items())),
+                "files_analyzed": self.files_analyzed,
+                "declarations_measured": self.declarations_measured,
+            },
+        }

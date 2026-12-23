@@ -46,6 +46,80 @@ def test_else_if_chain_counts_branches_without_extra_nesting(tmp_path: Path) -> 
     assert [(item.metric, item.value) for item in report.anomalies] == [("branches", 3)]
 
 
+def test_long_function_reports_real_length_without_slice_duplicates(tmp_path: Path) -> None:
+    from importtrail.ml.dashboard import dashboard_anomalies
+
+    body = "\n".join(f"  const v{i} = {i};" for i in range(120))
+    (tmp_path / "long.ts").write_text(
+        f"export function bigCalc(total: number) {{\n{body}\n  return total;\n}}\n",
+        encoding="utf-8",
+    )
+    chunks = chunk_repository(tmp_path).chunks
+    assert any("#p" in c.id for c in chunks), "Expected chunking to split long function"
+
+    # Even if retrieval chunks are passed directly, split slices must never emit findings.
+    direct = detect_code_anomalies(chunks, MetricThresholds(lines=80, branches=10, nesting=4, parameters=8))
+    assert direct.anomalies == ()
+
+    # Dashboard anomaly analysis measures the intact 123-line declaration once.
+    dash = dashboard_anomalies(tmp_path)
+    line_findings = [a for a in dash["anomalies"] if a["metric"] == "lines"]
+    assert len(line_findings) == 1
+    finding = line_findings[0]
+    assert finding["name"] == "bigCalc"
+    assert finding["kind"] == "function"
+    assert finding["value"] == 123
+    assert finding["start_line"] == 1
+    assert finding["end_line"] == 123
+    assert "bigCalc" in finding["reason"]
+    assert finding["suggestion"]
+    assert dash["summary"]["declarations_measured"] == 1
+
+
+def test_nested_callback_parameters_do_not_leak_to_outer_function(tmp_path: Path) -> None:
+    from importtrail.ml.metrics import analyze_repository_anomalies
+
+    (tmp_path / "nested.ts").write_text(
+        "export function outer(x: number) {\n"
+        "  function inner(a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number) {\n"
+        "    return a + b + c + d + e + f + g + h + i;\n"
+        "  }\n"
+        "  return inner(x, 1, 2, 3, 4, 5, 6, 7, 8);\n"
+        "}\n",
+        encoding="utf-8",
+    )
+    report, _ = analyze_repository_anomalies(
+        tmp_path,
+        [Path("nested.ts")],
+        MetricThresholds(lines=80, branches=10, nesting=4, parameters=8),
+    )
+    param_findings = [a for a in report.anomalies if a.metric == "parameters"]
+    assert [(a.name, a.value) for a in param_findings] == [("inner", 9)]
+
+
+def test_class_does_not_double_count_method_branches(tmp_path: Path) -> None:
+    from importtrail.ml.metrics import analyze_repository_anomalies
+
+    (tmp_path / "cls.ts").write_text(
+        "export class Service {\n"
+        "  run(x: number) {\n"
+        "    if (x === 1) return 1;\n"
+        "    if (x === 2) return 2;\n"
+        "    if (x === 3) return 3;\n"
+        "    return 0;\n"
+        "  }\n"
+        "}\n",
+        encoding="utf-8",
+    )
+    report, _ = analyze_repository_anomalies(
+        tmp_path,
+        [Path("cls.ts")],
+        MetricThresholds(lines=80, branches=2, nesting=4, parameters=8),
+    )
+    branch_findings = [a for a in report.anomalies if a.metric == "branches"]
+    assert [(a.name, a.kind, a.value) for a in branch_findings] == [("run", "method", 3)]
+
+
 def test_clustering_is_seeded_and_records_model() -> None:
     pytest.importorskip("sklearn")
     from importtrail.ml.clustering import cluster_code
