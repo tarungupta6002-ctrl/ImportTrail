@@ -366,16 +366,40 @@ def lexical_dashboard_chunks(root: Path, limit: int = MAX_BROWSER_CHUNKS) -> dic
     """Return directory-stratified fresh code chunks for browser-local embedding."""
     capped = max(1, min(limit, MAX_BROWSER_CHUNKS))
     chunks, stale, total_available, count_truncated = _lexical_chunks_for_ml(root, capped)
-    # Bounded total payload protects mobile/low-memory browsers while keeping broad file coverage.
+    # Cap per-chunk text to 2,000 chars (>2x MiniLM's ~900-char window) so large repos
+    # fit cleanly within the 2.4 MB mobile/browser payload budget, and apply the char
+    # cap in directory-stratified round-robin order instead of dropping alphabetical tails.
     max_total_chars = 2_400_000
-    selected: list[dict[str, object]] = []
+    by_dir: dict[str, list[Chunk]] = defaultdict(list)
+    for chunk in sorted(chunks, key=lambda c: (c.path, c.start_line, c.id)):
+        parts = chunk.path.split("/")
+        bucket = "/".join(parts[:2]) if len(parts) > 2 else parts[0]
+        by_dir[bucket].append(chunk)
+    buckets = sorted(by_dir.values(), key=lambda items: items[0].path)
+    selected_chunks: list[tuple[Chunk, str]] = []
     used = 0
-    for chunk in chunks:
-        text = chunk.text[:3200]
-        if used + len(text) > max_total_chars and selected:
+    idx = 0
+    while True:
+        progressed = False
+        stopped = False
+        for bucket in buckets:
+            if idx >= len(bucket):
+                continue
+            chunk = bucket[idx]
+            text = chunk.text[:2000]
+            if used + len(text) > max_total_chars and selected_chunks:
+                stopped = True
+                break
+            used += len(text)
+            selected_chunks.append((chunk, text))
+            progressed = True
+        if stopped or not progressed:
             break
-        used += len(text)
-        selected.append({**chunk.to_dict(), "text": text})
+        idx += 1
+    selected_chunks.sort(key=lambda item: item[0].id)
+    selected: list[dict[str, object]] = [
+        {**chunk.to_dict(), "text": text} for chunk, text in selected_chunks
+    ]
     total_dirs = len({c.path.split("/")[0] for c in chunks})
     covered_dirs = len({str(c["path"]).split("/")[0] for c in selected})
     truncated = count_truncated or len(selected) < total_available

@@ -202,7 +202,7 @@ export function rankHybridResults(
     }
   });
 
-  const ranked: HybridHit[] = [];
+  const ranked: Array<HybridHit & { nameHits: number; exactHits: number; coverage: number }> = [];
   // Adaptive, distribution-based source weighting (no query-specific rules):
   // amplify a ranker when its top hit is decisive (sharp score & margin), and
   // preserve sharp keyword hits when semantic evidence is flat or weak.
@@ -280,7 +280,12 @@ export function rankHybridResults(
     const strongConsensus =
       entry.semRank !== null && entry.lexRank !== null &&
       entry.semRank <= 3 && entry.lexRank <= 3 &&
-      coverage >= 0.50;
+      coverage >= 0.50 &&
+      (
+        (entry.semRank === 1 && entry.lexRank === 1) ||
+        (entry.semScore !== null && entry.semScore >= 0.40) ||
+        (entry.lexRank === 1 && lexRelMargin >= 0.12)
+      );
     const strongKeyword =
       entry.lexRank === 1 && entry.lexConfidence === 'strong' &&
       (nameHits >= 1 || exactHits >= 1 || pathHits >= 1) &&
@@ -328,13 +333,16 @@ export function rankHybridResults(
       matchedTerms: matchedLabels.length > 0 ? matchedLabels : entry.lexTerms,
       matchedLines,
       graph_context: entry.graph_context,
+      nameHits,
+      exactHits,
+      coverage,
     });
   }
 
   ranked.sort((a, b) => b.score - a.score || a.chunk.id.localeCompare(b.chunk.id));
   // Keep only the highest-ranked slice per (path, name, kind) so split huge functions
   // never crowd out other relevant files.
-  const deduped: HybridHit[] = [];
+  const deduped: Array<HybridHit & { nameHits: number; exactHits: number; coverage: number }> = [];
   const seenSymbols = new Set<string>();
   for (const hit of ranked) {
     const key = `${hit.chunk.path}\0${hit.chunk.name ?? ''}\0${hit.chunk.kind}`;
@@ -343,16 +351,30 @@ export function rankHybridResults(
     deduped.push(hit);
     if (deduped.length >= limit) break;
   }
-  const hits = deduped;
-  const top = hits[0] ?? null;
-  const second = hits[1] ?? null;
+  const topMeta = deduped[0] ?? null;
+  const secondMeta = deduped[1] ?? null;
   // Require a meaningful margin over #2 unless top-1 itself has dual-list top-3 consensus.
-  const clearLead = !second || top === null || top.score >= second.score * 1.035;
+  const clearLead = !secondMeta || topMeta === null || topMeta.score >= secondMeta.score * 1.035;
   const consensusLead = Boolean(
-    top && top.semanticRank !== null && top.lexicalRank !== null &&
-    top.semanticRank <= 3 && top.lexicalRank <= 3,
+    topMeta && topMeta.semanticRank !== null && topMeta.lexicalRank !== null &&
+    topMeta.semanticRank <= 3 && topMeta.lexicalRank <= 3,
   );
-  const hasStrongMatch = Boolean(top && top.confidence === 'strong' && (clearLead || consensusLead));
+  // Do not crown a generic-named handler (e.g. POST/GET) as the definitive Best Match
+  // when a higher-ranked keyword hit is a dedicated symbol matching >= 2 query concepts.
+  const contestedByDedicatedSymbol = Boolean(
+    topMeta && topMeta.nameHits === 0 && topMeta.exactHits === 0 &&
+    deduped.slice(1, 5).some((cand) =>
+      cand.lexicalRank !== null &&
+      cand.lexicalRank < (topMeta.lexicalRank ?? Infinity) &&
+      cand.nameHits >= 2 &&
+      cand.coverage >= topMeta.coverage - 0.15,
+    ),
+  );
+  const hits: HybridHit[] = deduped.map(({ nameHits: _n, exactHits: _e, coverage: _c, ...hit }) => hit);
+  const top = hits[0] ?? null;
+  const hasStrongMatch = Boolean(
+    top && top.confidence === 'strong' && (clearLead || consensusLead) && !contestedByDedicatedSymbol,
+  );
   const bestMatch = hasStrongMatch ? top : null;
   const related = bestMatch ? hits.slice(1) : hits;
   const message = hits.length === 0

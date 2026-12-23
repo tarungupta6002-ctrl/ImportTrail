@@ -162,4 +162,67 @@ describe('hybridRank', () => {
     expect(outcome.hits[0].chunk.path).toBe('src/lib/catalog.ts');
     expect(outcome.bestMatch?.chunk.name).toBe('availableStock');
   });
+
+  it('does not promote weak flat dual-list agreement as Best Match', () => {
+    const weakCaller = {
+      ...healthChunk,
+      id: 'src/components/CartView.tsx:1:function',
+      path: 'src/components/CartView.tsx',
+      name: 'handleAddItem',
+      text: 'export function handleAddItem() { return addCartItem(); }',
+    };
+    const other = {
+      ...healthChunk,
+      id: 'src/components/ItemCard.tsx:1:function',
+      path: 'src/components/ItemCard.tsx',
+      name: 'ItemCard',
+      text: 'export function ItemCard() { return <div>item</div>; }',
+    };
+    const outcome = rankHybridResults(
+      'How is a product added to the shopping cart?',
+      [
+        { chunk: weakCaller, score: 0.36, graph_context: { imports: [], dependents: [] } },
+        { chunk: other, score: 0.34, graph_context: { imports: [], dependents: [] } },
+      ],
+      [
+        { chunk: other, rank: 1, score: 0.02, lexical_rank: 1, lexical_score: 26, semantic_rank: null, semantic_score: null, confidence: 'strong' },
+        { chunk: { ...other, id: 'pad:2', path: 'src/components/Other.tsx', name: 'Other' }, rank: 2, score: 0.019, lexical_rank: 2, lexical_score: 25, semantic_rank: null, semantic_score: null, confidence: 'strong' },
+        { chunk: weakCaller, rank: 3, score: 0.018, lexical_rank: 3, lexical_score: 24, semantic_rank: null, semantic_score: null, confidence: 'strong' },
+      ],
+    );
+    expect(outcome.hits[0].chunk.path).toBe('src/components/CartView.tsx');
+    expect(outcome.hasStrongMatch).toBe(false);
+    expect(outcome.bestMatch).toBeNull();
+  });
+
+  it('refuses to crown a generic handler over a higher-BM25 dedicated symbol', () => {
+    const route = {
+      ...healthChunk,
+      id: 'src/app/api/deadline/route.ts:1:function',
+      path: 'src/app/api/deadline/route.ts',
+      name: 'POST',
+      text: 'export async function POST() { /* compute return dispute deadline */ return computeReturnDeadline(); }',
+    };
+    const fn = {
+      ...healthChunk,
+      id: 'src/lib/date-utils.ts:1:function',
+      path: 'src/lib/date-utils.ts',
+      name: 'computeReturnDisputeDeadline',
+      text: 'export function computeReturnDisputeDeadline(d: Date) { return d; }',
+    };
+    const outcome = rankHybridResults(
+      'How are return dispute deadlines computed?',
+      [
+        { chunk: route, score: 0.51, graph_context: { imports: [], dependents: [] } },
+        { chunk: { ...fn, id: 'other:1', path: 'src/lib/other.ts', name: 'helper' }, score: 0.39, graph_context: { imports: [], dependents: [] } },
+      ],
+      [
+        { chunk: fn, rank: 1, score: 0.02, lexical_rank: 1, lexical_score: 34, semantic_rank: null, semantic_score: null, confidence: 'strong' },
+        { chunk: route, rank: 2, score: 0.018, lexical_rank: 2, lexical_score: 32, semantic_rank: null, semantic_score: null, confidence: 'strong' },
+      ],
+    );
+    expect(outcome.hasStrongMatch).toBe(false);
+    expect(outcome.bestMatch).toBeNull();
+    expect(outcome.hits.some((h) => h.chunk.name === 'computeReturnDisputeDeadline')).toBe(true);
+  });
 });

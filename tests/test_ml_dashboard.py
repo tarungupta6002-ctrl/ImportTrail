@@ -139,3 +139,24 @@ def test_dashboard_index_rejects_over_limit_chunks_before_embedding(
     with pytest.raises(module.MLLimitError, match="2 chunks"):
         dashboard_index(tmp_path, provider)
     assert calls == []
+
+
+def test_lexical_dashboard_chunks_caps_per_chunk_and_covers_all_dirs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from importtrail.ml.dashboard import lexical_dashboard_chunks
+    from importtrail.rag.service import index_codebase_lexical
+
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "cache"))
+    for folder, name in (("alpha", "a.ts"), ("beta", "b.ts"), ("zeta", "z.ts")):
+        d = tmp_path / folder
+        d.mkdir()
+        body = "const x = 1;\n" * 400
+        (d / name).write_text(f"export function fn_{folder}() {{\n{body}}}\n", encoding="utf-8")
+    index_codebase_lexical(tmp_path)
+    payload = lexical_dashboard_chunks(tmp_path, limit=100)
+    assert payload["directories_covered"] == 3
+    assert payload["directories_total"] == 3
+    assert all(len(c["text"]) <= 2000 for c in payload["chunks"])
+    assert {"alpha", "beta", "zeta"} == {c["path"].split("/")[0] for c in payload["chunks"]}

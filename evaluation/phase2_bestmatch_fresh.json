@@ -1,0 +1,118 @@
+{
+  "version": "1.0",
+  "description": "Additional fresh independent validation queries (created before evaluating hybridRank precision fixes) covering previously untested files in ImportTrail (frontend/) and Vyntra (ebd4fcd), plus two unanswerable queries.",
+  "queries": [
+    {
+      "id": "bm-fresh-it-copy-cmd",
+      "repo": "importtrail",
+      "split": "bm_fresh",
+      "query": "Where are the local pip install commands copied to the clipboard?",
+      "expected_paths": ["src/LandingPage.tsx"],
+      "expected_symbols": ["LocalSetup"]
+    },
+    {
+      "id": "bm-fresh-it-docs-guides",
+      "repo": "importtrail",
+      "split": "bm_fresh",
+      "query": "Which component displays links to the SDK, CLI, and RAG documentation guides?",
+      "expected_paths": ["src/DocsPage.tsx"],
+      "expected_symbols": ["DocsPage"]
+    },
+    {
+      "id": "bm-fresh-it-node-badge",
+      "repo": "importtrail",
+      "split": "bm_fresh",
+      "query": "How are file-type badges like TSX, TS, JS, and PKG chosen for graph nodes?",
+      "expected_paths": ["src/components/GraphCanvas.tsx"],
+      "expected_symbols": ["nodeBadge", "FileNode"]
+    },
+    {
+      "id": "bm-fresh-it-minimap",
+      "repo": "importtrail",
+      "split": "bm_fresh",
+      "query": "Where is the graph MiniMap toggle and color helper defined?",
+      "expected_paths": ["src/components/GraphCanvas.tsx"],
+      "expected_symbols": ["GraphCanvas", "miniMapNodeColor"]
+    },
+    {
+      "id": "bm-fresh-it-insights-page",
+      "repo": "importtrail",
+      "split": "bm_fresh",
+      "query": "Where is the ML insights overview page explaining anomaly metrics and embeddings?",
+      "expected_paths": ["src/InsightsPage.tsx"],
+      "expected_symbols": ["InsightsPage"]
+    },
+    {
+      "id": "bm-fresh-vy-restock",
+      "repo": "vyntra",
+      "split": "bm_fresh",
+      "query": "How are cancelled or returned order units added back to sellable inventory?",
+      "expected_paths": ["src/lib/orders/restock.ts"],
+      "expected_symbols": ["restockOrderItem"]
+    },
+    {
+      "id": "bm-fresh-vy-parse-stock",
+      "repo": "vyntra",
+      "split": "bm_fresh",
+      "query": "Where is a form stock count parsed into a non-negative integer or null?",
+      "expected_paths": ["src/lib/catalog/stock-input.ts"],
+      "expected_symbols": ["parseStockInput"]
+    },
+    {
+      "id": "bm-fresh-vy-size-chart",
+      "repo": "vyntra",
+      "split": "bm_fresh",
+      "query": "How is the size chart kind determined from a product's category path?",
+      "expected_paths": ["src/lib/catalog/size-chart.ts"],
+      "expected_symbols": ["sizeChartKindFor"]
+    },
+    {
+      "id": "bm-fresh-vy-image-magic",
+      "repo": "vyntra",
+      "split": "bm_fresh",
+      "query": "Where are image binary magic bytes inspected to detect MIME type and dimensions?",
+      "expected_paths": ["src/lib/media/validation.ts"],
+      "expected_symbols": ["inspectImageBinary"]
+    },
+    {
+      "id": "bm-fresh-vy-sync-order-status",
+      "repo": "vyntra",
+      "split": "bm_fresh",
+      "query": "How is an order's overall status updated from its individual items and shipments?",
+      "expected_paths": ["src/lib/orders/order-status-from-items.ts"],
+      "expected_symbols": ["syncOrderStatusFromItems"]
+    },
+    {
+      "id": "bm-fresh-vy-cancel-order",
+      "repo": "vyntra",
+      "split": "bm_fresh",
+      "query": "How is an order safely cancelled twice without double-restoring stock?",
+      "expected_paths": ["src/lib/orders/cancel-order.ts"],
+      "expected_symbols": ["cancelOrderTx"]
+    },
+    {
+      "id": "bm-fresh-vy-price-range",
+      "repo": "vyntra",
+      "split": "bm_fresh",
+      "query": "Where are the lowest and highest selling prices computed across listing options?",
+      "expected_paths": ["src/lib/catalog/option-price.ts"],
+      "expected_symbols": ["priceRange"]
+    },
+    {
+      "id": "bm-fresh-ambig-it-oauth",
+      "repo": "importtrail",
+      "split": "bm_no_answer",
+      "query": "Where are OAuth2 PKCE refresh tokens rotated for Google Sign-In?",
+      "expected_paths": [],
+      "expected_symbols": []
+    },
+    {
+      "id": "bm-fresh-ambig-vy-pdf",
+      "repo": "vyntra",
+      "split": "bm_no_answer",
+      "query": "How are tax invoice PDFs rendered with Puppeteer headless Chromium?",
+      "expected_paths": [],
+      "expected_symbols": []
+    }
+  ]
+}
