@@ -55,6 +55,7 @@ describe('CodeSnippet smart compact preview', () => {
     const regions = findMatchRegions(code, 1, [4, 40, 41]);
     expect(regions).toHaveLength(2);
     expect(bestMatchRegionIndex(regions)).toBe(1);
+    expect(bestMatchRegionIndex(regions, 4)).toBe(0);
     const win = selectCompactWindow(code, 1, [4, 40, 41], 14);
     expect(win.startLine).toBeLessThanOrEqual(40);
     expect(win.endLine).toBeGreaterThanOrEqual(41);

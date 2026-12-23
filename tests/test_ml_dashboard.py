@@ -158,5 +158,5 @@ def test_lexical_dashboard_chunks_caps_per_chunk_and_covers_all_dirs(
     payload = lexical_dashboard_chunks(tmp_path, limit=100)
     assert payload["directories_covered"] == 3
     assert payload["directories_total"] == 3
-    assert all(len(c["text"]) <= 2000 for c in payload["chunks"])
+    assert all(len(c["text"]) <= 4000 for c in payload["chunks"])
     assert {"alpha", "beta", "zeta"} == {c["path"].split("/")[0] for c in payload["chunks"]}

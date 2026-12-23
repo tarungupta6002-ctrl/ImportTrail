@@ -12,6 +12,7 @@ export interface HybridHit {
   reasons: string[];
   matchedTerms: string[];
   matchedLines: number[];
+  focusLine: number | null;
   graph_context: { imports: string[]; dependents: string[] };
 }
 
@@ -108,47 +109,156 @@ function textTokens(text: string): Set<string> {
 
 const COMMENT_LINE_RE = /^\s*(\/\/|\/\*|\*|\*\/)/;
 const IMPORT_LINE_RE = /^\s*(import\b|export\s+type\b|type\s+\w+\s*=)/;
-const LOGIC_LINE_RE = /\b(return|const|let|var|await|if|else|for|while|switch|throw|new)\b|[+\-*/%]|\.\w+\(/;
+const LOGIC_LINE_RE = /\b(return|const|let|var|await|if|else|for|while|switch|new)\b|[+\-*/%]|\.\w+\(/;
+const THROW_OR_ERR_RE = /\bthrow\s+new\b|\bnew\s+\w*Error\s*\(|\bconsole\.error\s*\(/;
+const DECL_LHS_RE = /^\s*(?:export\s+)?(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*(?::[^=]+)?=/;
+const PROP_LHS_RE = /^\s*[A-Za-z_$][\w$.]*\.([A-Za-z_$][\w$]*)\s*=/;
+const ARITH_RE = /\bMath\.\w+|\.reduce\s*\(|\.toFixed\s*\(|[+\-*/%]\s*[\w(]/;
+const RETURN_RE = /^\s*return\b/;
+const ERROR_INTENT = new Set([
+  'error', 'errors', 'throw', 'thrown', 'exception', 'invalid', 'validate',
+  'validation', 'reject', 'rejected', 'fail', 'failed', 'failure', 'mismatch',
+]);
+const CALC_INTENT = new Set([
+  'calculate', 'calculated', 'calculation', 'compute', 'computed', 'total',
+  'totals', 'sum', 'amount', 'price', 'discount', 'refund', 'stock', 'count',
+  'score', 'rate', 'fee', 'margin', 'cost',
+]);
 
-export function findMatchingLines(chunk: MLChunk, query: string, maxLines = 8): number[] {
-  const { groups, exactIdents } = buildConceptGroups(query);
-  if (groups.length === 0) return [];
+export interface LineRelevance {
+  lines: number[];
+  focusLine: number | null;
+  bestScore: number;
+}
+
+/**
+ * Score individual source lines by general query-aware relevance:
+ * - prefers direct variable/return expressions and multi-concept implementation lines
+ * - distinguishes top-level result bindings from intermediate property assignments
+ * - credits continuation lines of multi-line assignments (e.g. `const x = Math.max(\n  a - b\n)`)
+ * - deprioritizes unrelated throws, error messages, and comments unless query asks for them
+ */
+export function rankMatchingLines(chunk: MLChunk, query: string, maxLines = 8): LineRelevance {
+  const { groups, exactIdents, rawWords } = buildConceptGroups(query);
+  if (groups.length === 0) return { lines: [], focusLine: null, bestScore: 0 };
+  const wantsError = [...rawWords].some((w) => ERROR_INTENT.has(w));
+  const wantsCalc = [...rawWords].some((w) => CALC_INTENT.has(w));
   const lines = chunk.text.split(/\r?\n/);
-  const scored: Array<{ line: number; score: number; isComment: boolean }> = [];
-  for (let i = 0; i < lines.length; i += 1) {
+  const totalLines = lines.length;
+
+  const lineTokenSets = lines.map((line) => textTokens(line));
+  const lineConcepts = lines.map((_, idx) => {
+    const toks = lineTokenSets[idx];
+    let count = 0;
+    for (const group of groups) {
+      if ([...group].some((t) => toks.has(t))) count += 1;
+    }
+    return count;
+  });
+
+  const scored: Array<{ line: number; score: number; isComment: boolean; idx: number }> = [];
+  for (let i = 0; i < totalLines; i += 1) {
     const rawLine = lines[i];
     const trimmed = rawLine.trim();
-    if (!trimmed || trimmed === '{' || trimmed === '}' || trimmed === '});') continue;
-    const lineToks = textTokens(rawLine);
-    let conceptHits = 0;
-    for (const group of groups) {
-      if ([...group].some((t) => lineToks.has(t))) conceptHits += 1;
-    }
-    if (conceptHits === 0) continue;
-    const lower = rawLine.toLowerCase();
-    const exactHits = exactIdents.filter((ident) => lower.includes(ident)).length;
+    if (!trimmed || trimmed === '{' || trimmed === '}' || trimmed === '});' || trimmed === ');') continue;
+    const conceptHits = lineConcepts[i];
     const isComment = COMMENT_LINE_RE.test(rawLine);
     const isImport = IMPORT_LINE_RE.test(rawLine);
+    const isThrowOrErr = THROW_OR_ERR_RE.test(rawLine);
+    const declMatch = DECL_LHS_RE.exec(rawLine);
+    const propMatch = PROP_LHS_RE.exec(rawLine);
+    const isReturn = RETURN_RE.test(rawLine);
+
+    // Check continuation window for multi-line declarations like `const total = Math.max(\n  ...\n)`.
+    let statementConcepts = conceptHits;
+    let continuationArith = false;
+    let continuationEnd = i;
+    if (declMatch && /[([{=,]\s*$/.test(trimmed)) {
+      const union = new Set<number>();
+      for (let j = i; j < Math.min(totalLines, i + 4); j += 1) {
+        const subToks = lineTokenSets[j];
+        if (j > i && ARITH_RE.test(lines[j])) continuationArith = true;
+        groups.forEach((group, gIdx) => {
+          if ([...group].some((t) => subToks.has(t))) union.add(gIdx);
+        });
+        continuationEnd = j;
+        if (lines[j].includes(';')) break;
+      }
+      statementConcepts = Math.max(conceptHits, union.size);
+    }
+
+    if (statementConcepts === 0 && !(wantsError && isThrowOrErr)) continue;
+
+    // Count how many query concepts match the LHS binding name itself.
+    let lhsHits = 0;
+    const lhsIdent = declMatch?.[1] ?? propMatch?.[1] ?? null;
+    if (lhsIdent) {
+      const lhsToks = textTokens(lhsIdent);
+      for (const group of groups) {
+        if ([...group].some((t) => lhsToks.has(t))) lhsHits += 1;
+      }
+    }
+
+    const lower = rawLine.toLowerCase();
+    const exactHits = exactIdents.filter((ident) => lower.includes(ident)).length;
     const hasLogic = LOGIC_LINE_RE.test(rawLine);
-    // Prioritize implementation/expression lines matching multiple query concepts
-    // over comment-only lines or import statements.
-    const score =
-      conceptHits * 3 +
-      exactHits * 4 +
-      (hasLogic ? 2 : 0) +
-      (isComment ? -2.5 : 0) +
-      (isImport ? -1.5 : 0);
-    scored.push({ line: chunk.start_line + i, score, isComment });
+    const hasArith = ARITH_RE.test(rawLine) || continuationArith;
+    const isTopDecl = Boolean(declMatch);
+
+    let score =
+      statementConcepts * 3.0 +
+      exactHits * 4.0 +
+      lhsHits * 3.5 +
+      (isTopDecl && lhsHits > 0 ? 2.5 : 0) +
+      (hasLogic ? 1.5 : 0) +
+      (isReturn && conceptHits > 0 ? 2.0 : 0) +
+      (wantsCalc && hasArith && !isThrowOrErr ? 2.2 : 0) +
+      (wantsCalc && !isComment && !isThrowOrErr ? 0.35 * (i / Math.max(1, totalLines - 1)) : 0);
+
+    if (isComment) score -= 3.5;
+    if (isImport) score -= 2.0;
+    if (wantsError) {
+      if (isThrowOrErr) score += 3.5;
+    } else if (isThrowOrErr) {
+      score -= 6.5;
+    } else if (/\bError\b|\bInvalid\b|\bToast\b/.test(rawLine) && /['"`]/.test(rawLine)) {
+      score -= 2.5;
+    }
+
+    scored.push({ line: chunk.start_line + i, score, isComment, idx: i });
+    // If a high-value multi-line declaration spans continuation lines, also credit them lightly.
+    if (isTopDecl && lhsHits > 0 && continuationEnd > i && !isThrowOrErr && !isComment) {
+      for (let j = i + 1; j <= continuationEnd; j += 1) {
+        if (lines[j].trim()) {
+          scored.push({ line: chunk.start_line + j, score: score - 0.1, isComment: false, idx: j });
+        }
+      }
+    }
   }
-  if (scored.length === 0) return [];
+
+  if (scored.length === 0) return { lines: [], focusLine: null, bestScore: 0 };
   const nonComments = scored.filter((item) => !item.isComment);
-  const pool = nonComments.length > 0 ? nonComments : scored;
-  const chosen = pool
-    .sort((a, b) => b.score - a.score || a.line - b.line)
+  const positive = nonComments.filter((item) => item.score > 0);
+  const pool = positive.length > 0 ? positive : nonComments.length > 0 ? nonComments : scored;
+  // Deduplicate by line keeping highest score per line.
+  const bestByLine = new Map<number, number>();
+  for (const item of pool) {
+    const prev = bestByLine.get(item.line);
+    if (prev === undefined || item.score > prev) bestByLine.set(item.line, item.score);
+  }
+  const rankedLines = [...bestByLine.entries()]
+    .sort((a, b) => b[1] - a[1] || a[0] - b[0]);
+  const focusLine = rankedLines[0][0];
+  const bestScore = rankedLines[0][1];
+  const linesOut = rankedLines
     .slice(0, maxLines)
-    .map((item) => item.line)
+    .map(([ln]) => ln)
     .sort((a, b) => a - b);
-  return chosen;
+  return { lines: linesOut, focusLine, bestScore };
+}
+
+export function findMatchingLines(chunk: MLChunk, query: string, maxLines = 8): number[] {
+  return rankMatchingLines(chunk, query, maxLines).lines;
 }
 
 function roleMultiplier(path: string, rawWords: Set<string>): number {
@@ -210,6 +320,10 @@ export function rankHybridResults(
   lexicalHits.forEach((hit, idx) => {
     const existing = byId.get(hit.chunk.id);
     if (existing) {
+      // Prefer the fuller chunk text if one transport capped it shorter.
+      if (hit.chunk.text.length > existing.chunk.text.length) {
+        existing.chunk = hit.chunk;
+      }
       existing.lexRank = hit.lexical_rank ?? idx + 1;
       existing.lexScore = hit.lexical_score ?? hit.score;
       existing.lexConfidence = hit.confidence ?? null;
@@ -350,7 +464,9 @@ export function rankHybridResults(
       reasons.push(...entry.lexReasons.slice(0, 3));
     }
 
-    const matchedLines = entry.lexLines.length > 0 ? entry.lexLines : findMatchingLines(chunk, query);
+    const lineRel = rankMatchingLines(chunk, query);
+    const matchedLines = lineRel.lines.length > 0 ? lineRel.lines : entry.lexLines;
+    const focusLine = lineRel.focusLine ?? matchedLines[0] ?? null;
     ranked.push({
       chunk,
       score,
@@ -362,6 +478,7 @@ export function rankHybridResults(
       reasons,
       matchedTerms: matchedLabels.length > 0 ? matchedLabels : entry.lexTerms,
       matchedLines,
+      focusLine,
       graph_context: entry.graph_context,
       nameHits,
       exactHits,

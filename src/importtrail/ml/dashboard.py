@@ -366,10 +366,10 @@ def lexical_dashboard_chunks(root: Path, limit: int = MAX_BROWSER_CHUNKS) -> dic
     """Return directory-stratified fresh code chunks for browser-local embedding."""
     capped = max(1, min(limit, MAX_BROWSER_CHUNKS))
     chunks, stale, total_available, count_truncated = _lexical_chunks_for_ml(root, capped)
-    # Cap per-chunk text to 2,000 chars (>2x MiniLM's ~900-char window) so large repos
-    # fit cleanly within the 2.4 MB mobile/browser payload budget, and apply the char
-    # cap in directory-stratified round-robin order instead of dropping alphabetical tails.
-    max_total_chars = 2_400_000
+    # Cap per-chunk display text at 4,000 chars (never truncating 90-line slices mid-function;
+    # semanticWorker still embeds only the first ~900 chars for CPU efficiency). Enforce the
+    # 3.0 MB total payload budget in directory-stratified round-robin order so no tail directory is dropped.
+    max_total_chars = 3_000_000
     by_dir: dict[str, list[Chunk]] = defaultdict(list)
     for chunk in sorted(chunks, key=lambda c: (c.path, c.start_line, c.id)):
         parts = chunk.path.split("/")
@@ -386,7 +386,7 @@ def lexical_dashboard_chunks(root: Path, limit: int = MAX_BROWSER_CHUNKS) -> dic
             if idx >= len(bucket):
                 continue
             chunk = bucket[idx]
-            text = chunk.text[:2000]
+            text = chunk.text[:4000]
             if used + len(text) > max_total_chars and selected_chunks:
                 stopped = True
                 break

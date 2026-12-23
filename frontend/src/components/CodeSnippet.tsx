@@ -1,4 +1,5 @@
 /** Safe, dependency-free JS/TS syntax highlighter rendered as plain React nodes. */
+import { useEffect, useRef } from 'react';
 import type { ReactNode } from 'react';
 
 const TOKEN = /(\/\/[^\n]*|\/\*[\s\S]*?\*\/|`(?:\\[\s\S]|[^`])*`|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\b(?:import|export|from|const|let|var|function|return|if|else|for|while|switch|case|break|continue|async|await|try|catch|finally|throw|new|class|extends|implements|interface|type|enum|default|as|in|of|typeof|instanceof|true|false|null|undefined|void|require)\b|\b\d+(?:\.\d+)?\b)/g;
@@ -73,9 +74,13 @@ export function findMatchRegions(
   });
 }
 
-/** Pick the strongest default match region index (densest non-comment cluster). */
-export function bestMatchRegionIndex(regions: MatchRegion[]): number {
+/** Pick the strongest default match region index (honoring preferredFocusLine if given). */
+export function bestMatchRegionIndex(regions: MatchRegion[], preferredFocusLine?: number | null): number {
   if (regions.length === 0) return 0;
+  if (preferredFocusLine !== null && preferredFocusLine !== undefined) {
+    const exact = regions.findIndex((r) => preferredFocusLine >= r.startLine && preferredFocusLine <= r.endLine);
+    if (exact >= 0) return exact;
+  }
   let bestIdx = 0;
   for (let i = 1; i < regions.length; i += 1) {
     const cur = regions[i];
@@ -164,9 +169,7 @@ export function CodeSnippet({
   maxCompactLines?: number;
   focusLine?: number;
 }) {
-  if (startLine === undefined && (!highlightLines || highlightLines.length === 0)) {
-    return <pre><code>{highlightTokens(code)}</code></pre>;
-  }
+  const preRef = useRef<HTMLPreElement | null>(null);
   const base = startLine ?? 1;
   const win = compact
     ? selectCompactWindow(code, base, highlightLines, maxCompactLines, focusLine)
@@ -176,6 +179,21 @@ export function CodeSnippet({
   const highlighted = new Set(highlightLines ?? []);
   const lines = displayCode.split(/\r?\n/);
 
+  // Keep the selected match line visible inside the scrollable <pre> when expanded.
+  useEffect(() => {
+    if (compact || focusLine === undefined) return;
+    const pre = preRef.current;
+    if (!pre) return;
+    const target = pre.querySelector<HTMLElement>(`[data-line="${focusLine}"]`);
+    if (!target) return;
+    const nextTop = Math.max(0, target.offsetTop - pre.clientHeight / 2 + target.offsetHeight / 2);
+    pre.scrollTop = nextTop;
+  }, [compact, focusLine, code]);
+
+  if (startLine === undefined && (!highlightLines || highlightLines.length === 0)) {
+    return <pre><code>{highlightTokens(code)}</code></pre>;
+  }
+
   // Keep line numbers in a sibling gutter outside <code> so copy-paste yields pure source code.
   return (
     <div className="code-snippet-wrap">
@@ -184,7 +202,7 @@ export function CodeSnippet({
           ⋯ {win.omittedBefore} earlier {win.omittedBefore === 1 ? 'line' : 'lines'} (L{base}–L{displayBase - 1})
         </div>
       )}
-      <pre className="code-snippet-lines">
+      <pre ref={preRef} className="code-snippet-lines">
         {startLine !== undefined && (
           <span className="code-line-gutter" aria-hidden="true">
             {lines.map((_, idx) => {

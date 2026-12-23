@@ -245,4 +245,41 @@ describe('hybridRank', () => {
     expect(matched).toContain(14);
     expect(matched).not.toContain(11);
   });
+
+  it('prefers final calculation expressions over intermediate assignments and unrelated throws, while promoting throws for error queries', () => {
+    const chunk = {
+      ...healthChunk,
+      start_line: 1,
+      end_line: 12,
+      text: [
+        'export function computeOrderSummary(subtotal: number, discount: number, fee: number, coupon: string) {',
+        '  group.subtotal = subtotal;',
+        '  if (!coupon) {',
+        "    throw new OrderCalculationError('Invalid coupon supplied');",
+        '  }',
+        '  const finalTotalAmount = Math.max(',
+        '    0,',
+        '    Number((subtotal - discount + fee).toFixed(2)),',
+        '  );',
+        '  return finalTotalAmount;',
+        '}',
+      ].join('\n'),
+    };
+    const calcOutcome = rankHybridResults(
+      'How are order totals calculated?',
+      [{ chunk, score: 0.7, graph_context: { imports: [], dependents: [] } }],
+      [],
+    );
+    expect(calcOutcome.hits[0].focusLine).toBeGreaterThanOrEqual(6);
+    expect(calcOutcome.hits[0].focusLine).toBeLessThanOrEqual(10);
+    expect(calcOutcome.hits[0].matchedLines).not.toContain(4);
+
+    const errOutcome = rankHybridResults(
+      'What validation error is thrown for an invalid coupon?',
+      [{ chunk, score: 0.7, graph_context: { imports: [], dependents: [] } }],
+      [],
+    );
+    expect(errOutcome.hits[0].focusLine).toBe(4);
+    expect(errOutcome.hits[0].matchedLines).toContain(4);
+  });
 });

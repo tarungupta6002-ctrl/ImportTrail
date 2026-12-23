@@ -397,12 +397,13 @@ export function MLDashboard({
     const totalLines = hit.chunk.text.split(/\r?\n/).length;
     const isLong = totalLines > 14 || hit.chunk.text.length > 1200;
     const regions = findMatchRegions(hit.chunk.text, hit.chunk.start_line, hit.matchedLines);
-    const defaultRegion = bestMatchRegionIndex(regions);
+    const defaultRegion = bestMatchRegionIndex(regions, hit.focusLine);
     const rawIdx = matchRegionIdx[hit.chunk.id];
     const activeRegionIdx = regions.length > 0
       ? Math.max(0, Math.min(regions.length - 1, rawIdx ?? defaultRegion))
       : 0;
     const activeRegion = regions[activeRegionIdx];
+    const effectiveFocus = activeRegion?.focusLine ?? hit.focusLine ?? undefined;
     const stepRegion = (delta: number) => {
       if (regions.length <= 1) return;
       const next = (activeRegionIdx + delta + regions.length) % regions.length;
@@ -433,7 +434,7 @@ export function MLDashboard({
             <ul>{hit.reasons.map((reason) => <li key={reason}>{reason}</li>)}</ul>
           </div>
         )}
-        {!expanded && regions.length > 1 && (
+        {regions.length > 1 && (
           <div className="ml-match-nav" aria-label="Match navigation">
             <span>
               Match {activeRegionIdx + 1} of {regions.length} · L{activeRegion.startLine}
@@ -451,7 +452,7 @@ export function MLDashboard({
           highlightLines={hit.matchedLines}
           compact={!expanded}
           maxCompactLines={14}
-          focusLine={!expanded ? activeRegion?.focusLine : undefined}
+          focusLine={effectiveFocus}
         />
         {isLong && (
           <button type="button" className="ml-expand-btn" onClick={() => toggleFullCode(hit.chunk.id)}>
