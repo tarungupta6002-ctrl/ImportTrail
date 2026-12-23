@@ -160,3 +160,41 @@ def test_lexical_dashboard_chunks_caps_per_chunk_and_covers_all_dirs(
     assert payload["directories_total"] == 3
     assert all(len(c["text"]) <= 4000 for c in payload["chunks"])
     assert {"alpha", "beta", "zeta"} == {c["path"].split("/")[0] for c in payload["chunks"]}
+
+
+def test_lexical_dashboard_chunks_retains_top_level_cli_module(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from importtrail.ml.dashboard import lexical_dashboard_chunks
+    from importtrail.rag.service import index_codebase_lexical
+
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "cache"))
+    cli_dir = tmp_path / "bin"
+    cli_dir.mkdir()
+    body = "\n".join([
+        "#!/usr/bin/env node",
+        "function print(msg) { console.log(msg); }",
+        "let size = 21;",
+        "let alphabet = '';",
+        "for (let i = 2; i < process.argv.length; i++) {",
+        "  const arg = process.argv[i];",
+        "  if (arg === '--size') { size = Number(process.argv[++i]); }",
+        "  else if (arg === '--alphabet') { alphabet = process.argv[++i]; }",
+        "  else if (arg === '--version') { print('1.0.0'); process.exit(0); }",
+        "  else if (arg === '--help') { print('usage'); process.exit(0); }",
+        "  else { print('unknown ' + arg); }",
+        "}",
+        "print(size + ':' + alphabet);",
+    ])
+    (cli_dir / "tool.js").write_text(body, encoding="utf-8")
+    (tmp_path / "lib.js").write_text(
+        "export function helperA() {\n  return 1;\n}\nexport function helperB() {\n  return 2;\n}\n",
+        encoding="utf-8",
+    )
+    index_codebase_lexical(tmp_path)
+    payload = lexical_dashboard_chunks(tmp_path, limit=100)
+    ids = [(c["path"], c["kind"]) for c in payload["chunks"]]
+    assert ("bin/tool.js", "module") in ids
+    # Pure declaration library file should still exclude its redundant whole-file module chunk.
+    assert ("lib.js", "module") not in ids

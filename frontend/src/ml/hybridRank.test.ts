@@ -63,8 +63,8 @@ describe('hybridRank', () => {
     expect(outcome.related).toHaveLength(1);
   });
 
-  it('computes accurate 1-based matched line numbers', () => {
-    expect(findMatchingLines(healthChunk, 'check server health')).toEqual([7, 8, 9, 10]);
+  it('computes accurate 1-based matched line numbers without counting TS type casts', () => {
+    expect(findMatchingLines(healthChunk, 'check server health')).toEqual([7, 8, 9]);
   });
 
   it('avoids penalizing test files when query explicitly asks for tests', () => {
@@ -281,5 +281,157 @@ describe('hybridRank', () => {
     );
     expect(errOutcome.hits[0].focusLine).toBe(4);
     expect(errOutcome.hits[0].matchedLines).toContain(4);
+  });
+
+  it('prefers focused method over enclosing parent class slice unless query asks about class structure', () => {
+    const parentClass = {
+      id: 'src/Renderer.ts:1:class',
+      path: 'src/Renderer.ts',
+      kind: 'class' as const,
+      name: '_Renderer',
+      start_line: 10,
+      end_line: 40,
+      text: [
+        'export class _Renderer<ParserOutput = string, RendererOutput = string> {',
+        '  space() {',
+        "    return '' as RendererOutput;",
+        '  }',
+        '  code(text: string): RendererOutput {',
+        "    return '<pre><code>' + text + '</code></pre>' as RendererOutput;",
+        '  }',
+        '}',
+      ].join('\n'),
+    };
+    const methodCode = {
+      id: 'src/Renderer.ts:100:method',
+      path: 'src/Renderer.ts',
+      kind: 'method' as const,
+      name: 'code',
+      start_line: 14,
+      end_line: 17,
+      text: [
+        '  code(text: string): RendererOutput {',
+        "    return '<pre><code>' + text + '</code></pre>' as RendererOutput;",
+        '  }',
+      ].join('\n'),
+    };
+    const outcome = rankHybridResults(
+      'How does the default renderer output fenced code blocks as HTML?',
+      [
+        { chunk: parentClass, score: 0.56, graph_context: { imports: [], dependents: [] } },
+        { chunk: methodCode, score: 0.44, graph_context: { imports: [], dependents: [] } },
+      ],
+      [
+        { chunk: methodCode, rank: 1, score: 0.02, lexical_rank: 1, lexical_score: 26, semantic_rank: null, semantic_score: null, confidence: 'strong' },
+        { chunk: parentClass, rank: 2, score: 0.019, lexical_rank: 2, lexical_score: 25, semantic_rank: null, semantic_score: null, confidence: 'strong' },
+      ],
+    );
+    expect(outcome.hits[0].chunk.kind).toBe('method');
+    expect(outcome.hits[0].chunk.name).toBe('code');
+
+    // Class-overview query should still allow the parent class ahead of a single method.
+    const classOutcome = rankHybridResults(
+      'What properties does the _Renderer class have?',
+      [
+        { chunk: parentClass, score: 0.58, graph_context: { imports: [], dependents: [] } },
+        { chunk: methodCode, score: 0.40, graph_context: { imports: [], dependents: [] } },
+      ],
+      [],
+    );
+    expect(classOutcome.hits[0].chunk.kind).toBe('class');
+  });
+
+  it('ignores TS return-type assertions and generic type args when ranking answer lines, with type-only fallback', () => {
+    const chunk = {
+      id: 'src/Renderer.ts:58:class',
+      path: 'src/Renderer.ts',
+      kind: 'class' as const,
+      name: '_Renderer',
+      start_line: 58,
+      end_line: 66,
+      text: [
+        'export class _Renderer<ParserOutput = string, RendererOutput = string> {',
+        '  space() {',
+        "    return '' as RendererOutput;",
+        '  }',
+        '  code(text: string): RendererOutput {',
+        "    return '<pre><code>' + escapeHtml(text) + '</code></pre>' as RendererOutput;",
+        '  }',
+        '}',
+      ].join('\n'),
+    };
+    const res = rankHybridResults(
+      'How does the renderer output escaped HTML blocks?',
+      [{ chunk, score: 0.65, graph_context: { imports: [], dependents: [] } }],
+      [],
+    );
+    expect(res.hits[0].focusLine).toBe(63);
+    expect(res.hits[0].matchedLines).not.toContain(60);
+
+    // Type-only query still falls back gracefully and matches the declaration line.
+    const typeRes = rankHybridResults(
+      'Where is RendererOutput used?',
+      [{ chunk, score: 0.65, graph_context: { imports: [], dependents: [] } }],
+      [],
+    );
+    expect(typeRes.hits[0].matchedLines.length).toBeGreaterThan(0);
+  });
+
+  it('damps .d.ts declaration files and thin React hook wrappers for core implementation queries', () => {
+    const dtsChunk = {
+      id: 'non-secure/index.d.ts:1:module',
+      path: 'non-secure/index.d.ts',
+      kind: 'module' as const,
+      name: null,
+      start_line: 1,
+      end_line: 5,
+      text: '/** Generate non-secure random ID using Math.random */\nexport declare function nanoid(size?: number): string;',
+    };
+    const implChunk = {
+      id: 'non-secure/index.js:1:function',
+      path: 'non-secure/index.js',
+      kind: 'function' as const,
+      name: 'nanoid',
+      start_line: 1,
+      end_line: 6,
+      text: 'export function nanoid(size = 21) {\n  let id = "";\n  while (size--) id += alphabet[(Math.random() * 64) | 0];\n  return id;\n}',
+    };
+    const dtsOutcome = rankHybridResults(
+      'How does the non-secure generator create IDs using Math.random?',
+      [
+        { chunk: dtsChunk, score: 0.52, graph_context: { imports: [], dependents: [] } },
+        { chunk: implChunk, score: 0.48, graph_context: { imports: [], dependents: [] } },
+      ],
+      [],
+    );
+    expect(dtsOutcome.hits[0].chunk.path).toBe('non-secure/index.js');
+
+    const hookCaller = {
+      id: 'src/react.ts:1:function',
+      path: 'src/react.ts',
+      kind: 'function' as const,
+      name: 'useStore',
+      start_line: 1,
+      end_line: 8,
+      text: 'export function useStore(api, selector) {\n  return React.useSyncExternalStore(api.subscribe, () => selector(api.getState()));\n}',
+    };
+    const storeImpl = {
+      id: 'src/vanilla.ts:1:function',
+      path: 'src/vanilla.ts',
+      kind: 'function' as const,
+      name: 'setState',
+      start_line: 1,
+      end_line: 8,
+      text: 'const setState = (partial) => {\n  state = Object.assign({}, state, partial);\n  subscribers.forEach((listener) => listener(state));\n};',
+    };
+    const callerOutcome = rankHybridResults(
+      'How does a store notify subscribers when state changes?',
+      [
+        { chunk: hookCaller, score: 0.42, graph_context: { imports: [], dependents: [] } },
+        { chunk: storeImpl, score: 0.41, graph_context: { imports: [], dependents: [] } },
+      ],
+      [],
+    );
+    expect(callerOutcome.hits[0].chunk.path).toBe('src/vanilla.ts');
   });
 });

@@ -39,7 +39,23 @@ const STOP_WORDS = new Set([
   'would', 'you', 'your',
 ]);
 const TEST_INTENT = new Set(['test', 'tests', 'testing', 'spec', 'specs', 'mock', 'fixture', 'assert', 'vitest', 'pytest']);
-const SCRIPT_INTENT = new Set(['script', 'scripts', 'seed', 'seeding', 'migration', 'migrate', 'cli']);
+const SCRIPT_INTENT = new Set([
+  'script', 'scripts', 'seed', 'seeding', 'migration', 'migrate',
+  'cli', 'command', 'commands', 'argv', 'args', 'argument', 'arguments',
+  'flag', 'flags', 'entrypoint',
+]);
+const CLASS_INTENT = new Set([
+  'class', 'classes', 'constructor', 'hierarchy', 'extends',
+  'implements', 'inheritance', 'properties', 'fields', 'overview',
+]);
+const TYPE_INTENT = new Set([
+  'type', 'types', 'typing', 'typings', 'declaration', 'declarations',
+  'dts', 'interface', 'interfaces', 'signature', 'signatures', 'overload',
+]);
+const FRAMEWORK_UI_INTENT = new Set([
+  'react', 'hook', 'hooks', 'component', 'components', 'render', 'jsx', 'tsx',
+  'page', 'modal', 'button', 'dialog', 'banner', 'header', 'footer', 'drawer', 'panel', 'card',
+]);
 const RRF_K = 4;
 
 function stem(word: string): string {
@@ -115,6 +131,19 @@ const DECL_LHS_RE = /^\s*(?:export\s+)?(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*
 const PROP_LHS_RE = /^\s*[A-Za-z_$][\w$.]*\.([A-Za-z_$][\w$]*)\s*=/;
 const ARITH_RE = /\bMath\.\w+|\.reduce\s*\(|\.toFixed\s*\(|[+\-*/%]\s*[\w(]/;
 const RETURN_RE = /^\s*return\b/;
+const TRIVIAL_RETURN_RE = /^\s*return\s*(?:''|""|``|null|undefined|false|0|\[\]|\{\})?\s*(?:as\s+[\w.<>[\]|&\s]+)?;\s*$/;
+const TYPE_ASSERTION_RE = /\bas\s+(?:unknown\s+as\s+)?[A-Z_][\w$.<>[\]|&\s,]*(?=[;,)\]}\n]|$)/g;
+const GENERIC_TYPE_ARGS_RE = /\b([A-Z_][\w$]*)<[^<>()\n;]+>/g;
+const RETURN_TYPE_ANNOT_RE = /(\))\s*:\s*[A-Z_][\w$.<>[\]|&\s,]*(?=\s*(?:\{|=>|$))/g;
+
+function stripTypeNoise(line: string): string {
+  // Strip TypeScript type-level noise (`as RendererOutput`, `_Parser<A, B>`, `): ReturnType {`)
+  // without touching lowercase HTML/JSX tags like `'<pre><code>'`.
+  return line
+    .replace(TYPE_ASSERTION_RE, '')
+    .replace(GENERIC_TYPE_ARGS_RE, '$1')
+    .replace(RETURN_TYPE_ANNOT_RE, '$1');
+}
 const ERROR_INTENT = new Set([
   'error', 'errors', 'throw', 'thrown', 'exception', 'invalid', 'validate',
   'validation', 'reject', 'rejected', 'fail', 'failed', 'failure', 'mismatch',
@@ -144,9 +173,26 @@ export function rankMatchingLines(chunk: MLChunk, query: string, maxLines = 8): 
   const wantsError = [...rawWords].some((w) => ERROR_INTENT.has(w));
   const wantsCalc = [...rawWords].some((w) => CALC_INTENT.has(w));
   const lines = chunk.text.split(/\r?\n/);
-  const totalLines = lines.length;
 
-  const lineTokenSets = lines.map((line) => textTokens(line));
+  // Prefer runtime tokens first; fall back to raw lines if query only matches type annotations.
+  const runtimeResult = scoreChunkLines(chunk, lines, groups, exactIdents, wantsError, wantsCalc, true, maxLines);
+  if (runtimeResult.lines.length > 0) return runtimeResult;
+  return scoreChunkLines(chunk, lines, groups, exactIdents, wantsError, wantsCalc, false, maxLines);
+}
+
+function scoreChunkLines(
+  chunk: MLChunk,
+  lines: string[],
+  groups: Set<string>[],
+  exactIdents: string[],
+  wantsError: boolean,
+  wantsCalc: boolean,
+  stripTypes: boolean,
+  maxLines: number,
+): LineRelevance {
+  const totalLines = lines.length;
+  const effectiveLines = stripTypes ? lines.map((line) => stripTypeNoise(line)) : lines;
+  const lineTokenSets = effectiveLines.map((line) => textTokens(line));
   const lineConcepts = lines.map((_, idx) => {
     const toks = lineTokenSets[idx];
     let count = 0;
@@ -165,6 +211,7 @@ export function rankMatchingLines(chunk: MLChunk, query: string, maxLines = 8): 
     const isComment = COMMENT_LINE_RE.test(rawLine);
     const isImport = IMPORT_LINE_RE.test(rawLine);
     const isThrowOrErr = THROW_OR_ERR_RE.test(rawLine);
+    const isTrivialReturn = TRIVIAL_RETURN_RE.test(rawLine);
     const declMatch = DECL_LHS_RE.exec(rawLine);
     const propMatch = PROP_LHS_RE.exec(rawLine);
     const isReturn = RETURN_RE.test(rawLine);
@@ -199,7 +246,7 @@ export function rankMatchingLines(chunk: MLChunk, query: string, maxLines = 8): 
       }
     }
 
-    const lower = rawLine.toLowerCase();
+    const lower = effectiveLines[i].toLowerCase();
     const exactHits = exactIdents.filter((ident) => lower.includes(ident)).length;
     const hasLogic = LOGIC_LINE_RE.test(rawLine);
     const hasArith = ARITH_RE.test(rawLine) || continuationArith;
@@ -211,12 +258,13 @@ export function rankMatchingLines(chunk: MLChunk, query: string, maxLines = 8): 
       lhsHits * 3.5 +
       (isTopDecl && lhsHits > 0 ? 2.5 : 0) +
       (hasLogic ? 1.5 : 0) +
-      (isReturn && conceptHits > 0 ? 2.0 : 0) +
+      (isReturn && conceptHits > 0 && !isTrivialReturn ? 2.0 : 0) +
       (wantsCalc && hasArith && !isThrowOrErr ? 2.2 : 0) +
       (wantsCalc && !isComment && !isThrowOrErr ? 0.35 * (i / Math.max(1, totalLines - 1)) : 0);
 
     if (isComment) score -= 3.5;
     if (isImport) score -= 2.0;
+    if (isTrivialReturn) score -= 3.0;
     if (wantsError) {
       if (isThrowOrErr) score += 3.5;
     } else if (isThrowOrErr) {
@@ -261,20 +309,83 @@ export function findMatchingLines(chunk: MLChunk, query: string, maxLines = 8): 
   return rankMatchingLines(chunk, query, maxLines).lines;
 }
 
-function roleMultiplier(path: string, rawWords: Set<string>): number {
+function roleMultiplier(path: string, rawWords: Set<string>, text = ''): number {
   const low = path.toLowerCase();
   const wantsTest = [...rawWords].some((w) => TEST_INTENT.has(w));
   const wantsScript = [...rawWords].some((w) => SCRIPT_INTENT.has(w));
-  const wantsUi = [...rawWords].some((w) =>
-    ['page', 'modal', 'button', 'dialog', 'banner', 'header', 'footer', 'drawer', 'panel', 'card', 'component'].includes(w));
+  const wantsUi = [...rawWords].some((w) => FRAMEWORK_UI_INTENT.has(w));
   const isTest = low.includes('.test.') || low.includes('.spec.') || low.startsWith('tests/') || low.includes('/tests/') || low.includes('/__tests__/');
   if (isTest && !wantsTest) return 0.60;
-  const isScript = low.startsWith('scripts/') || low.includes('/seed-') || low.startsWith('seed-');
-  if (isScript && !wantsScript) return 0.66;
+  const isDts = low.endsWith('.d.ts') || low.endsWith('.d.mts') || low.endsWith('.d.cts');
+  if (isDts && ![...rawWords].some((w) => TYPE_INTENT.has(w))) return 0.55;
+  const isCli = low.startsWith('bin/') || low.includes('/bin/');
+  const isScript = isCli || low.startsWith('scripts/') || low.includes('/seed-') || low.startsWith('seed-');
+  if (isScript) {
+    if (wantsScript) return isCli ? 1.12 : 1.0;
+    return 0.66;
+  }
+  // Gently damp thin framework hook wrappers when the query is about core non-UI logic.
+  if (
+    !wantsUi &&
+    text.length > 0 &&
+    text.length < 700 &&
+    /\bReact\.use\w+|\buseSyncExternalStore\b/.test(text) &&
+    !/\b(forEach|for\s*\(|while\s*\(|\.add\(|\.delete\(|\.set\(|\.emit\(|Object\.assign)\b/.test(text)
+  ) {
+    return 0.85;
+  }
   if (!wantsUi && (low.includes('/lib/') || low.startsWith('lib/') || low.includes('/graph/') || low.includes('/ml/') || low.includes('/rag/'))) {
     return 1.14;
   }
   return 1.0;
+}
+
+type RankedMeta = HybridHit & { nameHits: number; exactHits: number; coverage: number };
+
+function isParentClassOf(parent: MLChunk, child: MLChunk): boolean {
+  return (
+    parent.kind === 'class' &&
+    child.kind === 'method' &&
+    parent.path === child.path &&
+    child.start_line >= parent.start_line - 1 &&
+    child.start_line <= parent.end_line &&
+    child.end_line >= parent.start_line
+  );
+}
+
+/** Promote a competitive method chunk directly ahead of its enclosing parent class slice. */
+function promoteMethodsOverParentClasses(list: RankedMeta[], rawWords: Set<string>): RankedMeta[] {
+  if (list.length < 2 || [...rawWords].some((w) => CLASS_INTENT.has(w))) return list;
+  const order = [...list];
+  const moved = new Set<string>();
+  for (let i = 0; i < order.length; i += 1) {
+    const parent = order[i];
+    if (parent.chunk.kind !== 'class') continue;
+    let bestIdx = -1;
+    let bestKey = -1;
+    for (let j = i + 1; j < Math.min(order.length, i + 12); j += 1) {
+      const cand = order[j];
+      if (moved.has(cand.chunk.id) || !isParentClassOf(parent.chunk, cand.chunk)) continue;
+      const holdsFocus = Boolean(
+        parent.focusLine !== null &&
+        parent.focusLine >= cand.chunk.start_line &&
+        parent.focusLine <= cand.chunk.end_line,
+      );
+      if (cand.score >= parent.score * 0.72 && (cand.coverage >= parent.coverage - 0.25 || holdsFocus)) {
+        const key = (holdsFocus ? 1 : 0) * 10 + cand.coverage * 4 + cand.score;
+        if (key > bestKey) {
+          bestKey = key;
+          bestIdx = j;
+        }
+      }
+    }
+    if (bestIdx > i) {
+      const [child] = order.splice(bestIdx, 1);
+      order.splice(i, 0, child);
+      moved.add(child.chunk.id);
+    }
+  }
+  return order;
 }
 
 export function rankHybridResults(
@@ -376,6 +487,11 @@ export function rankHybridResults(
     }
   }
 
+  const pathsWithDecls = new Set<string>();
+  for (const entry of byId.values()) {
+    if (entry.chunk.kind !== 'module') pathsWithDecls.add(entry.chunk.path);
+  }
+
   for (const entry of byId.values()) {
     const { chunk } = entry;
     const nameToks = chunk.name ? textTokens(chunk.name) : new Set<string>();
@@ -406,14 +522,23 @@ export function rankHybridResults(
     // cannot overwhelm a decisive #1 implementation from either source.
     const semCosBonus = entry.semScore !== null ? Math.max(0, entry.semScore - 0.30) * 0.18 : 0;
     const boostScale = 0.35 + 0.65 * coverage;
+    const redundantModulePenalty =
+      chunk.kind === 'module' && chunk.text.length > 1500 && (pathsWithDecls.has(chunk.path) || chunk.text.length > 2800)
+        ? -0.022
+        : 0;
+    const containerClassPenalty =
+      chunk.kind === 'class' && chunk.text.length > 1500
+        ? -0.020
+        : 0;
     const bonus =
       (0.036 * nameHits + 0.022 * pathHits) * boostScale +
       0.045 * exactHits +
       0.028 * coverage +
       semCosBonus +
-      (chunk.kind === 'module' && chunk.text.length > 1500 ? -0.022 : 0);
+      redundantModulePenalty +
+      containerClassPenalty;
 
-    const score = Math.max(0, (rrf + bonus) * roleMultiplier(chunk.path, rawWords));
+    const score = Math.max(0, (rrf + bonus) * roleMultiplier(chunk.path, rawWords, chunk.text));
 
     // Calibrated confidence: only mark strong when evidence is decisive (avoids noisy Best Match badges).
     let confidence: MatchConfidence = 'weak';
@@ -489,19 +614,24 @@ export function rankHybridResults(
   ranked.sort((a, b) => b.score - a.score || a.chunk.id.localeCompare(b.chunk.id));
   // Keep only the highest-ranked slice per (path, name, kind) so split huge functions
   // never crowd out other relevant files.
-  const deduped: Array<HybridHit & { nameHits: number; exactHits: number; coverage: number }> = [];
+  const dedupedRaw: RankedMeta[] = [];
   const seenSymbols = new Set<string>();
   for (const hit of ranked) {
     const key = `${hit.chunk.path}\0${hit.chunk.name ?? ''}\0${hit.chunk.kind}`;
     if (seenSymbols.has(key)) continue;
     seenSymbols.add(key);
-    deduped.push(hit);
-    if (deduped.length >= limit) break;
+    dedupedRaw.push(hit);
+    if (dedupedRaw.length >= Math.max(limit, 16)) break;
   }
+  const deduped = promoteMethodsOverParentClasses(dedupedRaw, rawWords).slice(0, limit);
   const topMeta = deduped[0] ?? null;
-  const secondMeta = deduped[1] ?? null;
+  // Compare #1 against the first distinct non-parent-container sibling so promoting
+  // a method above its own enclosing class slice doesn't falsely fail clearLead.
+  const comparisonMeta = topMeta
+    ? deduped.slice(1).find((cand) => !isParentClassOf(cand.chunk, topMeta.chunk)) ?? null
+    : null;
   // Require a meaningful margin over #2 unless top-1 itself has dual-list top-3 consensus.
-  const clearLead = !secondMeta || topMeta === null || topMeta.score >= secondMeta.score * 1.035;
+  const clearLead = !comparisonMeta || topMeta === null || topMeta.score >= comparisonMeta.score * 1.035;
   const consensusLead = Boolean(
     topMeta && topMeta.semanticRank !== null && topMeta.lexicalRank !== null &&
     topMeta.semanticRank <= 3 && topMeta.lexicalRank <= 3,

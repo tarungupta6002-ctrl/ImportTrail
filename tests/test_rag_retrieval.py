@@ -211,3 +211,52 @@ def test_evaluation_rejects_concurrent_index_change(tmp_path: Path) -> None:
         auth = next(chunk for chunk in index.list_chunks() if chunk.path == "src/auth.ts")
         with pytest.raises(RuntimeError, match="Index changed during evaluation"):
             evaluate_hybrid(index, (RetrievalExample("tokenValid", auth.id),), provider, k=1)
+
+
+def test_lexical_retrieval_prefers_method_over_parent_class_and_damps_dts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from importtrail.rag.indexing import index_repository_lexical, open_lexical_index
+
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "cache"))
+    (tmp_path / "Renderer.ts").write_text(
+        "\n".join([
+            "export class _Renderer<ParserOutput = string, RendererOutput = string> {",
+            "  space(): RendererOutput { return '' as RendererOutput; }",
+            "  code(text: string, lang: string): RendererOutput {",
+            "    return ('<pre><code>' + lang + text + '</code></pre>') as RendererOutput;",
+            "  }",
+            "  heading(text: string): RendererOutput { return ('<h1>' + text + '</h1>') as RendererOutput; }",
+            "}",
+        ]),
+        encoding="utf-8",
+    )
+    (tmp_path / "helper.d.ts").write_text(
+        "/** Generate unique random token using Math.random */\nexport declare function makeToken(size?: number): string;\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "helper.js").write_text(
+        "export function makeToken(size = 8) {\n  return Math.random().toString(36).slice(2, 2 + size);\n}\n",
+        encoding="utf-8",
+    )
+    index_repository_lexical(tmp_path)
+    with open_lexical_index(tmp_path) as index:
+        code_rep = retrieve(
+            index,
+            "How does the default renderer output fenced code blocks as HTML?",
+            mode="lexical",
+            limit=5,
+            filter_stop_words=True,
+        )
+        assert code_rep.hits[0].chunk.kind == "method"
+        assert code_rep.hits[0].chunk.name == "code"
+
+        tok_rep = retrieve(
+            index,
+            "How does makeToken generate a random token using Math.random?",
+            mode="lexical",
+            limit=5,
+            filter_stop_words=True,
+        )
+        assert tok_rep.hits[0].chunk.path == "helper.js"

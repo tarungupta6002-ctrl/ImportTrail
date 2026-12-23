@@ -29,8 +29,20 @@ _STOP_WORDS = frozenset({
     "would", "you", "your",
 })
 _TEST_INTENT_WORDS = frozenset({"test", "tests", "testing", "spec", "specs", "mock", "fixture", "assert", "vitest", "pytest"})
-_SCRIPT_INTENT_WORDS = frozenset({"script", "scripts", "seed", "seeding", "migration", "migrate", "cli"})
-_KIND_BONUS = {"function": 1.32, "method": 1.28, "class": 1.26, "module": 0.92}
+_SCRIPT_INTENT_WORDS = frozenset({
+    "script", "scripts", "seed", "seeding", "migration", "migrate",
+    "cli", "command", "commands", "argv", "args", "argument", "arguments",
+    "flag", "flags", "entrypoint",
+})
+_CLASS_INTENT_WORDS = frozenset({
+    "class", "classes", "constructor", "hierarchy", "extends",
+    "implements", "inheritance", "properties", "fields", "overview",
+})
+_TYPE_INTENT_WORDS = frozenset({
+    "type", "types", "typing", "typings", "declaration", "declarations",
+    "dts", "interface", "interfaces", "signature", "signatures", "overload",
+})
+_KIND_BONUS = {"function": 1.32, "method": 1.30, "class": 1.12, "module": 0.92}
 
 
 def _stem_token(word: str) -> str:
@@ -291,8 +303,14 @@ def _file_role_multiplier(path: str, query_words: set[str]) -> float:
     )
     if is_test and not wants_test:
         return 0.60
-    is_script = low.startswith("scripts/") or "/seed-" in low or low.startswith("seed-")
-    if is_script and not wants_script:
+    is_dts = low.endswith((".d.ts", ".d.mts", ".d.cts"))
+    if is_dts and not (query_words & _TYPE_INTENT_WORDS):
+        return 0.55
+    is_cli = low.startswith("bin/") or "/bin/" in low
+    is_script = is_cli or low.startswith("scripts/") or "/seed-" in low or low.startswith("seed-")
+    if is_script:
+        if wants_script:
+            return 1.12 if is_cli else 1.0
         return 0.66
     # Prefer core logic modules over UI wrapper components unless the query asks for UI.
     if not wants_ui and (
@@ -301,6 +319,55 @@ def _file_role_multiplier(path: str, query_words: set[str]) -> float:
     ):
         return 1.16
     return 1.0
+
+
+def _prefer_methods_over_parent_classes(
+    ranked: list[tuple[str, float]],
+    chunks: dict[str, Chunk],
+    hit_meta: dict[str, dict[str, Any]],
+    query_words: set[str],
+) -> list[tuple[str, float]]:
+    """Promote a focused method ahead of its enclosing class slice when competitive."""
+    if not ranked or (query_words & _CLASS_INTENT_WORDS):
+        return ranked
+    score_by_id = dict(ranked)
+    order = [cid for cid, _ in ranked]
+    moved: set[str] = set()
+    pos = 0
+    while pos < len(order):
+        cid = order[pos]
+        parent = chunks[cid]
+        if parent.kind == "class":
+            p_score = score_by_id[cid]
+            p_concepts = len(hit_meta.get(cid, {}).get("matched_terms", ()))
+            best_child_pos: int | None = None
+            best_child_key: tuple[int, float] = (-1, -1.0)
+            for j in range(pos + 1, min(len(order), pos + 16)):
+                child_id = order[j]
+                if child_id in moved:
+                    continue
+                child = chunks[child_id]
+                if child.path != parent.path or child.kind != "method":
+                    continue
+                # Method must start inside or overlap substantially with the class slice.
+                overlap_start = max(parent.start_line, child.start_line)
+                overlap_end = min(parent.end_line, child.end_line)
+                if overlap_end < overlap_start:
+                    continue
+                c_score = score_by_id[child_id]
+                c_concepts = len(hit_meta.get(child_id, {}).get("matched_terms", ()))
+                if c_score >= p_score * 0.70 and c_concepts >= max(1, p_concepts - 1):
+                    key = (c_concepts, c_score)
+                    if key > best_child_key:
+                        best_child_key = key
+                        best_child_pos = j
+            if best_child_pos is not None:
+                child_id = order.pop(best_child_pos)
+                order.insert(pos, child_id)
+                moved.add(child_id)
+                pos += 1
+        pos += 1
+    return [(cid, score_by_id[cid]) for cid in order]
 
 
 def retrieve(index: SQLiteIndex, query: str, *, mode: RetrievalMode = "hybrid",
@@ -395,6 +462,14 @@ def retrieve(index: SQLiteIndex, query: str, *, mode: RetrievalMode = "hybrid",
                         tok.lower() for tok in _QUERY_TERMS.findall(query)
                         if ("_" in tok or any(ch.isupper() for ch in tok[1:])) and len(tok) >= 4
                     ]
+                    # Track which files have substantial declarations so standalone/CLI module chunks
+                    # are not penalized as redundant whole-file wrappers.
+                    decl_lines_by_path: dict[str, set[int]] = {}
+                    for chunk in chunks.values():
+                        if chunk.kind != "module":
+                            decl_lines_by_path.setdefault(chunk.path, set()).update(
+                                range(chunk.start_line, chunk.end_line + 1)
+                            )
                     ranked: list[tuple[str, float]] = []
                     for cid in candidate_ids:
                         chunk = chunks[cid]
@@ -420,8 +495,17 @@ def retrieve(index: SQLiteIndex, query: str, *, mode: RetrievalMode = "hybrid",
                         coverage = matched_concepts / len(concept_groups)
                         bm25_val = min(12.0, max(0.0, fts_scores.get(cid, 0.0)))
                         kind_mult = _KIND_BONUS.get(chunk.kind, 1.0)
-                        if chunk.kind == "module" and len(chunk.text) > 1500:
-                            kind_mult *= 0.72
+                        if chunk.kind == "module":
+                            covered_lines = decl_lines_by_path.get(chunk.path)
+                            total_span = max(1, chunk.end_line - chunk.start_line + 1)
+                            decl_ratio = (len(covered_lines) / total_span) if covered_lines else 0.0
+                            if not covered_lines or decl_ratio < 0.45:
+                                # Primary module / CLI entrypoint: keep competitive with functions.
+                                kind_mult = 1.15
+                            elif len(chunk.text) > 1500:
+                                kind_mult *= 0.72
+                        elif chunk.kind == "class" and len(chunk.text) > 1500:
+                            kind_mult *= 0.86
                         elif len(chunk.text) > 4800:
                             kind_mult *= 0.85
                         role_mult = _file_role_multiplier(chunk.path, query_words)
@@ -471,6 +555,7 @@ def retrieve(index: SQLiteIndex, query: str, *, mode: RetrievalMode = "hybrid",
                         }
                         ranked.append((cid, combined))
                     ranked.sort(key=lambda item: (-item[1], item[0]))
+                    ranked = _prefer_methods_over_parent_classes(ranked, chunks, hit_meta, query_words)
                     lexical = ranked
             elif fts_scores:
                 lexical = sorted(fts_scores.items(), key=lambda item: (-item[1], item[0]))

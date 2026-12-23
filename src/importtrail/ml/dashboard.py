@@ -206,6 +206,58 @@ class _StoredVectors:
         return self.vectors
 
 
+def _has_significant_top_level_code(module_chunk: Chunk, decl_chunks: list[Chunk]) -> bool:
+    """Return True when a file carries substantial executable code outside declarations."""
+    covered: set[int] = set()
+    for decl in decl_chunks:
+        for ln in range(decl.start_line, decl.end_line + 1):
+            covered.add(ln)
+    lines = module_chunk.text.splitlines()
+    non_blank = 0
+    uncovered_code = 0
+    for idx, raw in enumerate(lines):
+        stripped = raw.strip()
+        if not stripped:
+            continue
+        non_blank += 1
+        ln = module_chunk.start_line + idx
+        if ln in covered:
+            continue
+        if (
+            stripped.startswith(("//", "/*", "*", "*/", "#!"))
+            or stripped.startswith(("import ", "import{", "export type ", "export interface "))
+            or (stripped.startswith("export ") and " from " in stripped)
+            or stripped in ("{", "}", "});", ");", "};", "],", "];")
+        ):
+            continue
+        uncovered_code += 1
+    if uncovered_code < 10 or non_blank == 0:
+        return False
+    covered_non_blank = sum(
+        1 for idx, raw in enumerate(lines)
+        if raw.strip() and (module_chunk.start_line + idx) in covered
+    )
+    return (covered_non_blank / non_blank) < 0.65
+
+
+def _select_eligible_chunks(all_chunks: list[Chunk]) -> list[Chunk]:
+    """Keep declarations plus module chunks for module-only or top-level-heavy scripts."""
+    by_path: dict[str, list[Chunk]] = defaultdict(list)
+    for chunk in all_chunks:
+        by_path[chunk.path].append(chunk)
+    eligible: list[Chunk] = []
+    for _path, path_chunks in by_path.items():
+        decls = [chunk for chunk in path_chunks if chunk.kind != "module"]
+        if not decls:
+            eligible.extend(path_chunks)
+            continue
+        eligible.extend(decls)
+        for mod in path_chunks:
+            if mod.kind == "module" and _has_significant_top_level_code(mod, decls):
+                eligible.append(mod)
+    return eligible or all_chunks
+
+
 def _stored_chunks(root: Path, provider: EmbeddingProvider, limit: int
                    ) -> tuple[tuple[Chunk, ...], tuple[tuple[float, ...], ...], tuple[str, ...]]:
     """Load only fresh, correctly identified vectors from one index snapshot."""
@@ -223,11 +275,7 @@ def _stored_chunks(root: Path, provider: EmbeddingProvider, limit: int
         all_chunks = [chunk for chunk in index.list_chunks() if chunk.path in valid]
         if len(all_chunks) > max_chunks:
             raise MLLimitError(f"ML index exceeds {max_chunks} chunks")
-        declaration_files = {chunk.path for chunk in all_chunks if chunk.kind != "module"}
-        eligible = [
-            chunk for chunk in all_chunks
-            if chunk.kind != "module" or chunk.path not in declaration_files
-        ] or all_chunks
+        eligible = _select_eligible_chunks(all_chunks)
         selected, _truncated = _stratify_chunks(eligible, limit)
         pairs: list[tuple[Chunk, tuple[float, ...]]] = []
         for chunk in selected:
@@ -323,12 +371,8 @@ def _lexical_chunks_for_ml(
         if len(all_chunks) > max_chunks:
             raise MLLimitError(f"Keyword index exceeds {max_chunks} chunks")
         # Prefer declaration chunks over overlapping whole-file module chunks,
-        # while retaining module chunks for files that only contain module-level code.
-        declaration_files = {chunk.path for chunk in all_chunks if chunk.kind != "module"}
-        eligible = [
-            chunk for chunk in all_chunks
-            if chunk.kind != "module" or chunk.path not in declaration_files
-        ] or all_chunks
+        # while retaining module chunks for module-only files and top-level scripts (e.g. CLI).
+        eligible = _select_eligible_chunks(all_chunks)
         selected, truncated = _stratify_chunks(eligible, limit)
     return tuple(selected), tuple(sorted(stale)), len(eligible), truncated
 
