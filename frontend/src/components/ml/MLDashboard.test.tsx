@@ -81,7 +81,7 @@ it('runs all four interactive views with actual API result shapes', async () => 
   await user.click(screen.getByRole('tab', { name: 'Anomalies' }));
   await user.click(screen.getByRole('button', { name: 'Measure code' }));
   expect(await screen.findByText(/branches: 12/)).toBeInTheDocument();
-  expect(screen.getByText(/not defect findings/)).toBeInTheDocument();
+  expect(screen.getByText(/not confirmed bugs/)).toBeInTheDocument();
 });
 
 it('shows pinned GitHub source references and a missing-model error', async () => {
@@ -178,4 +178,49 @@ it('enables lexical similarity, clustering, anomalies, and optional browser sema
   expect(screen.getByRole('button', { name: 'Measure code' })).toBeEnabled();
   await user.click(screen.getByRole('button', { name: 'Measure code' }));
   expect(await screen.findByText(/branches: 12/)).toBeInTheDocument();
+});
+
+it('renders anomaly details, metric filter chips, and pagination for large lists', async () => {
+  const many = Array.from({ length: 30 }, (_, idx) => ({
+    chunk_id: `src/f${idx}.ts:1:function`,
+    path: `src/f${idx}.ts`,
+    metric: idx < 28 ? 'lines' : 'nesting',
+    value: idx < 28 ? 100 + idx : 5,
+    threshold: idx < 28 ? 80 : 4,
+    name: `fn${idx}`,
+    kind: 'function',
+    start_line: 1,
+    end_line: idx < 28 ? 100 + idx : 20,
+    reason: `function 'fn${idx}' exceeded threshold.`,
+    suggestion: 'Consider splitting helper functions.',
+  }));
+  const chunkMap = Object.fromEntries(
+    many.map((item) => [item.chunk_id, {
+      id: item.chunk_id, path: item.path, kind: 'function' as const,
+      name: item.name, start_line: item.start_line, end_line: item.end_line, text: 'function x() {}',
+    }]),
+  );
+  api.mlAnomalies.mockResolvedValue({
+    experimental: true,
+    anomalies: many,
+    chunks: chunkMap,
+    summary: { total: 30, by_metric: { lines: 28, nesting: 2 }, files_analyzed: 30, declarations_measured: 60 },
+  });
+  const user = userEvent.setup();
+  render(<MLDashboard root="gh:demo" serverMode="hosted" onSelectFile={vi.fn()} />);
+  await user.click(screen.getByRole('tab', { name: 'Anomalies' }));
+  await user.click(screen.getByRole('button', { name: 'Measure code' }));
+
+  expect(await screen.findByText(/30 review hints · 60 declarations across 30 files/)).toBeInTheDocument();
+  expect(screen.getByText(/Showing 1–25 of 30/)).toBeInTheDocument();
+  expect(screen.getByText('fn0')).toBeInTheDocument();
+  expect(screen.queryByText('fn27')).not.toBeInTheDocument();
+
+  await user.click(screen.getByRole('button', { name: 'Next' }));
+  expect(screen.getByText(/Showing 26–30 of 30/)).toBeInTheDocument();
+  expect(screen.getByText('fn27')).toBeInTheDocument();
+
+  await user.click(screen.getByRole('button', { name: /nesting 2/i }));
+  expect(screen.getByText('fn28')).toBeInTheDocument();
+  expect(screen.queryByText('fn0')).not.toBeInTheDocument();
 });

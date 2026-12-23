@@ -106,19 +106,49 @@ function textTokens(text: string): Set<string> {
   return out;
 }
 
+const COMMENT_LINE_RE = /^\s*(\/\/|\/\*|\*|\*\/)/;
+const IMPORT_LINE_RE = /^\s*(import\b|export\s+type\b|type\s+\w+\s*=)/;
+const LOGIC_LINE_RE = /\b(return|const|let|var|await|if|else|for|while|switch|throw|new)\b|[+\-*/%]|\.\w+\(/;
+
 export function findMatchingLines(chunk: MLChunk, query: string, maxLines = 8): number[] {
-  const { groups } = buildConceptGroups(query);
+  const { groups, exactIdents } = buildConceptGroups(query);
   if (groups.length === 0) return [];
-  const hits: number[] = [];
   const lines = chunk.text.split(/\r?\n/);
+  const scored: Array<{ line: number; score: number; isComment: boolean }> = [];
   for (let i = 0; i < lines.length; i += 1) {
-    const lineToks = textTokens(lines[i]);
-    if (groups.some((group) => [...group].some((t) => lineToks.has(t)))) {
-      hits.push(chunk.start_line + i);
-      if (hits.length >= maxLines) break;
+    const rawLine = lines[i];
+    const trimmed = rawLine.trim();
+    if (!trimmed || trimmed === '{' || trimmed === '}' || trimmed === '});') continue;
+    const lineToks = textTokens(rawLine);
+    let conceptHits = 0;
+    for (const group of groups) {
+      if ([...group].some((t) => lineToks.has(t))) conceptHits += 1;
     }
+    if (conceptHits === 0) continue;
+    const lower = rawLine.toLowerCase();
+    const exactHits = exactIdents.filter((ident) => lower.includes(ident)).length;
+    const isComment = COMMENT_LINE_RE.test(rawLine);
+    const isImport = IMPORT_LINE_RE.test(rawLine);
+    const hasLogic = LOGIC_LINE_RE.test(rawLine);
+    // Prioritize implementation/expression lines matching multiple query concepts
+    // over comment-only lines or import statements.
+    const score =
+      conceptHits * 3 +
+      exactHits * 4 +
+      (hasLogic ? 2 : 0) +
+      (isComment ? -2.5 : 0) +
+      (isImport ? -1.5 : 0);
+    scored.push({ line: chunk.start_line + i, score, isComment });
   }
-  return hits;
+  if (scored.length === 0) return [];
+  const nonComments = scored.filter((item) => !item.isComment);
+  const pool = nonComments.length > 0 ? nonComments : scored;
+  const chosen = pool
+    .sort((a, b) => b.score - a.score || a.line - b.line)
+    .slice(0, maxLines)
+    .map((item) => item.line)
+    .sort((a, b) => a - b);
+  return chosen;
 }
 
 function roleMultiplier(path: string, rawWords: Set<string>): number {

@@ -190,10 +190,30 @@ export interface LexicalChunksResult {
   directories_total?: number;
 }
 
+export interface MLAnomalyItem {
+  chunk_id: string;
+  path: string;
+  metric: string;
+  value: number;
+  threshold: number;
+  name?: string | null;
+  kind?: string;
+  start_line?: number;
+  end_line?: number;
+  reason?: string;
+  suggestion?: string;
+}
+
 export interface MLAnomalyResult {
   experimental: true;
-  anomalies: { chunk_id: string; path: string; metric: string; value: number; threshold: number }[];
+  anomalies: MLAnomalyItem[];
   chunks: Record<string, MLChunk>;
+  summary?: {
+    total: number;
+    by_metric: Record<string, number>;
+    files_analyzed: number;
+    declarations_measured: number;
+  };
 }
 
 /** One affected source file reached by reverse dependency traversal. */

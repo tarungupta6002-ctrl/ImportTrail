@@ -10,6 +10,7 @@ const KEYWORDS = new Set([
   'default', 'as', 'in', 'of', 'typeof', 'instanceof', 'true', 'false', 'null', 'undefined',
   'void', 'require',
 ]);
+const COMMENT_LINE_RE = /^\s*(\/\/|\/\*|\*|\*\/)/;
 
 function classify(token: string): string {
   if (token.startsWith('//') || token.startsWith('/*')) return 'tok-comment';
@@ -34,55 +35,193 @@ function highlightTokens(code: string): ReactNode[] {
   return parts;
 }
 
+export interface MatchRegion {
+  focusLine: number;
+  startLine: number;
+  endLine: number;
+  count: number;
+  nonCommentCount: number;
+}
+
+/** Group highlighted source lines into contiguous regions (gap <= 4 lines). */
+export function findMatchRegions(
+  code: string,
+  startLine: number,
+  highlightLines: number[] = [],
+  gap = 4,
+): MatchRegion[] {
+  const lines = code.split(/\r?\n/);
+  const maxLine = startLine + lines.length - 1;
+  const valid = [...new Set(highlightLines.filter((n) => n >= startLine && n <= maxLine))].sort((a, b) => a - b);
+  if (valid.length === 0) return [];
+  const groups: number[][] = [[valid[0]]];
+  for (let i = 1; i < valid.length; i += 1) {
+    const cur = groups[groups.length - 1];
+    if (valid[i] - cur[cur.length - 1] <= gap) cur.push(valid[i]);
+    else groups.push([valid[i]]);
+  }
+  return groups.map((group) => {
+    const nonComment = group.filter((ln) => !COMMENT_LINE_RE.test(lines[ln - startLine] ?? ''));
+    const anchor = nonComment.length > 0 ? nonComment[Math.floor(nonComment.length / 2)] : group[0];
+    return {
+      focusLine: anchor,
+      startLine: group[0],
+      endLine: group[group.length - 1],
+      count: group.length,
+      nonCommentCount: nonComment.length,
+    };
+  });
+}
+
+/** Pick the strongest default match region index (densest non-comment cluster). */
+export function bestMatchRegionIndex(regions: MatchRegion[]): number {
+  if (regions.length === 0) return 0;
+  let bestIdx = 0;
+  for (let i = 1; i < regions.length; i += 1) {
+    const cur = regions[i];
+    const best = regions[bestIdx];
+    if (
+      cur.nonCommentCount > best.nonCommentCount ||
+      (cur.nonCommentCount === best.nonCommentCount && cur.count > best.count)
+    ) {
+      bestIdx = i;
+    }
+  }
+  return bestIdx;
+}
+
+export interface CompactWindow {
+  code: string;
+  startLine: number;
+  endLine: number;
+  omittedBefore: number;
+  omittedAfter: number;
+  totalLines: number;
+  isWindowed: boolean;
+}
+
+/** Slice a compact surrounding context window centered around the focal line. */
+export function selectCompactWindow(
+  code: string,
+  baseStartLine: number,
+  highlightLines: number[] = [],
+  maxLines = 14,
+  focusLineOverride?: number,
+): CompactWindow {
+  const lines = code.split(/\r?\n/);
+  const totalLines = lines.length;
+  const fullEnd = baseStartLine + totalLines - 1;
+  if (totalLines <= maxLines) {
+    return {
+      code,
+      startLine: baseStartLine,
+      endLine: fullEnd,
+      omittedBefore: 0,
+      omittedAfter: 0,
+      totalLines,
+      isWindowed: false,
+    };
+  }
+  let focus = focusLineOverride;
+  if (focus === undefined) {
+    const regions = findMatchRegions(code, baseStartLine, highlightLines);
+    if (regions.length > 0) {
+      focus = regions[bestMatchRegionIndex(regions)].focusLine;
+    } else {
+      focus = baseStartLine + Math.floor(maxLines / 2);
+    }
+  }
+  const focusIdx = Math.max(0, Math.min(totalLines - 1, focus - baseStartLine));
+  const half = Math.floor(maxLines / 2);
+  let startIdx = Math.max(0, focusIdx - half);
+  let endIdx = Math.min(totalLines, startIdx + maxLines);
+  if (endIdx - startIdx < maxLines) {
+    startIdx = Math.max(0, endIdx - maxLines);
+  }
+  return {
+    code: lines.slice(startIdx, endIdx).join('\n'),
+    startLine: baseStartLine + startIdx,
+    endLine: baseStartLine + endIdx - 1,
+    omittedBefore: startIdx,
+    omittedAfter: totalLines - endIdx,
+    totalLines,
+    isWindowed: true,
+  };
+}
+
 export function CodeSnippet({
   code,
   startLine,
   highlightLines,
+  compact = false,
+  maxCompactLines = 14,
+  focusLine,
 }: {
   code: string;
   startLine?: number;
   highlightLines?: number[];
+  compact?: boolean;
+  maxCompactLines?: number;
+  focusLine?: number;
 }) {
   if (startLine === undefined && (!highlightLines || highlightLines.length === 0)) {
     return <pre><code>{highlightTokens(code)}</code></pre>;
   }
-  const highlighted = new Set(highlightLines ?? []);
-  const lines = code.split(/\r?\n/);
   const base = startLine ?? 1;
+  const win = compact
+    ? selectCompactWindow(code, base, highlightLines, maxCompactLines, focusLine)
+    : null;
+  const displayCode = win ? win.code : code;
+  const displayBase = win ? win.startLine : base;
+  const highlighted = new Set(highlightLines ?? []);
+  const lines = displayCode.split(/\r?\n/);
+
   // Keep line numbers in a sibling gutter outside <code> so copy-paste yields pure source code.
   return (
-    <pre className="code-snippet-lines">
-      {startLine !== undefined && (
-        <span className="code-line-gutter" aria-hidden="true">
-          {lines.map((_, idx) => {
-            const lineNumber = base + idx;
+    <div className="code-snippet-wrap">
+      {win && win.omittedBefore > 0 && (
+        <div className="code-omitted" aria-label={`${win.omittedBefore} earlier lines hidden`}>
+          ⋯ {win.omittedBefore} earlier {win.omittedBefore === 1 ? 'line' : 'lines'} (L{base}–L{displayBase - 1})
+        </div>
+      )}
+      <pre className="code-snippet-lines">
+        {startLine !== undefined && (
+          <span className="code-line-gutter" aria-hidden="true">
+            {lines.map((_, idx) => {
+              const lineNumber = displayBase + idx;
+              return (
+                <span
+                  key={idx}
+                  className={highlighted.has(lineNumber) ? 'code-line-no code-line-no-match' : 'code-line-no'}
+                >
+                  {lineNumber}
+                </span>
+              );
+            })}
+          </span>
+        )}
+        <code>
+          {lines.map((line, idx) => {
+            const lineNumber = displayBase + idx;
+            const active = highlighted.has(lineNumber);
             return (
               <span
                 key={idx}
-                className={highlighted.has(lineNumber) ? 'code-line-no code-line-no-match' : 'code-line-no'}
+                className={active ? 'code-line code-line-match' : 'code-line'}
+                data-line={lineNumber}
               >
-                {lineNumber}
+                {highlightTokens(line)}
+                {idx < lines.length - 1 ? '\n' : ''}
               </span>
             );
           })}
-        </span>
+        </code>
+      </pre>
+      {win && win.omittedAfter > 0 && (
+        <div className="code-omitted" aria-label={`${win.omittedAfter} more lines hidden`}>
+          ⋯ {win.omittedAfter} more {win.omittedAfter === 1 ? 'line' : 'lines'} (L{win.endLine + 1}–L{base + win.totalLines - 1})
+        </div>
       )}
-      <code>
-        {lines.map((line, idx) => {
-          const lineNumber = base + idx;
-          const active = highlighted.has(lineNumber);
-          return (
-            <span
-              key={idx}
-              className={active ? 'code-line code-line-match' : 'code-line'}
-              data-line={lineNumber}
-            >
-              {highlightTokens(line)}
-              {idx < lines.length - 1 ? '\n' : ''}
-            </span>
-          );
-        })}
-      </code>
-    </pre>
+    </div>
   );
 }

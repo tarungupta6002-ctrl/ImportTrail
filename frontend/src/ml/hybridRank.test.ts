@@ -225,4 +225,24 @@ describe('hybridRank', () => {
     expect(outcome.bestMatch).toBeNull();
     expect(outcome.hits.some((h) => h.chunk.name === 'computeReturnDisputeDeadline')).toBe(true);
   });
+
+  it('prioritizes implementation lines over comment-only lines in findMatchingLines', () => {
+    const chunk = {
+      ...healthChunk,
+      start_line: 10,
+      end_line: 15,
+      text: [
+        'export function checkout(items: number[]) {',
+        '  // checkout totals comment',
+        '  const subtotal = items.reduce((a, b) => a + b, 0);',
+        '  const checkoutTotal = subtotal * 1.18;',
+        '  return checkoutTotal;',
+        '}',
+      ].join('\n'),
+    };
+    const matched = findMatchingLines(chunk, 'calculate checkout totals');
+    expect(matched).toContain(13);
+    expect(matched).toContain(14);
+    expect(matched).not.toContain(11);
+  });
 });

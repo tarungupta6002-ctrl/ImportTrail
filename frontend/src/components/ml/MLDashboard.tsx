@@ -16,7 +16,7 @@ import {
   mlSimilar,
   mlStatus,
 } from '../../api/client';
-import { CodeSnippet } from '../CodeSnippet';
+import { bestMatchRegionIndex, CodeSnippet, findMatchRegions } from '../CodeSnippet';
 import type {
   GitHubSnapshot,
   LexicalStatus,
@@ -54,6 +54,8 @@ const VIEWS: { id: View; label: string }[] = [
   { id: 'anomalies', label: 'Anomalies' },
 ];
 const MAX_BROWSER_CHUNKS = 2000;
+const ANOMALIES_PER_PAGE = 25;
+const ANOMALY_METRICS = ['all', 'lines', 'branches', 'nesting', 'parameters'] as const;
 
 export function MLDashboard({
   root, github, serverMode = 'local', onSelectFile,
@@ -77,6 +79,8 @@ export function MLDashboard({
   const [search, setSearch] = useState<MLSearchResult | null>(null);
   const [hybridOutcome, setHybridOutcome] = useState<HybridSearchOutcome | null>(null);
   const [expandedCodeIds, setExpandedCodeIds] = useState<Record<string, boolean>>({});
+  const [matchRegionIdx, setMatchRegionIdx] = useState<Record<string, number>>({});
+  const [anomalyPage, setAnomalyPage] = useState(1);
   const [showRelated, setShowRelated] = useState(false);
   const [similar, setSimilar] = useState<MLSimilarResult | null>(null);
   const [clusters, setClusters] = useState<MLClusterResult | null>(null);
@@ -331,6 +335,7 @@ export function MLDashboard({
         const trimmed = query.trim();
         setShowRelated(false);
         setExpandedCodeIds({});
+        setMatchRegionIdx({});
         if (useLocalPythonML) {
           setHybridOutcome(null);
           setSearch(await mlSearch(root, trimmed, model, revision));
@@ -357,6 +362,7 @@ export function MLDashboard({
         setSelectedChunk(null);
       } else {
         setAnomalies(await mlAnomalies(root));
+        setAnomalyPage(1);
         setSelectedChunk(null);
       }
     } catch (cause) {
@@ -388,8 +394,20 @@ export function MLDashboard({
 
   function renderHybridCard(hit: HybridHit, isBest: boolean) {
     const expanded = Boolean(expandedCodeIds[hit.chunk.id]);
-    const snippet = expanded ? hit.chunk.text : hit.chunk.text.slice(0, 1200);
-    const truncated = hit.chunk.text.length > 1200;
+    const totalLines = hit.chunk.text.split(/\r?\n/).length;
+    const isLong = totalLines > 14 || hit.chunk.text.length > 1200;
+    const regions = findMatchRegions(hit.chunk.text, hit.chunk.start_line, hit.matchedLines);
+    const defaultRegion = bestMatchRegionIndex(regions);
+    const rawIdx = matchRegionIdx[hit.chunk.id];
+    const activeRegionIdx = regions.length > 0
+      ? Math.max(0, Math.min(regions.length - 1, rawIdx ?? defaultRegion))
+      : 0;
+    const activeRegion = regions[activeRegionIdx];
+    const stepRegion = (delta: number) => {
+      if (regions.length <= 1) return;
+      const next = (activeRegionIdx + delta + regions.length) % regions.length;
+      setMatchRegionIdx((prev) => ({ ...prev, [hit.chunk.id]: next }));
+    };
     return (
       <article key={hit.chunk.id} className={isBest ? 'ml-best-match' : 'ml-result-row'}>
         <div className="ml-hit-head">
@@ -415,12 +433,27 @@ export function MLDashboard({
             <ul>{hit.reasons.map((reason) => <li key={reason}>{reason}</li>)}</ul>
           </div>
         )}
+        {!expanded && regions.length > 1 && (
+          <div className="ml-match-nav" aria-label="Match navigation">
+            <span>
+              Match {activeRegionIdx + 1} of {regions.length} · L{activeRegion.startLine}
+              {activeRegion.endLine > activeRegion.startLine ? `–L${activeRegion.endLine}` : ''}
+            </span>
+            <div className="ml-match-nav-btns">
+              <button type="button" onClick={() => stepRegion(-1)} aria-label="Previous match">Prev</button>
+              <button type="button" onClick={() => stepRegion(1)} aria-label="Next match">Next</button>
+            </div>
+          </div>
+        )}
         <CodeSnippet
-          code={snippet}
+          code={hit.chunk.text}
           startLine={hit.chunk.start_line}
           highlightLines={hit.matchedLines}
+          compact={!expanded}
+          maxCompactLines={14}
+          focusLine={!expanded ? activeRegion?.focusLine : undefined}
         />
-        {truncated && (
+        {isLong && (
           <button type="button" className="ml-expand-btn" onClick={() => toggleFullCode(hit.chunk.id)}>
             {expanded ? 'Show compact snippet' : 'View full code'}
           </button>
@@ -441,6 +474,20 @@ export function MLDashboard({
 
   const selected = clusters?.chunks[selectedChunk ?? ''];
   const filteredAnomalies = anomalies?.anomalies.filter((item) => metric === 'all' || item.metric === metric) ?? [];
+  const anomalyTotalPages = Math.max(1, Math.ceil(filteredAnomalies.length / ANOMALIES_PER_PAGE));
+  const safeAnomalyPage = Math.max(1, Math.min(anomalyPage, anomalyTotalPages));
+  const pagedAnomalies = filteredAnomalies.slice(
+    (safeAnomalyPage - 1) * ANOMALIES_PER_PAGE,
+    safeAnomalyPage * ANOMALIES_PER_PAGE,
+  );
+  const anomalyCounts = anomalies?.summary?.by_metric ?? anomalies?.anomalies.reduce<Record<string, number>>((acc, item) => {
+    acc[item.metric] = (acc[item.metric] ?? 0) + 1;
+    return acc;
+  }, {}) ?? {};
+  const selectMetric = (nextMetric: string) => {
+    setMetric(nextMetric);
+    setAnomalyPage(1);
+  };
   const currentPair = similar?.pairs[selectedPair];
   const stale = view === 'search' ? search?.stale_files
     : view === 'similar' ? similar?.stale_files
@@ -714,17 +761,89 @@ export function MLDashboard({
     </div>}
 
     {view === 'anomalies' && anomalies && <div className="ml-results">
-      <label className="ml-metric-filter">Metric <select className="input" value={metric}
-        onChange={(event) => setMetric(event.target.value)}>
-        {['all', 'lines', 'branches', 'nesting', 'parameters'].map((item) =>
-          <option key={item} value={item}>{item}</option>)}</select></label>
-      <p className="ml-notice">Experimental review hints from measured syntax; these are not defect findings.</p>
+      <div className="ml-anomaly-toolbar">
+        <label className="ml-metric-filter">Metric <select className="input" aria-label="Metric filter" value={metric}
+          onChange={(event) => selectMetric(event.target.value)}>
+          {ANOMALY_METRICS.map((item) =>
+            <option key={item} value={item}>{item}</option>)}</select></label>
+        <div className="ml-metric-chips" role="group" aria-label="Filter anomalies by metric">
+          {ANOMALY_METRICS.map((item) => {
+            const countForMetric = item === 'all' ? anomalies.anomalies.length : (anomalyCounts[item] ?? 0);
+            return (
+              <button
+                key={item}
+                type="button"
+                className={metric === item ? 'ml-chip ml-chip-active' : 'ml-chip'}
+                aria-pressed={metric === item}
+                onClick={() => selectMetric(item)}
+              >
+                {item} <span>{countForMetric}</span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+      <p className="ml-result-meta">
+        {anomalies.summary
+          ? `${anomalies.summary.total} review hints · ${anomalies.summary.declarations_measured} declarations across ${anomalies.summary.files_analyzed} files`
+          : `${anomalies.anomalies.length} review hints`}
+      </p>
+      <p className="ml-notice">Experimental syntax review hints — not confirmed bugs.</p>
       {filteredAnomalies.length === 0 && <p>No findings for this metric.</p>}
-      <ul>{filteredAnomalies.map((item) => <li className="ml-anomaly-row"
-        key={`${item.chunk_id}\0${item.metric}`}>
-        <strong>{item.metric}: {item.value} <span>threshold {item.threshold}</span></strong>
-        {reference(anomalies.chunks[item.chunk_id])}
-      </li>)}</ul>
+      <ul className="ml-anomaly-list">{pagedAnomalies.map((item) => {
+        const chunk = anomalies.chunks[item.chunk_id];
+        const symbol = item.name || chunk?.name || item.kind || chunk?.kind || 'declaration';
+        const kind = item.kind || chunk?.kind || 'function';
+        const startLine = item.start_line ?? chunk?.start_line;
+        const endLine = item.end_line ?? chunk?.end_line;
+        const refLabel = startLine !== undefined && endLine !== undefined
+          ? `${item.path}:L${startLine}-L${endLine}`
+          : item.path;
+        return (
+          <li className="ml-anomaly-row ml-anomaly-card" key={`${item.chunk_id}\0${item.metric}`}>
+            <div className="ml-anomaly-head">
+              <div className="ml-hit-title">
+                <strong>{symbol}</strong>
+                <span className="ml-kind-badge">{kind}</span>
+              </div>
+              <span className="ml-anomaly-metric">
+                <strong>{item.metric}: {item.value}</strong> <span>threshold {item.threshold}</span>
+              </span>
+            </div>
+            <span className="ml-reference">
+              {github && startLine !== undefined && endLine !== undefined
+                ? <a href={githubSource(github, item.path, startLine, endLine)} target="_blank" rel="noopener noreferrer">{refLabel} ↗</a>
+                : <span>{refLabel}</span>}
+              <button type="button" onClick={() => showFile(item.path)}>Show in graph</button>
+            </span>
+            {item.reason && <p className="ml-anomaly-reason">{item.reason}</p>}
+            {item.suggestion && <p className="ml-anomaly-suggestion">Suggestion: {item.suggestion}</p>}
+          </li>
+        );
+      })}</ul>
+      {filteredAnomalies.length > ANOMALIES_PER_PAGE && (
+        <div className="ml-pagination" aria-label="Anomaly pagination">
+          <button
+            type="button"
+            className="button button-secondary"
+            disabled={safeAnomalyPage <= 1}
+            onClick={() => setAnomalyPage((p) => Math.max(1, p - 1))}
+          >
+            Previous
+          </button>
+          <span>
+            Showing {(safeAnomalyPage - 1) * ANOMALIES_PER_PAGE + 1}–{Math.min(safeAnomalyPage * ANOMALIES_PER_PAGE, filteredAnomalies.length)} of {filteredAnomalies.length}
+          </span>
+          <button
+            type="button"
+            className="button button-secondary"
+            disabled={safeAnomalyPage >= anomalyTotalPages}
+            onClick={() => setAnomalyPage((p) => Math.min(anomalyTotalPages, p + 1))}
+          >
+            Next
+          </button>
+        </div>
+      )}
     </div>}
   </section>;
 }
