@@ -68,3 +68,9 @@ def test_api_rejects_empty_path_and_invalid_payload() -> None:
     assert client.post("/api/analyze", json={"path": ""}).status_code == 422
     assert client.post("/api/analyze", json={"path": 42}).status_code == 422
     assert client.post("/api/analyze", json={"path": "\x00"}).status_code == 422
+
+
+def test_browser_isolation_headers() -> None:
+    response = client.get("/api/health")
+    assert response.headers["cross-origin-opener-policy"] == "same-origin"
+    assert response.headers["cross-origin-embedder-policy"] == "credentialless"

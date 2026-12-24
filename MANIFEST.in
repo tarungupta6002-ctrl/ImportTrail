@@ -1,5 +1,6 @@
 recursive-include docs *.md
 recursive-include evaluation *.py *.json
+prune evaluation/phase22
 recursive-include tests *.py
 recursive-include src/importtrail/api/static *
 include .env.example

@@ -202,7 +202,7 @@ def test_importtrail_frontend_has_zero_runtime_cycles_and_zero_dynamic_warnings(
     assert cycles.cycles == ()
     assert ("src/LandingPage.tsx", "src/RootApp.tsx") in cycles.type_only_cycles
     dynamic_deps = [d for d in result.dependencies if d.kind == "dynamic_import" and d.dynamic]
-    assert len(dynamic_deps) == 7
+    assert len(dynamic_deps) == 8
 
 
 class _ParallelFixtureClient:

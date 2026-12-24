@@ -3,8 +3,8 @@ import type { MLChunk, MLSearchResult } from '../api/types';
 
 export const BROWSER_MODEL_ID = 'Xenova/all-MiniLM-L6-v2';
 export const BROWSER_MODEL_COMMIT = '751bff37182d3f1213fa05d7196b954e230abad9';
-export const BROWSER_MODEL_REVISION = `q8-onnx@${BROWSER_MODEL_COMMIT.slice(0, 12)} (Apache-2.0)`;
-export const BROWSER_MODEL_ESTIMATED_MB = '~28 MB';
+export const BROWSER_MODEL_REVISION = `q8 WASM / fp16 WebGPU @${BROWSER_MODEL_COMMIT.slice(0, 12)} (Apache-2.0)`;
+export const BROWSER_MODEL_ESTIMATED_MB = '~28 MB WASM / ~51 MB WebGPU';
 
 export interface BrowserProgress {
   status: string;
@@ -17,6 +17,13 @@ export interface BrowserProgress {
 export interface BrowserIndexProgress {
   done: number;
   total: number;
+  elapsedMs?: number;
+  etaMs?: number | null;
+  reused?: number;
+  embedded?: number;
+  vectorBytes?: number;
+  backend?: string;
+  cacheWarning?: string | null;
 }
 
 export function browserSemanticSupported(): boolean {
@@ -26,6 +33,7 @@ export function browserSemanticSupported(): boolean {
 export class BrowserSemanticEngine {
   private worker: Worker | null = null;
   private nextId = 1;
+  private dtype = 'q8';
   private pending = new Map<number, {
     resolve: (value: unknown) => void;
     reject: (error: Error) => void;
@@ -58,6 +66,13 @@ export class BrowserSemanticEngine {
         entry.onIndexProgress?.({
           done: Number(data.done ?? 0),
           total: Number(data.total ?? 0),
+          elapsedMs: Number(data.elapsedMs ?? 0),
+          etaMs: typeof data.etaMs === 'number' ? data.etaMs : null,
+          reused: Number(data.reused ?? 0),
+          embedded: Number(data.embedded ?? 0),
+          vectorBytes: Number(data.vectorBytes ?? 0),
+          backend: String(data.backend ?? 'wasm'),
+          cacheWarning: typeof data.cacheWarning === 'string' ? data.cacheWarning : null,
         });
         return;
       }
@@ -72,6 +87,8 @@ export class BrowserSemanticEngine {
       const err = new Error(event.message || 'Browser semantic worker failed.');
       for (const entry of this.pending.values()) entry.reject(err);
       this.pending.clear();
+      worker.terminate();
+      if (this.worker === worker) this.worker = null;
     };
     this.worker = worker;
     return worker;
@@ -98,8 +115,10 @@ export class BrowserSemanticEngine {
     });
   }
 
-  async loadModel(onProgress?: (event: BrowserProgress) => void): Promise<void> {
-    await this.call({ type: 'load' }, { onProgress });
+  async loadModel(onProgress?: (event: BrowserProgress) => void, backend: 'auto' | 'wasm' | 'webgpu' | 'webgpu-fp32' = 'wasm'): Promise<Record<string, unknown>> {
+    const result = await this.call({ type: 'load', backend }, { onProgress });
+    this.dtype = String(result.dtype ?? 'q8');
+    return result;
   }
 
   async indexChunks(
@@ -107,11 +126,13 @@ export class BrowserSemanticEngine {
     chunks: MLChunk[],
     onIndexProgress?: (event: BrowserIndexProgress) => void,
     onProgress?: (event: BrowserProgress) => void,
+    persistent = false,
   ): Promise<number> {
     const data = await this.call(
-      { type: 'index', root, chunks },
+      { type: 'index', root, chunks, persistent },
       { onProgress, onIndexProgress },
     );
+    this.dtype = String(data.dtype ?? this.dtype);
     return Number(data.count ?? 0);
   }
 
@@ -120,7 +141,7 @@ export class BrowserSemanticEngine {
     return {
       query,
       model: BROWSER_MODEL_ID,
-      revision: BROWSER_MODEL_REVISION,
+      revision: `${this.dtype}-onnx@${BROWSER_MODEL_COMMIT.slice(0, 12)} (Apache-2.0)`,
       hits: (data.hits as MLSearchResult['hits']) ?? [],
       stale_files: [],
     };
@@ -138,8 +159,11 @@ export class BrowserSemanticEngine {
     worker.terminate();
   }
 
+  async invalidate(): Promise<void> {
+    if (this.worker) await this.call({ type: 'invalidate' });
+  }
+
   async clear(): Promise<void> {
-    if (!this.worker) return;
     await this.call({ type: 'clear' });
   }
 

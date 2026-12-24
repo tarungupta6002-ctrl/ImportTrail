@@ -1,0 +1,2145 @@
+{
+  "before": {
+    "queries": 94,
+    "answerable": 75,
+    "top1": 69,
+    "top3": 74,
+    "mrr": 0.9466666666666667,
+    "best": 56,
+    "correctBest": 56,
+    "falseBestNoAnswer": 0,
+    "noAnswer": 19
+  },
+  "after": {
+    "queries": 94,
+    "answerable": 75,
+    "top1": 67,
+    "top3": 74,
+    "mrr": 0.9333333333333333,
+    "best": 54,
+    "correctBest": 54,
+    "falseBestNoAnswer": 0,
+    "noAnswer": 19
+  },
+  "changes": [
+    {
+      "repo": "importtrail",
+      "id": "it-held-rate-limit-retry",
+      "before": {
+        "id": "it-held-rate-limit-retry",
+        "split": "held_out",
+        "expected": [
+          "src/api/client.ts"
+        ],
+        "rank": 1,
+        "best": "src/api/client.ts",
+        "top": [
+          {
+            "path": "src/api/client.ts",
+            "name": "postJson",
+            "focusLine": 150,
+            "matchedLines": [
+              132,
+              137,
+              138,
+              141,
+              149,
+              150,
+              151,
+              162
+            ]
+          },
+          {
+            "path": "src/LandingPage.tsx",
+            "name": "LandingPage",
+            "focusLine": 76,
+            "matchedLines": [
+              76,
+              77,
+              82,
+              93,
+              103,
+              121,
+              133,
+              134
+            ]
+          },
+          {
+            "path": "src/StudioPage.tsx",
+            "name": "StudioPage",
+            "focusLine": 33,
+            "matchedLines": [
+              16,
+              28,
+              33,
+              39,
+              42,
+              57,
+              58
+            ]
+          }
+        ]
+      },
+      "after": {
+        "id": "it-held-rate-limit-retry",
+        "split": "held_out",
+        "expected": [
+          "src/api/client.ts"
+        ],
+        "rank": 1,
+        "best": "src/api/client.ts",
+        "top": [
+          {
+            "path": "src/api/client.ts",
+            "name": "postJson",
+            "focusLine": 150,
+            "matchedLines": [
+              132,
+              137,
+              138,
+              141,
+              149,
+              150,
+              151,
+              162
+            ]
+          },
+          {
+            "path": "src/LandingPage.tsx",
+            "name": "LandingPage",
+            "focusLine": 76,
+            "matchedLines": [
+              76,
+              77,
+              82,
+              93,
+              103,
+              121,
+              133,
+              134
+            ]
+          },
+          {
+            "path": "src/RootApp.tsx",
+            "name": "retryHealth",
+            "focusLine": 45,
+            "matchedLines": [
+              45
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "repo": "importtrail",
+      "id": "it-held-browser-support",
+      "before": {
+        "id": "it-held-browser-support",
+        "split": "held_out",
+        "expected": [
+          "src/ml/browserSemantic.ts"
+        ],
+        "rank": 1,
+        "best": "src/ml/browserSemantic.ts",
+        "top": [
+          {
+            "path": "src/ml/browserSemantic.ts",
+            "name": "ensureWorker",
+            "focusLine": 38,
+            "matchedLines": [
+              37,
+              38,
+              40,
+              41,
+              46,
+              47,
+              76,
+              77
+            ]
+          },
+          {
+            "path": "src/ml/browserSemantic.ts",
+            "name": "browserSemanticSupported",
+            "focusLine": 23,
+            "matchedLines": [
+              22,
+              23
+            ]
+          },
+          {
+            "path": "src/components/ml/MLDashboard.tsx",
+            "name": "loadAndEmbedInBrowser",
+            "focusLine": 237,
+            "matchedLines": [
+              235,
+              237,
+              240,
+              244,
+              254,
+              255,
+              256,
+              260
+            ]
+          }
+        ]
+      },
+      "after": {
+        "id": "it-held-browser-support",
+        "split": "held_out",
+        "expected": [
+          "src/ml/browserSemantic.ts"
+        ],
+        "rank": 1,
+        "best": "src/ml/browserSemantic.ts",
+        "top": [
+          {
+            "path": "src/ml/browserSemantic.ts",
+            "name": "ensureWorker",
+            "focusLine": 38,
+            "matchedLines": [
+              37,
+              38,
+              40,
+              41,
+              46,
+              47,
+              76,
+              77
+            ]
+          },
+          {
+            "path": "src/ml/browserSemantic.ts",
+            "name": "browserSemanticSupported",
+            "focusLine": 23,
+            "matchedLines": [
+              22,
+              23
+            ]
+          },
+          {
+            "path": "src/ml/browserSemantic.ts",
+            "name": "BrowserSemanticEngine",
+            "focusLine": 38,
+            "matchedLines": [
+              37,
+              38,
+              40,
+              41,
+              46,
+              76,
+              77,
+              87
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "repo": "importtrail",
+      "id": "it-no-weather",
+      "before": {
+        "id": "it-no-weather",
+        "split": "no_answer",
+        "expected": [],
+        "rank": null,
+        "best": null,
+        "top": [
+          {
+            "path": "src/RootApp.tsx",
+            "name": "updateStudioWorkspace",
+            "focusLine": null,
+            "matchedLines": []
+          },
+          {
+            "path": "src/StudioPage.tsx",
+            "name": "updateSharedLexicalStatus",
+            "focusLine": null,
+            "matchedLines": []
+          },
+          {
+            "path": "src/RootApp.tsx",
+            "name": "RootApp",
+            "focusLine": null,
+            "matchedLines": []
+          }
+        ]
+      },
+      "after": {
+        "id": "it-no-weather",
+        "split": "no_answer",
+        "expected": [],
+        "rank": null,
+        "best": null,
+        "top": [
+          {
+            "path": "src/StudioPage.tsx",
+            "name": "updateSharedLexicalStatus",
+            "focusLine": null,
+            "matchedLines": []
+          },
+          {
+            "path": "src/RootApp.tsx",
+            "name": "updateStudioWorkspace",
+            "focusLine": null,
+            "matchedLines": []
+          },
+          {
+            "path": "src/api/client.ts",
+            "name": "lexicalStatus",
+            "focusLine": null,
+            "matchedLines": []
+          }
+        ]
+      }
+    },
+    {
+      "repo": "importtrail",
+      "id": "ambig-it-stripe",
+      "before": {
+        "id": "ambig-it-stripe",
+        "split": "misleading",
+        "expected": [],
+        "rank": null,
+        "best": null,
+        "top": [
+          {
+            "path": "src/ml/hybridRank.ts",
+            "name": "stripTypeNoise",
+            "focusLine": 139,
+            "matchedLines": [
+              139
+            ]
+          },
+          {
+            "path": "src/api/types.ts",
+            "name": null,
+            "focusLine": 337,
+            "matchedLines": [
+              337
+            ]
+          },
+          {
+            "path": "src/components/GraphCanvas.tsx",
+            "name": "baseLayout",
+            "focusLine": null,
+            "matchedLines": []
+          }
+        ]
+      },
+      "after": {
+        "id": "ambig-it-stripe",
+        "split": "misleading",
+        "expected": [],
+        "rank": null,
+        "best": null,
+        "top": [
+          {
+            "path": "src/ml/hybridRank.ts",
+            "name": "stripTypeNoise",
+            "focusLine": 139,
+            "matchedLines": [
+              139
+            ]
+          },
+          {
+            "path": "src/api/types.ts",
+            "name": null,
+            "focusLine": 337,
+            "matchedLines": [
+              337
+            ]
+          },
+          {
+            "path": "src/api/client.ts",
+            "name": "ragAsk",
+            "focusLine": null,
+            "matchedLines": []
+          }
+        ]
+      }
+    },
+    {
+      "repo": "vyntra",
+      "id": "vy-reg-wishlist-dup",
+      "before": {
+        "id": "vy-reg-wishlist-dup",
+        "split": "dev",
+        "expected": [
+          "src/lib/wishlist.ts"
+        ],
+        "rank": 1,
+        "best": null,
+        "top": [
+          {
+            "path": "src/lib/wishlist.ts",
+            "name": "addWishlistItem",
+            "focusLine": 113,
+            "matchedLines": [
+              105,
+              113,
+              114,
+              115,
+              116,
+              141,
+              143,
+              154
+            ]
+          },
+          {
+            "path": "src/lib/wishlist.ts",
+            "name": "removeWishlistItem",
+            "focusLine": 170,
+            "matchedLines": [
+              166,
+              170
+            ]
+          },
+          {
+            "path": "src/store/wishlist-store.ts",
+            "name": "WishlistAuthError",
+            "focusLine": 7,
+            "matchedLines": [
+              6,
+              7,
+              9
+            ]
+          }
+        ]
+      },
+      "after": {
+        "id": "vy-reg-wishlist-dup",
+        "split": "dev",
+        "expected": [
+          "src/lib/wishlist.ts"
+        ],
+        "rank": 1,
+        "best": null,
+        "top": [
+          {
+            "path": "src/lib/wishlist.ts",
+            "name": "addWishlistItem",
+            "focusLine": 113,
+            "matchedLines": [
+              105,
+              113,
+              114,
+              115,
+              116,
+              141,
+              143,
+              154
+            ]
+          },
+          {
+            "path": "src/lib/wishlist.ts",
+            "name": "removeWishlistItem",
+            "focusLine": 170,
+            "matchedLines": [
+              166,
+              170
+            ]
+          },
+          {
+            "path": "src/store/wishlist-store.ts",
+            "name": "constructor",
+            "focusLine": 7,
+            "matchedLines": [
+              7,
+              9
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "repo": "vyntra",
+      "id": "vy-dev-buy-box",
+      "before": {
+        "id": "vy-dev-buy-box",
+        "split": "dev",
+        "expected": [
+          "src/lib/buy-box.ts"
+        ],
+        "rank": 1,
+        "best": "src/lib/buy-box.ts",
+        "top": [
+          {
+            "path": "src/lib/buy-box.ts",
+            "name": "resolveBuyBox",
+            "focusLine": 109,
+            "matchedLines": [
+              109,
+              110,
+              111,
+              112,
+              120,
+              121,
+              122,
+              123
+            ]
+          },
+          {
+            "path": "src/lib/buy-box.ts",
+            "name": "calculateBuyBoxScore",
+            "focusLine": 20,
+            "matchedLines": [
+              14,
+              15,
+              19,
+              20,
+              25,
+              30,
+              36,
+              40
+            ]
+          },
+          {
+            "path": "src/lib/buy-box.ts",
+            "name": "compareBuyBoxOffers",
+            "focusLine": 49,
+            "matchedLines": [
+              49
+            ]
+          }
+        ]
+      },
+      "after": {
+        "id": "vy-dev-buy-box",
+        "split": "dev",
+        "expected": [
+          "src/lib/buy-box.ts"
+        ],
+        "rank": 1,
+        "best": null,
+        "top": [
+          {
+            "path": "src/lib/buy-box.ts",
+            "name": "resolveBuyBox",
+            "focusLine": 109,
+            "matchedLines": [
+              109,
+              110,
+              111,
+              112,
+              120,
+              121,
+              122,
+              123
+            ]
+          },
+          {
+            "path": "src/lib/buy-box.ts",
+            "name": "calculateBuyBoxScore",
+            "focusLine": 20,
+            "matchedLines": [
+              14,
+              15,
+              19,
+              20,
+              25,
+              30,
+              36,
+              40
+            ]
+          },
+          {
+            "path": "src/lib/buy-box.ts",
+            "name": "compareBuyBoxOffers",
+            "focusLine": 49,
+            "matchedLines": [
+              49
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "repo": "vyntra",
+      "id": "vy-held-order-discount",
+      "before": {
+        "id": "vy-held-order-discount",
+        "split": "held_out",
+        "expected": [
+          "src/lib/discounts.ts"
+        ],
+        "rank": 1,
+        "best": "src/lib/discounts.ts",
+        "top": [
+          {
+            "path": "src/lib/discounts.ts",
+            "name": "allocateOrderDiscount",
+            "focusLine": 73,
+            "matchedLines": [
+              67,
+              70,
+              73,
+              78,
+              81,
+              96,
+              107,
+              108
+            ]
+          },
+          {
+            "path": "src/lib/payments/package-refund.ts",
+            "name": "packageRefundAmount",
+            "focusLine": 37,
+            "matchedLines": [
+              33,
+              34,
+              35,
+              36,
+              37,
+              38,
+              39,
+              40
+            ]
+          },
+          {
+            "path": "src/app/api/orders/[id]/invoice/route.ts",
+            "name": "discountShare",
+            "focusLine": 99,
+            "matchedLines": [
+              99
+            ]
+          }
+        ]
+      },
+      "after": {
+        "id": "vy-held-order-discount",
+        "split": "held_out",
+        "expected": [
+          "src/lib/discounts.ts"
+        ],
+        "rank": 1,
+        "best": "src/lib/discounts.ts",
+        "top": [
+          {
+            "path": "src/lib/discounts.ts",
+            "name": "allocateOrderDiscount",
+            "focusLine": 73,
+            "matchedLines": [
+              67,
+              70,
+              73,
+              78,
+              81,
+              96,
+              107,
+              108
+            ]
+          },
+          {
+            "path": "src/app/api/orders/[id]/invoice/route.ts",
+            "name": "discountShare",
+            "focusLine": 99,
+            "matchedLines": [
+              99
+            ]
+          },
+          {
+            "path": "src/lib/payments/package-refund.ts",
+            "name": "packageRefundAmount",
+            "focusLine": 37,
+            "matchedLines": [
+              33,
+              34,
+              35,
+              36,
+              37,
+              38,
+              39,
+              40
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "repo": "vyntra",
+      "id": "vy-held-rate-limit",
+      "before": {
+        "id": "vy-held-rate-limit",
+        "split": "held_out",
+        "expected": [
+          "src/lib/rate-limit.ts"
+        ],
+        "rank": 1,
+        "best": "src/lib/rate-limit.ts",
+        "top": [
+          {
+            "path": "src/lib/rate-limit.ts",
+            "name": "getClientIp",
+            "focusLine": 180,
+            "matchedLines": [
+              175,
+              180,
+              181,
+              182
+            ]
+          },
+          {
+            "path": "src/lib/rate-limit.ts",
+            "name": "checkRateLimit",
+            "focusLine": 168,
+            "matchedLines": [
+              144,
+              146,
+              150,
+              153,
+              157,
+              161,
+              168
+            ]
+          },
+          {
+            "path": "src/lib/rate-limit.ts",
+            "name": "checkLocalRateLimit",
+            "focusLine": 54,
+            "matchedLines": [
+              54,
+              56,
+              63,
+              66,
+              72,
+              77,
+              85,
+              89
+            ]
+          }
+        ]
+      },
+      "after": {
+        "id": "vy-held-rate-limit",
+        "split": "held_out",
+        "expected": [
+          "src/lib/rate-limit.ts"
+        ],
+        "rank": 1,
+        "best": "src/lib/rate-limit.ts",
+        "top": [
+          {
+            "path": "src/lib/rate-limit.ts",
+            "name": "getClientIp",
+            "focusLine": 180,
+            "matchedLines": [
+              175,
+              180,
+              181,
+              182
+            ]
+          },
+          {
+            "path": "src/lib/rate-limit.ts",
+            "name": "checkRateLimit",
+            "focusLine": 168,
+            "matchedLines": [
+              144,
+              146,
+              150,
+              153,
+              157,
+              161,
+              168
+            ]
+          },
+          {
+            "path": "src/lib/rate-limit.ts",
+            "name": "rateLimitResponse",
+            "focusLine": 198,
+            "matchedLines": [
+              190,
+              198
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "repo": "vyntra",
+      "id": "vy-held-password-rules",
+      "before": {
+        "id": "vy-held-password-rules",
+        "split": "held_out",
+        "expected": [
+          "src/lib/password-rules.ts"
+        ],
+        "rank": 1,
+        "best": "src/lib/password-rules.ts",
+        "top": [
+          {
+            "path": "src/lib/password-rules.ts",
+            "name": "passwordProblem",
+            "focusLine": 18,
+            "matchedLines": [
+              11,
+              13,
+              14,
+              15,
+              17,
+              18
+            ]
+          },
+          {
+            "path": "src/lib/media/validation.ts",
+            "name": "validateImageUpload",
+            "focusLine": 211,
+            "matchedLines": [
+              211
+            ]
+          },
+          {
+            "path": "src/components/account/profile-security-view.tsx",
+            "name": "changePassword",
+            "focusLine": 129,
+            "matchedLines": [
+              118,
+              119,
+              121,
+              122,
+              128,
+              129,
+              130,
+              131
+            ]
+          }
+        ]
+      },
+      "after": {
+        "id": "vy-held-password-rules",
+        "split": "held_out",
+        "expected": [
+          "src/lib/password-rules.ts"
+        ],
+        "rank": 1,
+        "best": "src/lib/password-rules.ts",
+        "top": [
+          {
+            "path": "src/lib/password-rules.ts",
+            "name": "passwordProblem",
+            "focusLine": 18,
+            "matchedLines": [
+              11,
+              13,
+              14,
+              15,
+              17,
+              18
+            ]
+          },
+          {
+            "path": "src/components/account/profile-security-view.tsx",
+            "name": "changePassword",
+            "focusLine": 129,
+            "matchedLines": [
+              118,
+              119,
+              121,
+              122,
+              128,
+              129,
+              130,
+              131
+            ]
+          },
+          {
+            "path": "src/lib/media/validation.ts",
+            "name": "validateImageUpload",
+            "focusLine": 211,
+            "matchedLines": [
+              211
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "repo": "vyntra",
+      "id": "vy-no-grpc",
+      "before": {
+        "id": "vy-no-grpc",
+        "split": "no_answer",
+        "expected": [],
+        "rank": null,
+        "best": null,
+        "top": [
+          {
+            "path": "src/lib/email/send.ts",
+            "name": "getSmtpTransport",
+            "focusLine": null,
+            "matchedLines": []
+          },
+          {
+            "path": "src/lib/vendor/pickup-address.ts",
+            "name": "warehouseLabel",
+            "focusLine": null,
+            "matchedLines": []
+          },
+          {
+            "path": "src/lib/storage/index.ts",
+            "name": "constructor",
+            "focusLine": null,
+            "matchedLines": []
+          }
+        ]
+      },
+      "after": {
+        "id": "vy-no-grpc",
+        "split": "no_answer",
+        "expected": [],
+        "rank": null,
+        "best": null,
+        "top": [
+          {
+            "path": "src/lib/storage/index.ts",
+            "name": "constructor",
+            "focusLine": null,
+            "matchedLines": []
+          },
+          {
+            "path": "src/lib/vendor/pickup-address.ts",
+            "name": "warehouseLabel",
+            "focusLine": null,
+            "matchedLines": []
+          },
+          {
+            "path": "src/lib/email/send.ts",
+            "name": "getSmtpTransport",
+            "focusLine": null,
+            "matchedLines": []
+          }
+        ]
+      }
+    },
+    {
+      "repo": "vyntra",
+      "id": "fresh-vy-cache-invalidate",
+      "before": {
+        "id": "fresh-vy-cache-invalidate",
+        "split": "fresh",
+        "expected": [
+          "src/lib/cache-invalidation.ts"
+        ],
+        "rank": 1,
+        "best": null,
+        "top": [
+          {
+            "path": "src/lib/cache-invalidation.ts",
+            "name": "invalidateProduct",
+            "focusLine": 14,
+            "matchedLines": [
+              7,
+              11,
+              12,
+              14,
+              18,
+              20
+            ]
+          },
+          {
+            "path": "src/lib/catalog.ts",
+            "name": "getCachedProduct",
+            "focusLine": 568,
+            "matchedLines": [
+              568,
+              570,
+              572,
+              574
+            ]
+          },
+          {
+            "path": "src/app/api/admin/products/[id]/status/route.ts",
+            "name": "PATCH",
+            "focusLine": 98,
+            "matchedLines": [
+              98,
+              99,
+              100,
+              101,
+              113,
+              124,
+              128,
+              132
+            ]
+          }
+        ]
+      },
+      "after": {
+        "id": "fresh-vy-cache-invalidate",
+        "split": "fresh",
+        "expected": [
+          "src/lib/cache-invalidation.ts"
+        ],
+        "rank": 1,
+        "best": null,
+        "top": [
+          {
+            "path": "src/lib/cache-invalidation.ts",
+            "name": "invalidateProduct",
+            "focusLine": 14,
+            "matchedLines": [
+              7,
+              11,
+              12,
+              14,
+              18,
+              20
+            ]
+          },
+          {
+            "path": "src/app/api/admin/products/[id]/status/route.ts",
+            "name": "PATCH",
+            "focusLine": 98,
+            "matchedLines": [
+              98,
+              99,
+              100,
+              101,
+              113,
+              124,
+              128,
+              132
+            ]
+          },
+          {
+            "path": "src/lib/catalog.ts",
+            "name": "getCachedProduct",
+            "focusLine": 568,
+            "matchedLines": [
+              568,
+              570,
+              572,
+              574
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "repo": "vyntra",
+      "id": "ambig-vy-theme-ml",
+      "before": {
+        "id": "ambig-vy-theme-ml",
+        "split": "misleading",
+        "expected": [],
+        "rank": null,
+        "best": null,
+        "top": [
+          {
+            "path": "src/app/checkout/page.tsx",
+            "name": "CheckoutPage",
+            "focusLine": 492,
+            "matchedLines": [
+              492
+            ]
+          },
+          {
+            "path": "src/app/admin/orders/page.tsx",
+            "name": "openRemittanceModal",
+            "focusLine": null,
+            "matchedLines": []
+          },
+          {
+            "path": "src/components/ui/safe-image.tsx",
+            "name": "Image",
+            "focusLine": null,
+            "matchedLines": []
+          }
+        ]
+      },
+      "after": {
+        "id": "ambig-vy-theme-ml",
+        "split": "misleading",
+        "expected": [],
+        "rank": null,
+        "best": null,
+        "top": [
+          {
+            "path": "src/app/checkout/page.tsx",
+            "name": "CheckoutPage",
+            "focusLine": 492,
+            "matchedLines": [
+              492
+            ]
+          },
+          {
+            "path": "src/lib/prisma.ts",
+            "name": "prismaClientSingleton",
+            "focusLine": null,
+            "matchedLines": []
+          },
+          {
+            "path": "src/components/ui/safe-image.tsx",
+            "name": "Image",
+            "focusLine": null,
+            "matchedLines": []
+          }
+        ]
+      }
+    },
+    {
+      "repo": "zustand",
+      "id": "zu-1",
+      "before": {
+        "id": "zu-1",
+        "expected": [
+          "vanilla.ts"
+        ],
+        "rank": 1,
+        "best": null,
+        "top": [
+          {
+            "path": "vanilla.ts",
+            "name": "getState",
+            "focusLine": 83,
+            "matchedLines": [
+              83
+            ]
+          },
+          {
+            "path": "middleware/subscribeWithSelector.ts",
+            "name": null,
+            "focusLine": 69,
+            "matchedLines": [
+              1,
+              13,
+              43,
+              46,
+              55,
+              57,
+              69,
+              70
+            ]
+          },
+          {
+            "path": "vanilla.ts",
+            "name": "setState",
+            "focusLine": 69,
+            "matchedLines": [
+              66,
+              69,
+              70,
+              71,
+              72,
+              73,
+              74,
+              78
+            ]
+          }
+        ]
+      },
+      "after": {
+        "id": "zu-1",
+        "expected": [
+          "vanilla.ts"
+        ],
+        "rank": 2,
+        "best": null,
+        "top": [
+          {
+            "path": "react.ts",
+            "name": "useStore",
+            "focusLine": 30,
+            "matchedLines": [
+              26,
+              27,
+              28,
+              30,
+              32,
+              33
+            ]
+          },
+          {
+            "path": "vanilla.ts",
+            "name": "subscribe",
+            "focusLine": 88,
+            "matchedLines": [
+              88
+            ]
+          },
+          {
+            "path": "middleware/devtools.ts",
+            "name": "devtoolsImpl",
+            "focusLine": 467,
+            "matchedLines": [
+              443,
+              444,
+              445,
+              458,
+              462,
+              463,
+              467,
+              468
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "repo": "zustand",
+      "id": "zu-2",
+      "before": {
+        "id": "zu-2",
+        "expected": [
+          "react.ts"
+        ],
+        "rank": 1,
+        "best": "react.ts",
+        "top": [
+          {
+            "path": "react.ts",
+            "name": "useStore",
+            "focusLine": 30,
+            "matchedLines": [
+              26,
+              28,
+              30,
+              31,
+              32,
+              33,
+              35,
+              36
+            ]
+          },
+          {
+            "path": "traditional.ts",
+            "name": "useStoreWithEqualityFn",
+            "focusLine": 36,
+            "matchedLines": [
+              31,
+              33,
+              36,
+              37,
+              38,
+              39,
+              43,
+              44
+            ]
+          },
+          {
+            "path": "react.ts",
+            "name": null,
+            "focusLine": 30,
+            "matchedLines": [
+              26,
+              30,
+              31,
+              32,
+              33,
+              35,
+              53,
+              56
+            ]
+          }
+        ]
+      },
+      "after": {
+        "id": "zu-2",
+        "expected": [
+          "react.ts"
+        ],
+        "rank": 1,
+        "best": "react.ts",
+        "top": [
+          {
+            "path": "react.ts",
+            "name": "useStore",
+            "focusLine": 30,
+            "matchedLines": [
+              26,
+              28,
+              30,
+              31,
+              32,
+              33,
+              35,
+              36
+            ]
+          },
+          {
+            "path": "traditional.ts",
+            "name": "useStoreWithEqualityFn",
+            "focusLine": 36,
+            "matchedLines": [
+              31,
+              33,
+              36,
+              37,
+              38,
+              39,
+              43,
+              44
+            ]
+          },
+          {
+            "path": "traditional.ts",
+            "name": null,
+            "focusLine": 36,
+            "matchedLines": [
+              36,
+              37,
+              38,
+              39,
+              72,
+              73,
+              74,
+              75
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "repo": "zustand",
+      "id": "fzu-1",
+      "before": {
+        "id": "fzu-1",
+        "expected": [
+          "middleware/redux.ts"
+        ],
+        "rank": 1,
+        "best": "middleware/redux.ts",
+        "top": [
+          {
+            "path": "middleware/redux.ts",
+            "name": "reduxImpl",
+            "focusLine": 44,
+            "matchedLines": [
+              39,
+              42,
+              43,
+              44,
+              46,
+              48
+            ]
+          },
+          {
+            "path": "middleware/redux.ts",
+            "name": null,
+            "focusLine": 39,
+            "matchedLines": [
+              14,
+              39,
+              40,
+              41,
+              42,
+              44,
+              48,
+              50
+            ]
+          },
+          {
+            "path": "middleware/devtools.ts",
+            "name": "devtoolsImpl",
+            "focusLine": 322,
+            "matchedLines": [
+              322,
+              323,
+              324,
+              331,
+              332,
+              361,
+              362,
+              397
+            ]
+          }
+        ]
+      },
+      "after": {
+        "id": "fzu-1",
+        "expected": [
+          "middleware/redux.ts"
+        ],
+        "rank": 1,
+        "best": "middleware/redux.ts",
+        "top": [
+          {
+            "path": "middleware/redux.ts",
+            "name": "reduxImpl",
+            "focusLine": 44,
+            "matchedLines": [
+              39,
+              42,
+              43,
+              44,
+              46,
+              48
+            ]
+          },
+          {
+            "path": "middleware/redux.ts",
+            "name": null,
+            "focusLine": 39,
+            "matchedLines": [
+              14,
+              39,
+              40,
+              41,
+              42,
+              44,
+              48,
+              50
+            ]
+          },
+          {
+            "path": "middleware/devtools.ts",
+            "name": "devtoolsImpl",
+            "focusLine": 270,
+            "matchedLines": [
+              270,
+              271,
+              272,
+              273,
+              322,
+              323,
+              324,
+              325
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "repo": "ky",
+      "id": "ky-3",
+      "before": {
+        "id": "ky-3",
+        "expected": [
+          "utils/delay.ts"
+        ],
+        "rank": 1,
+        "best": null,
+        "top": [
+          {
+            "path": "utils/delay.ts",
+            "name": "abortHandler",
+            "focusLine": 19,
+            "matchedLines": [
+              19,
+              21
+            ]
+          },
+          {
+            "path": "utils/delay.ts",
+            "name": "delay",
+            "focusLine": 15,
+            "matchedLines": [
+              9,
+              11,
+              14,
+              15,
+              16,
+              19,
+              24,
+              25
+            ]
+          },
+          {
+            "path": "core/Ky.ts",
+            "name": "#raceWithTimeout",
+            "focusLine": 944,
+            "matchedLines": [
+              944,
+              945,
+              948,
+              955,
+              958,
+              971,
+              977,
+              981
+            ]
+          }
+        ]
+      },
+      "after": {
+        "id": "ky-3",
+        "expected": [
+          "utils/delay.ts"
+        ],
+        "rank": 1,
+        "best": null,
+        "top": [
+          {
+            "path": "utils/delay.ts",
+            "name": "abortHandler",
+            "focusLine": 19,
+            "matchedLines": [
+              19,
+              21
+            ]
+          },
+          {
+            "path": "utils/delay.ts",
+            "name": "delay",
+            "focusLine": 15,
+            "matchedLines": [
+              9,
+              11,
+              14,
+              15,
+              16,
+              19,
+              24,
+              25
+            ]
+          },
+          {
+            "path": "core/Ky.ts",
+            "name": "raceWithTimeout",
+            "focusLine": 72,
+            "matchedLines": [
+              70,
+              72,
+              74,
+              76,
+              77,
+              78,
+              89,
+              91
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "repo": "ky",
+      "id": "ky-4",
+      "before": {
+        "id": "ky-4",
+        "expected": [
+          "utils/is-network-error.ts"
+        ],
+        "rank": 1,
+        "best": "utils/is-network-error.ts",
+        "top": [
+          {
+            "path": "utils/is-network-error.ts",
+            "name": "isRawNetworkError",
+            "focusLine": 15,
+            "matchedLines": [
+              15,
+              17,
+              18,
+              19,
+              20,
+              25,
+              35,
+              45
+            ]
+          },
+          {
+            "path": "core/Ky.ts",
+            "name": "#raceBodyRead",
+            "focusLine": 919,
+            "matchedLines": [
+              904,
+              905,
+              911,
+              913,
+              919,
+              920,
+              928,
+              936
+            ]
+          },
+          {
+            "path": "utils/type-guards.ts",
+            "name": "isNetworkError",
+            "focusLine": 82,
+            "matchedLines": [
+              81,
+              82
+            ]
+          }
+        ]
+      },
+      "after": {
+        "id": "ky-4",
+        "expected": [
+          "utils/is-network-error.ts"
+        ],
+        "rank": 1,
+        "best": "utils/is-network-error.ts",
+        "top": [
+          {
+            "path": "utils/is-network-error.ts",
+            "name": "isRawNetworkError",
+            "focusLine": 15,
+            "matchedLines": [
+              15,
+              17,
+              18,
+              19,
+              20,
+              25,
+              35,
+              45
+            ]
+          },
+          {
+            "path": "utils/type-guards.ts",
+            "name": "isNetworkError",
+            "focusLine": 82,
+            "matchedLines": [
+              81,
+              82
+            ]
+          },
+          {
+            "path": "utils/type-guards.ts",
+            "name": "isHTTPError",
+            "focusLine": 60,
+            "matchedLines": [
+              59,
+              60
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "repo": "itty-router",
+      "id": "it-2",
+      "before": {
+        "id": "it-2",
+        "expected": [
+          "Router.ts"
+        ],
+        "rank": 1,
+        "best": "Router.ts",
+        "top": [
+          {
+            "path": "Router.ts",
+            "name": "Router",
+            "focusLine": 53,
+            "matchedLines": [
+              13,
+              19,
+              22,
+              31,
+              40,
+              52,
+              53,
+              55
+            ]
+          },
+          {
+            "path": "IttyRouter.ts",
+            "name": "IttyRouter",
+            "focusLine": 50,
+            "matchedLines": [
+              13,
+              20,
+              23,
+              32,
+              41,
+              49,
+              50,
+              52
+            ]
+          },
+          {
+            "path": "IttyRouter.ts",
+            "name": "fetch",
+            "focusLine": 50,
+            "matchedLines": [
+              40,
+              41,
+              45,
+              46,
+              49,
+              50,
+              51,
+              52
+            ]
+          }
+        ]
+      },
+      "after": {
+        "id": "it-2",
+        "expected": [
+          "Router.ts"
+        ],
+        "rank": 2,
+        "best": null,
+        "top": [
+          {
+            "path": "IttyRouter.ts",
+            "name": "IttyRouter",
+            "focusLine": 50,
+            "matchedLines": [
+              13,
+              20,
+              23,
+              32,
+              41,
+              49,
+              50,
+              52
+            ]
+          },
+          {
+            "path": "Router.ts",
+            "name": "Router",
+            "focusLine": 53,
+            "matchedLines": [
+              13,
+              19,
+              22,
+              31,
+              40,
+              52,
+              53,
+              55
+            ]
+          },
+          {
+            "path": "IttyRouter.ts",
+            "name": "fetch",
+            "focusLine": 50,
+            "matchedLines": [
+              40,
+              41,
+              45,
+              46,
+              49,
+              50,
+              51,
+              52
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "repo": "itty-router",
+      "id": "it-no",
+      "before": {
+        "id": "it-no",
+        "expected": [],
+        "rank": null,
+        "best": null,
+        "top": [
+          {
+            "path": "types/ErrorHandler.ts",
+            "name": null,
+            "focusLine": null,
+            "matchedLines": []
+          },
+          {
+            "path": "withContent.spec.ts",
+            "name": null,
+            "focusLine": 53,
+            "matchedLines": [
+              53
+            ]
+          },
+          {
+            "path": "types/RouterOptions.ts",
+            "name": null,
+            "focusLine": null,
+            "matchedLines": []
+          }
+        ]
+      },
+      "after": {
+        "id": "it-no",
+        "expected": [],
+        "rank": null,
+        "best": null,
+        "top": [
+          {
+            "path": "types.ts",
+            "name": null,
+            "focusLine": null,
+            "matchedLines": []
+          },
+          {
+            "path": "withContent.spec.ts",
+            "name": null,
+            "focusLine": 53,
+            "matchedLines": [
+              53
+            ]
+          },
+          {
+            "path": "types/RouterOptions.ts",
+            "name": null,
+            "focusLine": null,
+            "matchedLines": []
+          }
+        ]
+      }
+    },
+    {
+      "repo": "nanoid",
+      "id": "na-3",
+      "before": {
+        "id": "na-3",
+        "expected": [
+          "bin/nanoid.js"
+        ],
+        "rank": 1,
+        "best": "bin/nanoid.js",
+        "top": [
+          {
+            "path": "bin/nanoid.js",
+            "name": null,
+            "focusLine": 37,
+            "matchedLines": [
+              19,
+              28,
+              29,
+              37,
+              42,
+              45,
+              46,
+              63
+            ]
+          },
+          {
+            "path": "index.js",
+            "name": "customAlphabet",
+            "focusLine": 113,
+            "matchedLines": [
+              93,
+              99,
+              101,
+              102,
+              105,
+              113,
+              130,
+              170
+            ]
+          },
+          {
+            "path": "url-alphabet/index.js",
+            "name": null,
+            "focusLine": 7,
+            "matchedLines": [
+              7,
+              8
+            ]
+          }
+        ]
+      },
+      "after": {
+        "id": "na-3",
+        "expected": [
+          "bin/nanoid.js"
+        ],
+        "rank": 1,
+        "best": "bin/nanoid.js",
+        "top": [
+          {
+            "path": "bin/nanoid.js",
+            "name": null,
+            "focusLine": 37,
+            "matchedLines": [
+              19,
+              28,
+              29,
+              37,
+              42,
+              45,
+              46,
+              63
+            ]
+          },
+          {
+            "path": "index.js",
+            "name": "customAlphabet",
+            "focusLine": 113,
+            "matchedLines": [
+              93,
+              99,
+              101,
+              102,
+              105,
+              113,
+              130,
+              170
+            ]
+          },
+          {
+            "path": "index.browser.js",
+            "name": "nanoid",
+            "focusLine": 84,
+            "matchedLines": [
+              75,
+              80,
+              81,
+              84
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "repo": "nanoid",
+      "id": "na-4",
+      "before": {
+        "id": "na-4",
+        "expected": [
+          "non-secure/index.js"
+        ],
+        "rank": 1,
+        "best": "non-secure/index.js",
+        "top": [
+          {
+            "path": "non-secure/index.js",
+            "name": "nanoid",
+            "focusLine": 26,
+            "matchedLines": [
+              26
+            ]
+          },
+          {
+            "path": "test/benchmark.js",
+            "name": null,
+            "focusLine": 57,
+            "matchedLines": [
+              8,
+              17,
+              39,
+              57,
+              66,
+              67,
+              74,
+              89
+            ]
+          },
+          {
+            "path": "non-secure/index.js",
+            "name": "customAlphabet",
+            "focusLine": 13,
+            "matchedLines": [
+              13
+            ]
+          }
+        ]
+      },
+      "after": {
+        "id": "na-4",
+        "expected": [
+          "non-secure/index.js"
+        ],
+        "rank": 1,
+        "best": "non-secure/index.js",
+        "top": [
+          {
+            "path": "non-secure/index.js",
+            "name": "nanoid",
+            "focusLine": 26,
+            "matchedLines": [
+              26
+            ]
+          },
+          {
+            "path": "non-secure/index.js",
+            "name": "customAlphabet",
+            "focusLine": 13,
+            "matchedLines": [
+              13
+            ]
+          },
+          {
+            "path": "test/benchmark.js",
+            "name": null,
+            "focusLine": 57,
+            "matchedLines": [
+              8,
+              17,
+              39,
+              57,
+              66,
+              67,
+              74,
+              89
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "repo": "nanoid",
+      "id": "na-no",
+      "before": {
+        "id": "na-no",
+        "expected": [],
+        "rank": null,
+        "best": null,
+        "top": [
+          {
+            "path": "oxlint.config.ts",
+            "name": null,
+            "focusLine": null,
+            "matchedLines": []
+          },
+          {
+            "path": "test/demo/index.js",
+            "name": "printDistr",
+            "focusLine": null,
+            "matchedLines": []
+          },
+          {
+            "path": "oxfmt.config.ts",
+            "name": null,
+            "focusLine": null,
+            "matchedLines": []
+          }
+        ]
+      },
+      "after": {
+        "id": "na-no",
+        "expected": [],
+        "rank": null,
+        "best": null,
+        "top": [
+          {
+            "path": "oxlint.config.ts",
+            "name": null,
+            "focusLine": null,
+            "matchedLines": []
+          },
+          {
+            "path": "test/demo/index.js",
+            "name": "printDistr",
+            "focusLine": null,
+            "matchedLines": []
+          },
+          {
+            "path": "test/demo/index.js",
+            "name": "run",
+            "focusLine": null,
+            "matchedLines": []
+          }
+        ]
+      }
+    },
+    {
+      "repo": "nanoid",
+      "id": "fna-1",
+      "before": {
+        "id": "fna-1",
+        "expected": [
+          "bin/nanoid.js"
+        ],
+        "rank": 1,
+        "best": "bin/nanoid.js",
+        "top": [
+          {
+            "path": "bin/nanoid.js",
+            "name": null,
+            "focusLine": 19,
+            "matchedLines": [
+              8,
+              17,
+              18,
+              19,
+              24,
+              30,
+              64,
+              66
+            ]
+          },
+          {
+            "path": "bin/nanoid.js",
+            "name": "print",
+            "focusLine": 8,
+            "matchedLines": [
+              8
+            ]
+          },
+          {
+            "path": "url-alphabet/index.js",
+            "name": null,
+            "focusLine": null,
+            "matchedLines": []
+          }
+        ]
+      },
+      "after": {
+        "id": "fna-1",
+        "expected": [
+          "bin/nanoid.js"
+        ],
+        "rank": 1,
+        "best": "bin/nanoid.js",
+        "top": [
+          {
+            "path": "bin/nanoid.js",
+            "name": null,
+            "focusLine": 19,
+            "matchedLines": [
+              8,
+              17,
+              18,
+              19,
+              24,
+              30,
+              64,
+              66
+            ]
+          },
+          {
+            "path": "bin/nanoid.js",
+            "name": "print",
+            "focusLine": 8,
+            "matchedLines": [
+              8
+            ]
+          },
+          {
+            "path": "test/bin.test.js",
+            "name": null,
+            "focusLine": 90,
+            "matchedLines": [
+              12,
+              13,
+              89,
+              90
+            ]
+          }
+        ]
+      }
+    }
+  ],
+  "timing": {
+    "importtrail": {
+      "beforeMs": 47990.80000001192,
+      "afterMs": 23224.30000001192,
+      "speedup": 2.066404584852387
+    },
+    "vyntra": {
+      "beforeMs": 420452.09999996424,
+      "afterMs": 182910.89999997616,
+      "speedup": 2.2986716483272405
+    },
+    "zustand": {
+      "beforeMs": 14857.099999964237,
+      "afterMs": 7544.900000035763,
+      "speedup": 1.9691579742466851
+    },
+    "ky": {
+      "beforeMs": 30391.799999952316,
+      "afterMs": 18083,
+      "speedup": 1.6806835149008637
+    },
+    "marked": {
+      "beforeMs": 47965.19999998808,
+      "afterMs": 22267,
+      "speedup": 2.1540935015937523
+    },
+    "itty-router": {
+      "beforeMs": 14989.5,
+      "afterMs": 6776.199999988079,
+      "speedup": 2.2120805171078732
+    },
+    "nanoid": {
+      "beforeMs": 7191,
+      "afterMs": 4947.800000011921,
+      "speedup": 1.453373216375495
+    }
+  }
+}

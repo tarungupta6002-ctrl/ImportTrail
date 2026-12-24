@@ -38,6 +38,7 @@ export default defineConfig({
   },
   server: {
     host: '127.0.0.1',
+    headers: { 'Cross-Origin-Opener-Policy': 'same-origin', 'Cross-Origin-Embedder-Policy': 'credentialless' },
     proxy: { '/api': 'http://127.0.0.1:8000' },
   },
   test: {

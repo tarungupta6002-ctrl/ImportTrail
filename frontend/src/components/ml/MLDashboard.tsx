@@ -90,6 +90,10 @@ export function MLDashboard({
   const [browserState, setBrowserState] = useState<'idle' | 'downloading' | 'indexing' | 'ready' | 'error'>('idle');
   const [browserProgress, setBrowserProgress] = useState<number | null>(null);
   const [browserFile, setBrowserFile] = useState('');
+  const [persistentEmbeddings, setPersistentEmbeddings] = useState(false);
+  const [browserBackend, setBrowserBackend] = useState('');
+  const [backendPreference, setBackendPreference] = useState<'wasm' | 'webgpu'>('wasm');
+  const [cacheNotice, setCacheNotice] = useState<string | null>(null);
   const [browserEmbeddedCount, setBrowserEmbeddedCount] = useState(0);
   const [browserTotalAvailable, setBrowserTotalAvailable] = useState(0);
   const [browserDirsCovered, setBrowserDirsCovered] = useState(0);
@@ -168,9 +172,7 @@ export function MLDashboard({
     resetBrowserResults();
     browserOpVersion.current += 1;
     if (engineRef.current) {
-      const old = engineRef.current;
-      engineRef.current = null;
-      void old.unload();
+      void engineRef.current.invalidate().catch(() => {});
     }
     setBrowserState('idle');
   }, [sharedLexicalVersion, usesSharedLexical]);
@@ -220,8 +222,10 @@ export function MLDashboard({
       if (!usesSharedLexical && lVersion === lexVersion.current) setLocalLexStatus(next);
       setSimilar(null);
       setClusters(null);
+      browserOpVersion.current += 1;
+      await engineRef.current?.invalidate();
       resetBrowserResults();
-      setBrowserState((prev) => (prev === 'ready' ? 'idle' : prev));
+      setBrowserState('idle');
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Keyword indexing failed.');
     } finally {
@@ -250,14 +254,15 @@ export function MLDashboard({
       setBrowserState('downloading');
       setBrowserProgress(0);
       setBrowserFile('Initializing model…');
-      await engine.loadModel((progress) => {
+      const modelInfo = await engine.loadModel((progress) => {
         if (opVersion !== browserOpVersion.current) return;
         if (progress.file) setBrowserFile(progress.file);
         if (typeof progress.progress === 'number') {
           setBrowserProgress(Math.max(0, Math.min(100, Math.round(progress.progress))));
         }
-      });
+      }, backendPreference);
       if (opVersion !== browserOpVersion.current) return;
+      setBrowserBackend(String(modelInfo?.backend ?? 'wasm'));
       setBrowserState('indexing');
       setBrowserFile('Fetching directory-stratified code chunks…');
       setBrowserProgress(0);
@@ -277,9 +282,18 @@ export function MLDashboard({
         chunkPayload.chunks,
         (idx) => {
           if (opVersion !== browserOpVersion.current) return;
-          setBrowserFile(`Embedding batch ${idx.done} / ${idx.total} chunks in browser…`);
+          const eta = idx.etaMs == null
+            ? 'Estimating…'
+            : idx.etaMs <= 0
+            ? 'Finishing…'
+            : `about ${Math.ceil(idx.etaMs / 1000)}s left`;
+          setBrowserFile(`${idx.done} / ${idx.total} chunks · ${idx.reused ?? 0} reused · ${eta}`);
+          setBrowserBackend(idx.backend ?? 'wasm');
+          setCacheNotice(idx.cacheWarning ?? null);
           setBrowserProgress(Math.round((idx.done / Math.max(1, idx.total)) * 100));
         },
+        undefined,
+        persistentEmbeddings,
       );
       if (opVersion !== browserOpVersion.current) return;
       setBrowserEmbeddedCount(embedded);
@@ -290,6 +304,23 @@ export function MLDashboard({
       if (opVersion !== browserOpVersion.current) return;
       setBrowserState('error');
       setBrowserError(cause instanceof Error ? cause.message : 'Browser semantic model failed to load.');
+    }
+  }
+
+  async function clearBrowserCache() {
+    browserOpVersion.current += 1;
+    setBrowserState('idle');
+    resetBrowserResults();
+    const existing = engineRef.current;
+    const target = existing ?? new BrowserSemanticEngine();
+    try {
+      await target.clear();
+      setCacheNotice('Saved embeddings cleared. Browser model downloads stay managed in your site settings.');
+    } catch {
+      setCacheNotice('Could not clear saved embeddings. Clear this site’s storage in browser settings.');
+    } finally {
+      // Never leave a temporary worker running when the user only cleared saved embeddings.
+      if (!existing) await target.unload();
     }
   }
 
@@ -549,12 +580,42 @@ export function MLDashboard({
       <div className="ml-browser-model" role="region" aria-label="Browser semantic search">
         <p className="ml-notice">
           <strong><abbr className="ml-tip" title="Combines SQLite FTS5/BM25 keyword retrieval with browser-local MiniLM embeddings via Reciprocal Rank Fusion.">Hybrid search</abbr></strong>
-          {' '}uses <code>{BROWSER_MODEL_ID}</code> ({BROWSER_MODEL_REVISION}, {BROWSER_MODEL_ESTIMATED_MB} download) inside a Web Worker.
-          {' '}Source code and embeddings stay in browser memory only — nothing is sent to an external embedding provider.
+          {' '}runs a small search model ({BROWSER_MODEL_ESTIMATED_MB} one-time download) privately inside your browser.
+          {' '}Your code is never sent to an external embedding service.
+          {' '}<code>{BROWSER_MODEL_ID}</code> · {BROWSER_MODEL_REVISION}
           {lexStatus && lexStatus.chunk_count > 300 && (
-            <> Large repository: CPU browser embedding may take 1–6 minutes (keyword search stays usable below while embedding runs).</>
+            <> Large repos take ~1–3 minutes on multi-thread desktop browsers (keyword search remains available while it runs).</>
           )}
         </p>
+        <div className="ml-browser-options">
+          <label className="ml-browser-field">
+            <span>Search engine</span>
+            <select className="input ml-browser-select" aria-label="Embedding backend" value={backendPreference}
+              disabled={browserState === 'downloading' || browserState === 'indexing'}
+              onChange={event => {
+                browserOpVersion.current += 1;
+                void engineRef.current?.cancel();
+                engineRef.current = null;
+                resetBrowserResults();
+                setBrowserState('idle');
+                setBackendPreference(event.target.value as 'wasm' | 'webgpu');
+              }}>
+              <option value="wasm">CPU · WASM (recommended)</option>
+              <option value="webgpu">GPU · WebGPU (experimental)</option>
+            </select>
+          </label>
+          <button type="button" className="button button-secondary ml-clear-cache-btn"
+            disabled={browserState === 'downloading' || browserState === 'indexing'}
+            onClick={() => void clearBrowserCache()}>Clear saved embeddings</button>
+        </div>
+        <label className="ml-checkbox-row">
+          <input type="checkbox" checked={persistentEmbeddings}
+            disabled={browserState === 'downloading' || browserState === 'indexing'}
+            onChange={event => setPersistentEmbeddings(event.target.checked)} />
+          <span>Save embeddings on this device for faster reloads (off by default; unchecking keeps existing saved data until cleared).</span>
+        </label>
+        {cacheNotice && <p className="ml-notice" role="status">{cacheNotice}</p>}
+        {browserBackend && <p className="ml-result-meta ml-backend-meta">Active engine: {browserBackend.toUpperCase()}</p>}
         <div className="ml-model-bar">
           {browserState !== 'ready' ? (
             <>
@@ -578,6 +639,9 @@ export function MLDashboard({
                 Ready · {browserEmbeddedCount} / {browserTotalAvailable || browserEmbeddedCount} eligible chunks
                 {browserDirsTotal > 0 ? ` (${browserDirsCovered}/${browserDirsTotal} dirs)` : ''} in browser memory
               </span>
+              <button type="button" className="button button-secondary" onClick={() => void loadAndEmbedInBrowser()}>
+                Refresh embeddings
+              </button>
               <button type="button" className="button button-secondary" onClick={() => void unloadBrowserModel()}>
                 Unload model
               </button>

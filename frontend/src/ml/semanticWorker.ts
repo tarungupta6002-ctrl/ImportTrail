@@ -1,204 +1,200 @@
-/** Web Worker running batched quantized browser-side embeddings via Transformers.js. */
+/** Browser-local MiniLM inference. Only public model assets leave this worker. */
 import type { MLChunk } from '../api/types';
+import type { Tensor } from '@huggingface/transformers';
+import type * as TransformersRuntime from '@huggingface/transformers';
+import { chunkInput, inputDigest, takeBatch, validVector, type PreparedInput } from './embeddingPlan';
+import { clearVectorCache, readVectorCache, writeVectorCache } from './vectorCache';
 
 export const BROWSER_MODEL_ID = 'Xenova/all-MiniLM-L6-v2';
 export const BROWSER_MODEL_COMMIT = '751bff37182d3f1213fa05d7196b954e230abad9';
 export const BROWSER_MODEL_DTYPE = 'q8';
-const BATCH_SIZE = 4;
-
-type ProgressPayload = {
-  status?: string;
-  file?: string;
-  progress?: number;
-  loaded?: number;
-  total?: number;
+const ETA_MIN_EMBEDDED = 12;
+const ETA_MIN_ELAPSED_MS = 2500;
+type Backend = 'wasm' | 'webgpu';
+type FeatureExtractor = ((input: string | string[], options: { pooling: 'mean'; normalize: boolean }) => Promise<Tensor>) & {
+  dispose: () => Promise<void>;
 };
-
-type FeatureExtractor = (
-  input: string | string[],
-  options?: { pooling?: 'mean'; normalize?: boolean },
-) => Promise<{ data: Float32Array; dims: number[] }>;
-
-type WorkerRequest =
-  | { id: number; type: 'load' }
-  | { id: number; type: 'index'; root: string; chunks: MLChunk[] }
-  | { id: number; type: 'search'; root: string; query: string; limit: number }
-  | { id: number; type: 'cancel' }
-  | { id: number; type: 'clear' }
-  | { id: number; type: 'unload' };
-
+type Request = { id: number } & (
+  | { type: 'load'; backend?: 'auto' | Backend | 'webgpu-fp32' }
+  | { type: 'index'; root: string; chunks: MLChunk[]; persistent?: boolean }
+  | { type: 'search'; root: string; query: string; limit: number }
+  | { type: 'cancel' | 'clear' | 'invalidate' | 'unload' }
+);
 let extractor: FeatureExtractor | null = null;
+let runtime: typeof TransformersRuntime;
+let backend: Backend = 'wasm';
+let dtype: 'q8' | 'fp16' | 'fp32' = 'q8';
+let fallbackReason: string | null = null;
 let indexedRoot: string | null = null;
 let indexedChunks: MLChunk[] = [];
 let indexedVectors: Float32Array[] = [];
-let activeCancelToken = 0;
+let cacheIdentity = '';
+let vectors = new Map<string, Float32Array>();
+const queryVectors = new Map<string, Float32Array>();
+let epoch = 0;
+let queue: Promise<void> = Promise.resolve();
+const post = (id: number, data: Record<string, unknown>) => self.postMessage({ id, ...data });
+const yieldWorker = () => new Promise<void>(resolve => setTimeout(resolve, 0));
+function check(token: number) { if (token !== epoch) throw new Error('Browser indexing cancelled.'); }
 
-function cosine(left: Float32Array, right: Float32Array): number {
-  let dot = 0;
-  let ln = 0;
-  let rn = 0;
-  const len = Math.min(left.length, right.length);
-  for (let i = 0; i < len; i += 1) {
-    dot += left[i] * right[i];
-    ln += left[i] * left[i];
-    rn += right[i] * right[i];
-  }
-  const denom = Math.sqrt(ln) * Math.sqrt(rn);
-  return denom > 0 ? dot / denom : 0;
-}
-
-function toVector(tensor: { data: Float32Array; dims: number[] }): Float32Array {
-  return Float32Array.from(tensor.data);
-}
-
-function splitBatch(tensor: { data: Float32Array; dims: number[] }, count: number): Float32Array[] {
-  if (count === 1) return [Float32Array.from(tensor.data)];
-  const dim = tensor.dims.length >= 2 ? tensor.dims[tensor.dims.length - 1] : Math.floor(tensor.data.length / count);
-  const vectors: Float32Array[] = [];
-  for (let i = 0; i < count; i += 1) {
-    vectors.push(Float32Array.from(tensor.data.subarray(i * dim, (i + 1) * dim)));
-  }
-  return vectors;
-}
-
-function chunkInput(chunk: MLChunk): string {
-  const symbol = chunk.name ? `${chunk.kind} ${chunk.name}` : chunk.kind;
-  // all-MiniLM-L6-v2 truncates at 256 tokens (~900 chars); avoid wasting WASM CPU past that limit.
-  return `${chunk.path}\n${symbol}\n${chunk.text.slice(0, 900)}`;
-}
-
-async function ensureModel(requestId: number): Promise<FeatureExtractor> {
+async function ensureModel(id: number, preferred: 'auto' | Backend | 'webgpu-fp32' = 'wasm') {
   if (extractor) return extractor;
-  const transformers = await import('@huggingface/transformers');
-  // Never probe local filesystem paths inside the browser bundle.
-  transformers.env.allowLocalModels = false;
-  const created = await transformers.pipeline('feature-extraction', BROWSER_MODEL_ID, {
-    revision: BROWSER_MODEL_COMMIT,
-    dtype: BROWSER_MODEL_DTYPE,
-    progress_callback: (info: ProgressPayload) => {
-      self.postMessage({
-        id: requestId,
-        type: 'progress',
-        status: info.status ?? 'loading',
-        file: info.file ?? '',
-        progress: typeof info.progress === 'number' ? info.progress : null,
-        loaded: typeof info.loaded === 'number' ? info.loaded : null,
-        total: typeof info.total === 'number' ? info.total : null,
-      });
-    },
-  });
-  extractor = created as unknown as FeatureExtractor;
+  runtime = await import('@huggingface/transformers');
+  runtime.env.allowLocalModels = false;
+  const wasm = runtime.env.backends.onnx.wasm;
+  if (wasm) wasm.numThreads = self.crossOriginIsolated ? Math.min(4, navigator.hardwareConcurrency || 1) : 1;
+  const create = async (device: Backend, precision: 'q8' | 'fp16' | 'fp32') => {
+    const model = await runtime.pipeline('feature-extraction', BROWSER_MODEL_ID, {
+      revision: BROWSER_MODEL_COMMIT, dtype: precision, device,
+      progress_callback: info => post(id, { type: 'progress', ...info }),
+    }) as unknown as FeatureExtractor;
+    try {
+      // Capability presence alone does not prove the pinned graph can execute.
+      const warm = await model('warmup', { pooling: 'mean', normalize: true });
+      warm.dispose();
+      return model;
+    } catch (error) { await model.dispose(); throw error; }
+  };
+  if (preferred !== 'wasm' && 'gpu' in navigator) {
+    try { dtype = preferred === 'webgpu-fp32' ? 'fp32' : 'fp16'; extractor = await create('webgpu', dtype); backend = 'webgpu'; }
+    catch (error) { fallbackReason = `WebGPU unavailable for this model: ${error instanceof Error ? error.message : String(error)}`; }
+  }
+  if (!extractor) { extractor = await create('wasm', 'q8'); backend = 'wasm'; dtype = 'q8'; }
   return extractor;
 }
 
-self.onmessage = async (event: MessageEvent<WorkerRequest>) => {
-  const message = event.data;
+async function infer(model: FeatureExtractor, batch: PreparedInput[]): Promise<Float32Array[]> {
+  const inputs = batch.map(item => item.input);
+  const output = await model(inputs.length === 1 ? inputs[0] : inputs, { pooling: 'mean', normalize: true });
   try {
-    if (message.type === 'cancel') {
-      activeCancelToken += 1;
-      self.postMessage({ id: message.id, type: 'cancelled' });
-      return;
+    const data = output.data as Float32Array;
+    return batch.map((_, index) => Float32Array.from(data.subarray(index * 384, (index + 1) * 384)));
+  } finally { output.dispose(); }
+}
+
+function cosine(a: Float32Array, b: Float32Array) {
+  let dot = 0, aa = 0, bb = 0;
+  for (let i = 0; i < a.length; i++) { dot += a[i] * b[i]; aa += a[i] ** 2; bb += b[i] ** 2; }
+  return aa && bb ? dot / (Math.sqrt(aa) * Math.sqrt(bb)) : 0;
+}
+
+function estimateEtaMs(remainingUnique: number, embeddedUnique: number, elapsedMs: number): number | null {
+  if (remainingUnique <= 0) return 0;
+  // Wait for enough completed batches so fixed warmup overhead doesn't produce wild ETA spikes.
+  if (embeddedUnique < ETA_MIN_EMBEDDED || elapsedMs < ETA_MIN_ELAPSED_MS) return null;
+  return Math.round((elapsedMs / embeddedUnique) * remainingUnique);
+}
+
+async function handle(message: Request, token: number): Promise<void> {
+  const { id } = message;
+  if (message.type === 'load') {
+    await ensureModel(id, message.backend);
+    post(id, { type: 'ready', model: BROWSER_MODEL_ID, dtype, backend, fallbackReason });
+  } else if (message.type === 'index') {
+    check(token);
+    const model = await ensureModel(id);
+    check(token);
+    const started = performance.now();
+    const identity = await inputDigest(`${message.root}\n${BROWSER_MODEL_ID}\n${BROWSER_MODEL_COMMIT}\n${dtype}\n${backend}\ninput-v1`);
+    if (identity !== cacheIdentity) { vectors.clear(); cacheIdentity = identity; }
+    let cacheWarning: string | null = null;
+    if (message.persistent) {
+      try {
+        const snapshot = await readVectorCache(identity);
+        for (const [key, value] of snapshot?.entries.slice(-4096) ?? []) if (validVector(value)) vectors.set(key, value);
+      } catch { cacheWarning = 'Persistent cache unavailable; using browser memory only.'; }
     }
-    if (message.type === 'load') {
-      await ensureModel(message.id);
-      self.postMessage({ id: message.id, type: 'ready', model: BROWSER_MODEL_ID, dtype: BROWSER_MODEL_DTYPE });
-      return;
+    check(token);
+    const result: Float32Array[] = new Array(message.chunks.length);
+    const pending = new Map<string, PreparedInput>();
+    const retained = new Map<string, Float32Array>();
+    let done = 0, reused = 0, embedded = 0;
+    for (let i = 0; i < message.chunks.length; i++) {
+      const input = chunkInput(message.chunks[i]);
+      const key = await inputDigest(input);
+      check(token);
+      const cached = vectors.get(key);
+      if (cached) { result[i] = cached; retained.set(key, cached); done++; reused++; }
+      else if (pending.has(key)) pending.get(key)!.indices.push(i);
+      else pending.set(key, { key, indices: [i], input, estimatedTokens: Math.max(1, Math.ceil(input.length / 4)) });
+      if (i % 32 === 0) await yieldWorker();
     }
-    if (message.type === 'clear') {
-      activeCancelToken += 1;
-      indexedRoot = null;
-      indexedChunks = [];
-      indexedVectors = [];
-      self.postMessage({ id: message.id, type: 'cleared' });
-      return;
-    }
-    if (message.type === 'unload') {
-      activeCancelToken += 1;
-      indexedRoot = null;
-      indexedChunks = [];
-      indexedVectors = [];
-      const old = extractor as (FeatureExtractor & { dispose?: () => Promise<void> }) | null;
-      extractor = null;
-      if (old && typeof old.dispose === 'function') {
-        await old.dispose();
-      }
-      self.postMessage({ id: message.id, type: 'unloaded' });
-      return;
-    }
-    if (message.type === 'index') {
-      const token = activeCancelToken;
-      const model = await ensureModel(message.id);
-      if (token !== activeCancelToken) {
-        self.postMessage({ id: message.id, type: 'error', message: 'Browser indexing cancelled.' });
-        return;
-      }
-      const chunks = message.chunks;
-      // Sort by input length before batching so short chunks are never padded to 256 tokens.
-      const order = chunks
-        .map((chunk, origIdx) => ({ origIdx, input: chunkInput(chunk) }))
-        .sort((a, b) => a.input.length - b.input.length);
-      const vectors: Float32Array[] = new Array(chunks.length);
-      let done = 0;
-      for (let start = 0; start < order.length; start += BATCH_SIZE) {
-        if (token !== activeCancelToken) {
-          self.postMessage({ id: message.id, type: 'error', message: 'Browser indexing cancelled.' });
-          return;
-        }
-        const batch = order.slice(start, start + BATCH_SIZE);
-        const inputs = batch.map((item) => item.input);
-        const output = await model(inputs.length === 1 ? inputs[0] : inputs, { pooling: 'mean', normalize: true });
-        const batchVectors = splitBatch(output, inputs.length);
-        for (let j = 0; j < batch.length; j += 1) {
-          vectors[batch[j].origIdx] = batchVectors[j];
-        }
-        done = Math.min(order.length, start + batch.length);
-        self.postMessage({
-          id: message.id,
-          type: 'index_progress',
-          done,
-          total: chunks.length,
-        });
-      }
-      if (token !== activeCancelToken) {
-        self.postMessage({ id: message.id, type: 'error', message: 'Browser indexing cancelled.' });
-        return;
-      }
-      indexedRoot = message.root;
-      indexedChunks = chunks;
-      indexedVectors = vectors;
-      self.postMessage({
-        id: message.id,
-        type: 'indexed',
-        root: message.root,
-        count: chunks.length,
-      });
-      return;
-    }
-    if (message.type === 'search') {
-      if (!extractor) {
-        throw new Error('Browser semantic model is not loaded yet.');
-      }
-      if (indexedRoot !== message.root || indexedChunks.length === 0) {
-        throw new Error('No browser embeddings cached for this repository yet.');
-      }
-      const queryVec = toVector(await extractor(message.query, { pooling: 'mean', normalize: true }));
-      const scored = indexedChunks.map((chunk, idx) => ({
-        chunk,
-        score: cosine(queryVec, indexedVectors[idx]),
-        graph_context: { imports: [] as string[], dependents: [] as string[] },
-      }));
-      scored.sort((a, b) => b.score - a.score || a.chunk.id.localeCompare(b.chunk.id));
-      self.postMessage({
-        id: message.id,
-        type: 'results',
-        hits: scored.slice(0, message.limit),
-      });
-    }
-  } catch (error) {
-    self.postMessage({
-      id: message.id,
-      type: 'error',
-      message: error instanceof Error ? error.message : 'Browser semantic worker failed.',
+    const order = [...pending.values()].sort((a, b) => a.input.length - b.input.length || a.indices[0] - b.indices[0]);
+    const totalUnique = order.length;
+    const inferenceStarted = performance.now();
+    const progress = () => post(id, {
+      type: 'index_progress', done, total: result.length, reused, embedded, backend, cacheWarning,
+      elapsedMs: performance.now() - started,
+      etaMs: estimateEtaMs(totalUnique - embedded, embedded, performance.now() - inferenceStarted),
+      vectorBytes: retained.size * 384 * 4,
     });
+    progress();
+    for (let start = 0; start < order.length;) {
+      check(token);
+      const batch = takeBatch(order, start, backend === 'webgpu');
+      let encoded: Float32Array[];
+      try { encoded = await infer(model, batch); }
+      catch (error) {
+        if (backend !== 'webgpu') throw error;
+        await model.dispose(); extractor = null; queryVectors.clear();
+        fallbackReason = 'WebGPU inference failed; restarted indexing on WASM.';
+        await ensureModel(id, 'wasm');
+        // Restart with backend-specific cache identity, never mix GPU and CPU vectors.
+        return handle(message, token);
+      }
+      check(token);
+      for (let j = 0; j < batch.length; j++) {
+        if (!validVector(encoded[j])) throw new Error('Invalid browser embedding output.');
+        retained.set(batch[j].key, encoded[j]);
+        for (const index of batch[j].indices) result[index] = encoded[j];
+        done += batch[j].indices.length;
+        embedded++;
+      }
+      start += batch.length;
+      progress();
+      await yieldWorker();
+    }
+    check(token);
+    vectors = retained;
+    if (message.persistent) {
+      try { await writeVectorCache({ identity, entries: [...vectors] }); }
+      catch { cacheWarning = 'Could not save embeddings; using browser memory only.'; }
+    }
+    check(token);
+    indexedRoot = message.root; indexedChunks = message.chunks; indexedVectors = result;
+    progress();
+    post(id, { type: 'indexed', root: message.root, count: result.length, backend, dtype, reused, embedded, elapsedMs: performance.now() - started, cacheWarning });
+  } else if (message.type === 'search') {
+    check(token);
+    if (!extractor || indexedRoot !== message.root || !indexedChunks.length) throw new Error('No browser embeddings cached for this repository yet.');
+    let query = queryVectors.get(message.query);
+    if (!query) {
+      const tensor = await extractor(message.query, { pooling: 'mean', normalize: true });
+      check(token);
+      query = Float32Array.from(tensor.data as Float32Array); tensor.dispose();
+      if (queryVectors.size >= 32) queryVectors.delete(queryVectors.keys().next().value!);
+      queryVectors.set(message.query, query);
+    }
+    check(token);
+    const queryVector = query;
+    const hits = indexedChunks.map((chunk, i) => ({ chunk, score: cosine(queryVector, indexedVectors[i]), graph_context: { imports: [], dependents: [] } }));
+    hits.sort((a, b) => b.score - a.score || a.chunk.id.localeCompare(b.chunk.id));
+    post(id, { type: 'results', hits: hits.slice(0, message.limit) });
+  } else {
+    indexedRoot = null; indexedChunks = []; indexedVectors = [];
+    if (message.type === 'clear' || message.type === 'unload') { vectors.clear(); queryVectors.clear(); cacheIdentity = ''; }
+    if (message.type === 'clear') await clearVectorCache();
+    if (message.type === 'unload') { await extractor?.dispose(); extractor = null; }
+    post(id, { type: message.type === 'unload' ? 'unloaded' : 'cleared' });
   }
+}
+
+self.onmessage = (event: MessageEvent<Request>) => {
+  const message = event.data;
+  if (['cancel', 'clear', 'invalidate', 'unload'].includes(message.type)) epoch++;
+  const token = epoch;
+  // ONNX sessions cannot safely run overlapping inference calls.
+  queue = queue.then(() => handle(message, token)).catch(error => {
+    post(message.id, { type: 'error', message: error instanceof Error ? error.message : 'Browser semantic worker failed.' });
+  });
 };

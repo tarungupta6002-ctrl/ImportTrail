@@ -1,0 +1,28 @@
+{
+  "id": 2,
+  "result": {
+    "result": {
+      "type": "object",
+      "value": {
+        "firstMs": 14656.879999995232,
+        "repeatMs": 959.0299999713898,
+        "model": {
+          "id": 1,
+          "type": "ready",
+          "model": "Xenova/all-MiniLM-L6-v2",
+          "dtype": "q8",
+          "backend": "wasm",
+          "fallbackReason": null
+        },
+        "second": {
+          "id": 2,
+          "type": "ready",
+          "model": "Xenova/all-MiniLM-L6-v2",
+          "dtype": "q8",
+          "backend": "wasm",
+          "fallbackReason": null
+        }
+      }
+    }
+  }
+}
