@@ -56,7 +56,28 @@ const FRAMEWORK_UI_INTENT = new Set([
   'react', 'hook', 'hooks', 'component', 'components', 'render', 'jsx', 'tsx',
   'page', 'modal', 'button', 'dialog', 'banner', 'header', 'footer', 'drawer', 'panel', 'card',
 ]);
+const USAGE_INTENT_RE = /\b(where\s+(?:is|are)\b.{1,48}\b(?:used|called|referenced|invoked|imported)|who\s+calls|what\s+calls|which\s+(?:files?|components?|routes?|handlers?|endpoints?|functions?|modules?|pages?)\s+(?:call|use|invoke|import|reference)|callers?\s+of|usages?\s+of|references?\s+to|dependents?\s+of|invoked\s+by|called\s+by|api\s+route|endpoint|route\s+handler|http\s+handler)\b/i;
+const GENERIC_HANDLER_NAMES = new Set([
+  'get', 'post', 'put', 'patch', 'delete', 'head', 'options', 'handler', 'route', 'default', 'index', 'main', 'run',
+]);
 const RRF_K = 4;
+
+function isUsageIntent(query: string): boolean {
+  return USAGE_INTENT_RE.test(query);
+}
+
+function isRouteFile(path: string): boolean {
+  const low = path.toLowerCase();
+  return low.includes('/api/') || low.startsWith('api/') || low.endsWith('/route.ts') || low.endsWith('/route.js') || low.includes('/routes/');
+}
+
+function chunkInvokesSymbol(callerText: string, symbolName: string | null): boolean {
+  if (!symbolName || symbolName.length < 5) return false;
+  const low = symbolName.toLowerCase();
+  if (GENERIC_HANDLER_NAMES.has(low)) return false;
+  const escaped = symbolName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return new RegExp(`\\b${escaped}\\s*\\(`).test(callerText);
+}
 
 function stem(word: string): string {
   if (word.length <= 3) return word;
@@ -309,7 +330,7 @@ export function findMatchingLines(chunk: MLChunk, query: string, maxLines = 8): 
   return rankMatchingLines(chunk, query, maxLines).lines;
 }
 
-function roleMultiplier(path: string, rawWords: Set<string>, text = ''): number {
+function roleMultiplier(path: string, rawWords: Set<string>, text = '', name: string | null = null, usageIntent = false): number {
   const low = path.toLowerCase();
   const wantsTest = [...rawWords].some((w) => TEST_INTENT.has(w));
   const wantsScript = [...rawWords].some((w) => SCRIPT_INTENT.has(w));
@@ -324,9 +345,15 @@ function roleMultiplier(path: string, rawWords: Set<string>, text = ''): number 
     if (wantsScript) return isCli ? 1.12 : 1.0;
     return 0.66;
   }
+  // When asking *how* something works (not where it is used/called or which endpoint handles it),
+  // lightly damp generic HTTP route adapter symbols so core implementations remain competitive.
+  if (!usageIntent && name && isRouteFile(path) && GENERIC_HANDLER_NAMES.has(name.toLowerCase())) {
+    return 0.84;
+  }
   // Gently damp thin framework hook wrappers when the query is about core non-UI logic.
   if (
     !wantsUi &&
+    !usageIntent &&
     text.length > 0 &&
     text.length < 700 &&
     /\bReact\.use\w+|\buseSyncExternalStore\b/.test(text) &&
@@ -334,10 +361,58 @@ function roleMultiplier(path: string, rawWords: Set<string>, text = ''): number 
   ) {
     return 0.85;
   }
-  if (!wantsUi && (low.includes('/lib/') || low.startsWith('lib/') || low.includes('/graph/') || low.includes('/ml/') || low.includes('/rag/'))) {
+  if (!wantsUi && !usageIntent && (low.includes('/lib/') || low.startsWith('lib/') || low.includes('/graph/') || low.includes('/ml/') || low.includes('/rag/'))) {
     return 1.14;
   }
   return 1.0;
+}
+
+/**
+ * When the user asks how something works (not where a function is used/called),
+ * promote a relevant callee implementation directly ahead of a caller that invokes it.
+ */
+function promoteCalleesOverCallers(list: RankedMeta[], usageIntent: boolean): RankedMeta[] {
+  if (usageIntent || list.length < 2) return list;
+  const order = [...list];
+  const moved = new Set<string>();
+  for (let i = 0; i < Math.min(order.length, 6); i += 1) {
+    const caller = order[i];
+    const callerNameLow = (caller.chunk.name ?? '').toLowerCase();
+    const callerIsGenericRoute = isRouteFile(caller.chunk.path) && GENERIC_HANDLER_NAMES.has(callerNameLow);
+    let bestIdx = -1;
+    let bestKey = -1;
+    for (let j = i + 1; j < Math.min(order.length, 20); j += 1) {
+      const callee = order[j];
+      if (moved.has(callee.chunk.id)) continue;
+      if (callee.chunk.id === caller.chunk.id || isParentClassOf(caller.chunk, callee.chunk)) continue;
+      if (!chunkInvokesSymbol(caller.chunk.text, callee.chunk.name)) continue;
+      if (callee.coverage < caller.coverage - 0.15) continue;
+      if (callee.score < caller.score * 0.50) continue;
+      const semAdvantage = (callee.semanticScore ?? 0) - (caller.semanticScore ?? 0);
+      const qualifies =
+        callerIsGenericRoute ||
+        callee.nameHits > caller.nameHits ||
+        semAdvantage >= 0.05 ||
+        (callee.lexicalRank === 1 && caller.lexicalRank !== 1 && callee.coverage >= caller.coverage - 0.10);
+      if (!qualifies) continue;
+      const key =
+        (callee.nameHits > caller.nameHits ? 4 : 0) +
+        (callee.lexicalRank === 1 ? 2 : 0) +
+        (semAdvantage >= 0.05 ? 2 : 0) +
+        callee.coverage * 2 +
+        callee.score;
+      if (key > bestKey) {
+        bestKey = key;
+        bestIdx = j;
+      }
+    }
+    if (bestIdx > i) {
+      const [callee] = order.splice(bestIdx, 1);
+      order.splice(i, 0, callee);
+      moved.add(callee.chunk.id);
+    }
+  }
+  return order;
 }
 
 type RankedMeta = HybridHit & { nameHits: number; exactHits: number; coverage: number };
@@ -395,6 +470,7 @@ export function rankHybridResults(
   limit = 10,
 ): HybridSearchOutcome {
   const { groups, labels, exactIdents, rawWords } = buildConceptGroups(query);
+  const usageIntent = isUsageIntent(query);
   const mode: HybridSearchOutcome['mode'] =
     semanticHits.length > 0 && lexicalHits.length > 0 ? 'hybrid'
       : semanticHits.length > 0 ? 'semantic'
@@ -473,7 +549,9 @@ export function rankHybridResults(
   let semWeight = 1.0;
   let lexWeight = 1.15;
   if (semanticHits.length > 0 && lexicalHits.length > 0) {
-    if (semDecisive) {
+    if (semTop1 >= 0.48 && semMargin >= 0.04) {
+      semWeight = 1.75;
+    } else if (semDecisive) {
       semWeight = 1.55;
     } else if (semSharp) {
       semWeight = 1.3;
@@ -515,12 +593,20 @@ export function rankHybridResults(
     const exactHits = exactIdents.filter((ident) => lowerName.includes(ident) || lowerText.includes(ident)).length;
 
     const coverage = groups.length > 0 ? matchedLabels.length / groups.length : 0;
+    // Confidence-aware lexical scaling: prevent weak tail keyword hits (rank >= 5, no symbol match)
+    // from receiving a full flat RRF bonus that buries a decisive #1 semantic implementation.
+    const lexQuality =
+      entry.lexRank === null ? 0
+      : entry.lexRank <= 2 ? 1.0
+      : entry.lexConfidence === 'strong' ? 0.92
+      : entry.lexConfidence === 'moderate' ? (entry.lexRank >= 5 && nameHits === 0 ? 0.55 : 0.78)
+      : (entry.lexRank >= 5 && nameHits === 0 ? 0.35 : 0.55);
     const rrf =
       (entry.semRank !== null ? semWeight / (RRF_K + entry.semRank) : 0) +
-      (entry.lexRank !== null ? lexWeight / (RRF_K + entry.lexRank) : 0);
-    // Scale tie-breaker bonuses proportionally to sharp RRF (K=4) so #10+#10 noise
-    // cannot overwhelm a decisive #1 implementation from either source.
-    const semCosBonus = entry.semScore !== null ? Math.max(0, entry.semScore - 0.30) * 0.18 : 0;
+      (entry.lexRank !== null ? (lexWeight * lexQuality) / (RRF_K + entry.lexRank) : 0);
+    // Scale cosine bonus from measured similarity so a large semantic gap (e.g. +0.14)
+    // outweighs flat or weak tail rank noise.
+    const semCosBonus = entry.semScore !== null ? Math.max(0, entry.semScore - 0.30) * 0.32 : 0;
     const boostScale = 0.35 + 0.65 * coverage;
     const redundantModulePenalty =
       chunk.kind === 'module' && chunk.text.length > 1500 && (pathsWithDecls.has(chunk.path) || chunk.text.length > 2800)
@@ -538,7 +624,7 @@ export function rankHybridResults(
       redundantModulePenalty +
       containerClassPenalty;
 
-    const score = Math.max(0, (rrf + bonus) * roleMultiplier(chunk.path, rawWords, chunk.text));
+    const score = Math.max(0, (rrf + bonus) * roleMultiplier(chunk.path, rawWords, chunk.text, chunk.name, usageIntent));
 
     // Calibrated confidence: only mark strong when evidence is decisive (avoids noisy Best Match badges).
     let confidence: MatchConfidence = 'weak';
@@ -621,14 +707,22 @@ export function rankHybridResults(
     if (seenSymbols.has(key)) continue;
     seenSymbols.add(key);
     dedupedRaw.push(hit);
-    if (dedupedRaw.length >= Math.max(limit, 16)) break;
+    if (dedupedRaw.length >= Math.max(limit, 20)) break;
   }
-  const deduped = promoteMethodsOverParentClasses(dedupedRaw, rawWords).slice(0, limit);
+  const methodPromoted = promoteMethodsOverParentClasses(dedupedRaw, rawWords);
+  const calleePromoted = promoteCalleesOverCallers(methodPromoted, usageIntent);
+  const deduped = calleePromoted.slice(0, limit);
   const topMeta = deduped[0] ?? null;
-  // Compare #1 against the first distinct non-parent-container sibling so promoting
-  // a method above its own enclosing class slice doesn't falsely fail clearLead.
+  // Compare #1 against the first distinct sibling that is neither its parent class nor its caller
+  // so promoting a focused implementation ahead of its own wrapper doesn't falsely fail clearLead.
   const comparisonMeta = topMeta
-    ? deduped.slice(1).find((cand) => !isParentClassOf(cand.chunk, topMeta.chunk)) ?? null
+    ? deduped.slice(1).find((cand) =>
+        !isParentClassOf(cand.chunk, topMeta.chunk) &&
+        !(
+          !usageIntent &&
+          chunkInvokesSymbol(cand.chunk.text, topMeta.chunk.name)
+        ),
+      ) ?? null
     : null;
   // Require a meaningful margin over #2 unless top-1 itself has dual-list top-3 consensus.
   const clearLead = !comparisonMeta || topMeta === null || topMeta.score >= comparisonMeta.score * 1.035;

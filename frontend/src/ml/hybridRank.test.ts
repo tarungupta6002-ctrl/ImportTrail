@@ -434,4 +434,101 @@ describe('hybridRank', () => {
     );
     expect(callerOutcome.hits[0].chunk.path).toBe('src/vanilla.ts');
   });
+
+  it('promotes the called implementation for how-questions while preserving callers for usage-questions', () => {
+    const routeCaller = {
+      id: 'src/app/api/webhook/route.ts:1:function',
+      path: 'src/app/api/webhook/route.ts',
+      kind: 'function' as const,
+      name: 'POST',
+      start_line: 1,
+      end_line: 12,
+      text: [
+        'export async function POST(req: Request) {',
+        '  const payload = await req.text();',
+        '  const sig = req.headers.get("x-signature") ?? "";',
+        '  if (!verifyWebhookSignature(payload, sig)) return new Response("bad", { status: 400 });',
+        '  return new Response("ok");',
+        '}',
+      ].join('\n'),
+    };
+    const verifierImpl = {
+      id: 'src/lib/webhook.ts:1:function',
+      path: 'src/lib/webhook.ts',
+      kind: 'function' as const,
+      name: 'verifyWebhookSignature',
+      start_line: 1,
+      end_line: 6,
+      text: [
+        'export function verifyWebhookSignature(payload: string, sig: string): boolean {',
+        '  return timingSafeEqual(hmac(payload), sig);',
+        '}',
+      ].join('\n'),
+    };
+    const howOutcome = rankHybridResults(
+      'How are payment webhook signatures verified?',
+      [
+        { chunk: routeCaller, score: 0.62, graph_context: { imports: [], dependents: [] } },
+        { chunk: verifierImpl, score: 0.54, graph_context: { imports: [], dependents: [] } },
+      ],
+      [
+        { chunk: routeCaller, rank: 1, score: 0.02, lexical_rank: 1, lexical_score: 28, semantic_rank: null, semantic_score: null, confidence: 'strong' },
+        { chunk: verifierImpl, rank: 2, score: 0.019, lexical_rank: 2, lexical_score: 26, semantic_rank: null, semantic_score: null, confidence: 'strong' },
+      ],
+    );
+    expect(howOutcome.hits[0].chunk.path).toBe('src/lib/webhook.ts');
+    expect(howOutcome.hits[0].chunk.name).toBe('verifyWebhookSignature');
+
+    const usageOutcome = rankHybridResults(
+      'Where is verifyWebhookSignature used?',
+      [
+        { chunk: routeCaller, score: 0.58, graph_context: { imports: [], dependents: [] } },
+        { chunk: verifierImpl, score: 0.55, graph_context: { imports: [], dependents: [] } },
+      ],
+      [
+        { chunk: routeCaller, rank: 1, score: 0.02, lexical_rank: 1, lexical_score: 25, semantic_rank: null, semantic_score: null, confidence: 'strong' },
+        { chunk: verifierImpl, rank: 2, score: 0.019, lexical_rank: 2, lexical_score: 24, semantic_rank: null, semantic_score: null, confidence: 'strong' },
+      ],
+    );
+    expect(usageOutcome.hits[0].chunk.path).toBe('src/app/api/webhook/route.ts');
+    expect(usageOutcome.hits[0].chunk.name).toBe('POST');
+  });
+
+  it('prevents a weak tail keyword hit from burying a decisive #1 semantic implementation', () => {
+    const semWinner = {
+      id: 'src/lib/inventory.ts:1:function',
+      path: 'src/lib/inventory.ts',
+      kind: 'function' as const,
+      name: 'availableStock',
+      start_line: 1,
+      end_line: 4,
+      text: 'export function availableStock(qty: number, reserved: number) { return Math.max(0, qty - reserved); }',
+    };
+    const tailNoise = {
+      id: 'src/lib/scoring.ts:1:function',
+      path: 'src/lib/scoring.ts',
+      kind: 'function' as const,
+      name: 'calculateScore',
+      start_line: 1,
+      end_line: 6,
+      text: 'export function calculateScore(offer: { stock: number }) { if (offer.stock <= 0) return 0; return 10; }',
+    };
+    const padLex = Array.from({ length: 5 }, (_, i) => ({
+      chunk: { ...tailNoise, id: `pad-l-${i}`, path: `src/lib/p${i}.ts`, name: `other${i}`, text: 'return 0;' },
+      rank: i + 1, score: 0.015, lexical_rank: i + 1, lexical_score: 12 - i, semantic_rank: null, semantic_score: null, confidence: 'moderate' as const,
+    }));
+    const outcome = rankHybridResults(
+      'How is available product stock calculated?',
+      [
+        { chunk: semWinner, score: 0.511, graph_context: { imports: [], dependents: [] } },
+        { chunk: tailNoise, score: 0.370, graph_context: { imports: [], dependents: [] } },
+      ],
+      [
+        ...padLex,
+        { chunk: tailNoise, rank: 6, score: 0.01, lexical_rank: 6, lexical_score: 6, semantic_rank: null, semantic_score: null, confidence: 'moderate' as const },
+      ],
+    );
+    expect(outcome.hits[0].chunk.path).toBe('src/lib/inventory.ts');
+    expect(outcome.hits[0].chunk.name).toBe('availableStock');
+  });
 });
