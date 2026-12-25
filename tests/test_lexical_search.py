@@ -434,3 +434,55 @@ def test_exact_symbol_definition_ranks_first_ahead_of_callers(
     assert top["chunk"]["name"] == "selectCompactWindow"
     assert "Exact symbol definition" in top.get("match_reasons", [])
     assert top.get("confidence") == "strong"
+
+
+def test_exact_definition_prefers_production_and_matches_exported_constants(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "cache"))
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+    repo = tmp_path / "prod_vs_test"
+    (repo / "src").mkdir(parents=True)
+    (repo / "tests").mkdir(parents=True)
+    (repo / "src" / "store.ts").write_text(
+        "type State = { count: number };\n"
+        "export const createStore = (initial: State) => {\n"
+        "  return { get: () => initial };\n"
+        "};\n",
+        encoding="utf-8",
+    )
+    (repo / "tests" / "store.test.ts").write_text(
+        "function createStore() {\n"
+        "  return { get: () => ({ count: 0 }) };\n"
+        "}\n"
+        "export const runStoreTest = () => createStore();\n",
+        encoding="utf-8",
+    )
+    (repo / "src" / "alphabet.js").write_text(
+        "// Safe characters\n"
+        "export let urlAlphabet = 'abc123';\n",
+        encoding="utf-8",
+    )
+    (repo / "src" / "index.js").write_text(
+        "import { urlAlphabet } from './alphabet.js';\n"
+        "export { urlAlphabet };\n"
+        "export const sample = () => urlAlphabet[0];\n",
+        encoding="utf-8",
+    )
+    index_repository_lexical(repo)
+
+    store_res = lexical_dashboard_search(repo, "createStore", limit=5)
+    assert store_res["hits"]
+    assert store_res["hits"][0]["chunk"]["path"] == "src/store.ts"
+    assert "Exact symbol definition" in store_res["hits"][0].get("match_reasons", [])
+
+    # Explicit test intent still surfaces test definitions.
+    store_test_res = lexical_dashboard_search(repo, "createStore test", limit=5)
+    assert any(hit["chunk"]["path"] == "tests/store.test.ts" for hit in store_test_res["hits"])
+
+    alpha_res = lexical_dashboard_search(repo, "urlAlphabet", limit=5)
+    assert alpha_res["hits"]
+    alpha_top = alpha_res["hits"][0]
+    assert alpha_top["chunk"]["path"] == "src/alphabet.js"
+    assert "Exact symbol definition" in alpha_top.get("match_reasons", [])
+    assert alpha_top["matched_lines"][0] == 2

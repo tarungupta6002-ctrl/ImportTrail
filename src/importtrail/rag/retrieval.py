@@ -290,18 +290,39 @@ def _classify_confidence(
     return "weak"
 
 
+_EXPORTED_DECL_RE = re.compile(
+    r"^\s*(?:export\s+(?:default\s+)?(?:const|let|var|async\s+function|function\*?|abstract\s+class|class|type|interface|enum)\s+|module\.exports\.)([A-Za-z_][A-Za-z0-9_]*)\b"
+)
+_COMMENT_LINE_PREFIX = re.compile(r"^\s*(?://|/\*|\*)")
+
+
+def _is_test_path(path: str) -> bool:
+    low = path.lower()
+    return (
+        ".test." in low or ".spec." in low
+        or low.startswith("tests/") or "/tests/" in low
+        or "/__tests__/" in low
+    )
+
+
+def _exact_exported_declaration_line(chunk: Chunk, ident_lower: str) -> int | None:
+    """Return the original source line of an exported declaration matching ``ident_lower``."""
+    for offset, line in enumerate(chunk.text.splitlines()):
+        if _COMMENT_LINE_PREFIX.match(line):
+            continue
+        match = _EXPORTED_DECL_RE.match(line)
+        if match and match.group(1).lower() == ident_lower:
+            return chunk.start_line + offset
+    return None
+
+
 def _file_role_multiplier(path: str, query_words: set[str]) -> float:
     """Apply intent-aware weighting to test/seed/script and UI page files."""
     low = path.lower()
     wants_test = bool(query_words & _TEST_INTENT_WORDS)
     wants_script = bool(query_words & _SCRIPT_INTENT_WORDS)
     wants_ui = bool(query_words & {"page", "modal", "button", "dialog", "banner", "header", "footer", "drawer", "panel", "card", "component"})
-    is_test = (
-        ".test." in low or ".spec." in low
-        or low.startswith("tests/") or "/tests/" in low
-        or "/__tests__/" in low
-    )
-    if is_test and not wants_test:
+    if _is_test_path(path) and not wants_test:
         return 0.60
     is_dts = low.endswith((".d.ts", ".d.mts", ".d.cts"))
     if is_dts and not (query_words & _TYPE_INTENT_WORDS):
@@ -501,6 +522,13 @@ def retrieve(index: SQLiteIndex, query: str, *, mode: RetrievalMode = "hybrid",
                             and chunk.name is not None
                             and chunk.name.lower() == raw_single_ident
                         )
+                        exact_decl_line = (
+                            _exact_exported_declaration_line(chunk, raw_single_ident)
+                            if (raw_single_ident is not None and not exact_symbol_def)
+                            else None
+                        )
+                        exact_export_decl = exact_decl_line is not None
+                        is_exact_def = exact_symbol_def or exact_export_decl
                         matched_idf = sum(concept_idf[idx] for idx in matched_idxs)
                         idf_coverage = matched_idf / total_idf
                         coverage = matched_concepts / len(concept_groups)
@@ -510,7 +538,9 @@ def retrieve(index: SQLiteIndex, query: str, *, mode: RetrievalMode = "hybrid",
                             covered_lines = decl_lines_by_path.get(chunk.path)
                             total_span = max(1, chunk.end_line - chunk.start_line + 1)
                             decl_ratio = (len(covered_lines) / total_span) if covered_lines else 0.0
-                            if not covered_lines or decl_ratio < 0.45:
+                            if exact_export_decl:
+                                kind_mult = 1.24
+                            elif not covered_lines or decl_ratio < 0.45:
                                 # Primary module / CLI entrypoint: keep competitive with functions.
                                 kind_mult = 1.15
                             elif len(chunk.text) > 1500:
@@ -520,11 +550,17 @@ def retrieve(index: SQLiteIndex, query: str, *, mode: RetrievalMode = "hybrid",
                         elif len(chunk.text) > 4800:
                             kind_mult *= 0.85
                         role_mult = _file_role_multiplier(chunk.path, query_words)
+                        # Strongly prefer production definitions over test-file shadows
+                        # unless the user explicitly asked for tests.
+                        wants_test = bool(query_words & _TEST_INTENT_WORDS)
+                        if is_exact_def and _is_test_path(chunk.path) and not wants_test:
+                            role_mult = min(role_mult, 0.25)
                         # Prefer canonical TS implementation over duplicate JS shim when names match.
                         ext_mult = 1.05 if chunk.path.endswith((".ts", ".tsx")) else 1.0
                         # Scale name/path bonuses by coverage so matching 1 generic concept in a
                         # filename cannot overwhelm multi-concept matches in the implementation body.
                         boost_scale = 0.35 + 0.65 * coverage
+                        def_bonus = 9.0 if exact_symbol_def else (8.5 if exact_export_decl else 0.0)
                         combined = (
                             (
                                 0.45 * bm25_val
@@ -532,7 +568,7 @@ def retrieve(index: SQLiteIndex, query: str, *, mode: RetrievalMode = "hybrid",
                                 + 3.4 * coverage
                                 + (2.4 * name_hits + 1.5 * path_hits + 1.5 * stem_hits) * boost_scale
                                 + 2.4 * exact_hits
-                                + (8.0 if exact_symbol_def else 0.0)
+                                + def_bonus
                                 + 0.55 * matched_concepts
                             )
                             * kind_mult
@@ -542,30 +578,38 @@ def retrieve(index: SQLiteIndex, query: str, *, mode: RetrievalMode = "hybrid",
                         if combined <= 0:
                             continue
                         matched_terms = tuple(concept_labels[idx] for idx in matched_idxs)
-                        matched_symbols = (chunk.name,) if (chunk.name and (name_hits > 0 or exact_symbol_def)) else ()
+                        matched_symbols = (
+                            (chunk.name,) if (chunk.name and (name_hits > 0 or exact_symbol_def))
+                            else ((stripped_query,) if exact_export_decl else ())
+                        )
                         reasons: list[str] = []
-                        if exact_symbol_def:
+                        if is_exact_def:
                             reasons.append("Exact symbol definition")
                         elif exact_hits > 0:
                             reasons.append("Exact identifier match")
                         if matched_symbols:
-                            reasons.append(f"Symbol match: {chunk.name}")
+                            reasons.append(f"Symbol match: {matched_symbols[0]}")
                         if path_hits > 0:
                             reasons.append(f"Path matches query terms ({chunk.path})")
                         if matched_terms:
                             reasons.append(
                                 f"Covers {matched_concepts}/{len(concept_groups)} query concepts"
                             )
-                        confidence = "strong" if exact_symbol_def else _classify_confidence(
+                        confidence = "strong" if is_exact_def else _classify_confidence(
                             coverage, matched_concepts, len(concept_groups),
                             name_hits, path_hits, exact_hits, idf_coverage,
                         )
+                        lines = _matching_lines(chunk, concept_groups)
+                        if exact_decl_line is not None and exact_decl_line not in lines:
+                            lines = [exact_decl_line, *lines][:8]
+                        elif exact_decl_line is not None and lines and lines[0] != exact_decl_line:
+                            lines = [exact_decl_line, *[ln for ln in lines if ln != exact_decl_line]][:8]
                         hit_meta[cid] = {
                             "confidence": confidence,
                             "matched_terms": matched_terms,
                             "matched_symbols": matched_symbols,
                             "match_reasons": tuple(reasons),
-                            "lines": tuple(_matching_lines(chunk, concept_groups)),
+                            "lines": tuple(lines),
                         }
                         ranked.append((cid, combined))
                     ranked.sort(key=lambda item: (-item[1], item[0]))
