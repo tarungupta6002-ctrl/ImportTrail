@@ -462,6 +462,12 @@ def retrieve(index: SQLiteIndex, query: str, *, mode: RetrievalMode = "hybrid",
                         tok.lower() for tok in _QUERY_TERMS.findall(query)
                         if ("_" in tok or any(ch.isupper() for ch in tok[1:])) and len(tok) >= 4
                     ]
+                    stripped_query = query.strip()
+                    raw_single_ident = (
+                        stripped_query.lower()
+                        if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", stripped_query)
+                        else None
+                    )
                     # Track which files have substantial declarations so standalone/CLI module chunks
                     # are not penalized as redundant whole-file wrappers.
                     decl_lines_by_path: dict[str, set[int]] = {}
@@ -489,6 +495,11 @@ def retrieve(index: SQLiteIndex, query: str, *, mode: RetrievalMode = "hybrid",
                         exact_hits = sum(
                             1 for ident in exact_idents
                             if ident in (chunk.name or "").lower() or ident in text_lower
+                        )
+                        exact_symbol_def = (
+                            raw_single_ident is not None
+                            and chunk.name is not None
+                            and chunk.name.lower() == raw_single_ident
                         )
                         matched_idf = sum(concept_idf[idx] for idx in matched_idxs)
                         idf_coverage = matched_idf / total_idf
@@ -521,6 +532,7 @@ def retrieve(index: SQLiteIndex, query: str, *, mode: RetrievalMode = "hybrid",
                                 + 3.4 * coverage
                                 + (2.4 * name_hits + 1.5 * path_hits + 1.5 * stem_hits) * boost_scale
                                 + 2.4 * exact_hits
+                                + (8.0 if exact_symbol_def else 0.0)
                                 + 0.55 * matched_concepts
                             )
                             * kind_mult
@@ -530,9 +542,11 @@ def retrieve(index: SQLiteIndex, query: str, *, mode: RetrievalMode = "hybrid",
                         if combined <= 0:
                             continue
                         matched_terms = tuple(concept_labels[idx] for idx in matched_idxs)
-                        matched_symbols = (chunk.name,) if (chunk.name and name_hits > 0) else ()
+                        matched_symbols = (chunk.name,) if (chunk.name and (name_hits > 0 or exact_symbol_def)) else ()
                         reasons: list[str] = []
-                        if exact_hits > 0:
+                        if exact_symbol_def:
+                            reasons.append("Exact symbol definition")
+                        elif exact_hits > 0:
                             reasons.append("Exact identifier match")
                         if matched_symbols:
                             reasons.append(f"Symbol match: {chunk.name}")
@@ -542,7 +556,7 @@ def retrieve(index: SQLiteIndex, query: str, *, mode: RetrievalMode = "hybrid",
                             reasons.append(
                                 f"Covers {matched_concepts}/{len(concept_groups)} query concepts"
                             )
-                        confidence = _classify_confidence(
+                        confidence = "strong" if exact_symbol_def else _classify_confidence(
                             coverage, matched_concepts, len(concept_groups),
                             name_hits, path_hits, exact_hits, idf_coverage,
                         )

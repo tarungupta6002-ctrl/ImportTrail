@@ -406,3 +406,31 @@ def test_lexical_empty_repo_no_match_and_session_isolation(
         store.find(t1, s2)
     with pytest.raises(Exception):
         store.find(t2, s1)
+
+
+def test_exact_symbol_definition_ranks_first_ahead_of_callers(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "cache"))
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+    repo = tmp_path / "sym_repo"
+    (repo / "src").mkdir(parents=True)
+    (repo / "src" / "helper.ts").write_text(
+        "export function selectCompactWindow(code: string) {\n"
+        "  return code.slice(0, 120);\n"
+        "}\n\n"
+        "export function CodeSnippet(code: string) {\n"
+        "  const a = selectCompactWindow(code);\n"
+        "  const b = selectCompactWindow(a);\n"
+        "  const c = selectCompactWindow(b);\n"
+        "  return { selectCompactWindow: c };\n"
+        "}\n",
+        encoding="utf-8",
+    )
+    index_repository_lexical(repo)
+    result = lexical_dashboard_search(repo, "selectCompactWindow", limit=5)
+    assert result["hits"]
+    top = result["hits"][0]
+    assert top["chunk"]["name"] == "selectCompactWindow"
+    assert "Exact symbol definition" in top.get("match_reasons", [])
+    assert top.get("confidence") == "strong"
