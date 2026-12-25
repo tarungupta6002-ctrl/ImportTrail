@@ -135,10 +135,10 @@ it('syncs ML Insights indexing into CodebaseChat immediately, fetches status onc
   await user.click(screen.getByRole('button', { name: 'Select a.ts' }));
   expect(screen.getByRole('complementary', { name: 'Node details' })).toBeInTheDocument();
 
-  // Start indexing from ML Insights -> Chat button must disable while in flight!
+  // Start indexing from ML Insights -> both buttons show Indexing… and disable while in flight!
   await user.click(within(ml).getByRole('button', { name: 'Index repository' }));
-  expect(within(chat).getByRole('button', { name: 'Index repository' })).toBeDisabled();
-  expect(within(ml).getByRole('button', { name: 'Index repository' })).toBeDisabled();
+  expect(within(chat).getByRole('button', { name: 'Indexing…' })).toBeDisabled();
+  expect(within(ml).getByRole('button', { name: 'Indexing…' })).toBeDisabled();
 
   // Finish indexing -> BOTH panels update instantly with NO navigation/reload!
   resolveIndex(INDEXED_V1);

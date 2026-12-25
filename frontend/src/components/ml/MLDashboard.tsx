@@ -618,9 +618,11 @@ export function MLDashboard({
           <strong>Keyword index:</strong> {lexicalSummary}
           {lexStatus?.configuration_stale && ' · Parser changed; refresh index.'}
         </span>
-        <button type="button" className="button button-primary" disabled={busy || sharedLexicalBusy}
-          onClick={() => void ensureLexicalIndex()}>
-          {lexStatus?.indexed ? 'Refresh keyword index' : 'Index repository'}</button>
+        {lexicalIndexUsable && (
+          <button type="button" className="button button-secondary" disabled={busy || sharedLexicalBusy}
+            onClick={() => void ensureLexicalIndex()}>
+            Refresh keyword index</button>
+        )}
       </div>
       <p className="ml-notice" role="status">
         <strong>Ready without server models:</strong>{' '}
@@ -811,7 +813,7 @@ export function MLDashboard({
         {!browserSupported && (
           <p className="ml-error">Web Workers or WebAssembly are unavailable. Use Keyword search in the Evidence workspace below.</p>
         )}
-        {!lexicalIndexUsable && (
+        {!lexicalIndexUsable && Boolean(lexStatus) && (
           <div className="empty-index-card" role="status">
             <div className="empty-index-copy">
               <strong>Index this repository to unlock search</strong>
@@ -819,7 +821,7 @@ export function MLDashboard({
             </div>
             <button type="button" className="button button-primary" disabled={busy || sharedLexicalBusy}
               onClick={() => void ensureLexicalIndex()}>
-              Index repository now
+              {busy || sharedLexicalBusy ? 'Indexing…' : 'Index repository'}
             </button>
           </div>
         )}
@@ -831,7 +833,7 @@ export function MLDashboard({
       </div>
     )}
 
-    {!useLocalPythonML && !lexicalIndexUsable && view !== 'search' && view !== 'anomalies' && lexStatus && (
+    {!useLocalPythonML && !lexicalIndexUsable && Boolean(lexStatus) && view !== 'search' && view !== 'anomalies' && (
       <div className="ml-results">
         <div className="empty-index-card" role="status">
           <div className="empty-index-copy">
@@ -840,7 +842,7 @@ export function MLDashboard({
           </div>
           <button type="button" className="button button-primary" disabled={busy || sharedLexicalBusy}
             onClick={() => void ensureLexicalIndex()}>
-            Index repository now
+            {busy || sharedLexicalBusy ? 'Indexing…' : 'Index repository'}
           </button>
         </div>
       </div>

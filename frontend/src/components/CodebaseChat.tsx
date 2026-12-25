@@ -415,9 +415,11 @@ export function CodebaseChat({
           ? 'Fast symbol and keyword lookup across this repository — no AI provider or API key needed.'
           : 'Ask questions and inspect source citations grounded in retrieved repository code.'}</p>
       </div>
-      <button type="button" onClick={() => void refreshIndex()} disabled={busy || ((isKeyword || useLexicalForChat) && sharedLexicalBusy) || !canIndex}
-        className="button button-secondary">
-        {((isKeyword || useLexicalForChat) ? lexStatus?.indexed : status?.indexed) ? 'Refresh index' : 'Index repository'}</button>
+      {(indexUsable || !canIndex) && (
+        <button type="button" onClick={() => void refreshIndex()} disabled={busy || ((isKeyword || useLexicalForChat) && sharedLexicalBusy) || !canIndex}
+          className="button button-secondary">
+          {((isKeyword || useLexicalForChat) ? lexStatus?.indexed : status?.indexed) ? 'Refresh index' : 'Index repository'}</button>
+      )}
     </div>
     <div className="ml-tabs" role="tablist" aria-label="Workspace mode">
       <button type="button" role="tab" aria-selected={isKeyword}
@@ -444,7 +446,7 @@ export function CodebaseChat({
         <button type="button" className="button button-primary"
           disabled={busy || ((isKeyword || useLexicalForChat) && sharedLexicalBusy)}
           onClick={() => void refreshIndex()}>
-          Index repository now
+          {busy || ((isKeyword || useLexicalForChat) && sharedLexicalBusy) ? 'Indexing…' : 'Index repository'}
         </button>
       </div>
     )}

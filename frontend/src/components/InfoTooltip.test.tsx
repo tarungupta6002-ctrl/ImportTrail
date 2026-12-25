@@ -53,4 +53,17 @@ describe('InfoTooltip', () => {
     fireEvent.pointerDown(screen.getByRole('button', { name: 'Outside' }));
     expect(screen.queryByRole('tooltip')).not.toBeInTheDocument();
   });
+
+  it('renders in a document.body portal with a directional arrow', async () => {
+    const user = userEvent.setup();
+    const { container } = render(<InfoTooltip label="About portal" text="Positioned outside overflow clipping." />);
+    const trigger = screen.getByRole('button', { name: 'About portal' });
+
+    await user.click(trigger);
+    const tip = screen.getByRole('tooltip');
+    expect(container.contains(tip)).toBe(false);
+    expect(document.body.contains(tip)).toBe(true);
+    expect(tip.querySelector('.info-tip-arrow')).not.toBeNull();
+    expect(tip.className).toMatch(/info-tip-(right|left|top|bottom)/);
+  });
 });
