@@ -6,14 +6,17 @@ import type { AnalysisResponse, GitHubSnapshot, ImpactResponse, LexicalStatus } 
 import { DetailsPanel } from './components/DetailsPanel';
 import { DiagnosticsPanel } from './components/DiagnosticsPanel';
 import { GraphCanvas } from './components/GraphCanvas';
+import { ChevronLeftIcon, ChevronRightIcon, GraphIcon } from './components/Icons';
 import { ImpactPanel } from './components/ImpactPanel';
+import { PanelSkeleton } from './components/Skeletons';
 
 const CodebaseChat = lazy(() => import('./components/CodebaseChat').then((module) => ({ default: module.CodebaseChat })));
 const MLDashboard = lazy(() => import('./components/ml/MLDashboard').then((module) => ({ default: module.MLDashboard })));
 
 export function StudioPage({ initialPath = '', initialReport = null, initialGitHub = null,
   initialSelectedId = null, initialImpact = null, onReportChange,
-  onWorkspaceChange, onResetWorkspace, serverMode = 'local', onRetryHealth }: {
+  onWorkspaceChange, onResetWorkspace, serverMode = 'local', onRetryHealth,
+  diagnosticsOpenSignal = 0 }: {
   initialPath?: string; initialReport?: AnalysisResponse | null;
   initialGitHub?: GitHubSnapshot | null;
   initialSelectedId?: string | null;
@@ -26,6 +29,7 @@ export function StudioPage({ initialPath = '', initialReport = null, initialGitH
   onResetWorkspace?: () => void;
   serverMode?: 'loading' | 'local' | 'hosted' | 'unavailable';
   onRetryHealth?: () => void;
+  diagnosticsOpenSignal?: number;
 }) {
   const hosted = serverMode === 'hosted';
   const [path, setPath] = useState(initialPath);
@@ -42,6 +46,8 @@ export function StudioPage({ initialPath = '', initialReport = null, initialGitH
   const [impactError, setImpactError] = useState<string | null>(null);
   const [explorerOpen, setExplorerOpen] = useState(() => window.innerWidth > 900);
   const [inspectorOpen, setInspectorOpen] = useState(() => Boolean(initialSelectedId));
+  const [localDiagSignal, setLocalDiagSignal] = useState(0);
+  const combinedDiagSignal = diagnosticsOpenSignal + localDiagSignal;
   const [lexicalState, setLexicalState] = useState<{
     root: string | null; status: LexicalStatus | null; busy: boolean; version: number;
   }>({ root: null, status: null, busy: false, version: 0 });
@@ -372,14 +378,22 @@ export function StudioPage({ initialPath = '', initialReport = null, initialGitH
           <a href={github.source_url} target="_blank" rel="noopener noreferrer">{github.owner}/{github.repo} @ {github.commit.slice(0, 12)}</a>
           <button type="button" onClick={() => void refresh()} disabled={loading}>Refresh branch</button>
         </div>}
-        {loading && <p role="status" className="panel p-5 text-sm">Scanning and analyzing repository…</p>}
-        {error && <p role="alert" className="rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-800">{error}</p>}
-        {!loading && !error && !report && <div className="panel p-10 text-center text-slate-500">{hosted || mode === 'github' ? 'Enter a public GitHub repository URL to see its dependency graph.' : 'Enter an absolute local path to see its dependency graph.'}</div>}
+        {loading && <PanelSkeleton label="Scanning and analyzing repository…" lines={4} />}
+        {error && <div role="alert" className="studio-error-banner"><span>{error}</span></div>}
+        {!loading && !error && !report && <div className="panel studio-empty-card">
+          <GraphIcon className="studio-empty-icon" width={28} height={28} />
+          <strong>Ready to map your dependencies</strong>
+          <p>{hosted || mode === 'github'
+            ? 'Enter a public GitHub repository URL above to generate its dependency graph, impact map, and search index.'
+            : 'Enter an absolute local path above to generate its dependency graph, impact map, and search index.'}</p>
+        </div>}
         {report && <>
           <div className="studio-metrics" aria-label="Analysis summary">
             <span><strong>{report.files.length}</strong> files</span><span><strong>{report.edges.length}</strong> connections</span>
             <span><strong>{report.nodes.filter((node) => node.kind === 'external').length}</strong> packages</span>
-            <a href="#studio-diagnostics"><strong>{report.diagnostics.length}</strong> diagnostics</a>
+            <a href="#studio-diagnostics" onClick={() => setLocalDiagSignal((n) => n + 1)}>
+              <strong>{report.diagnostics.length}</strong> diagnostics
+            </a>
           </div>
           {report.nodes.length === 0 ? <div className="panel p-10 text-center text-slate-500">No supported source files were found.</div> :
             <section id="studio-graph" className={`graph-workspace${explorerOpen ? ' explorer-open' : ''}${inspectorOpen ? ' inspector-open' : ''}`}>
@@ -388,7 +402,7 @@ export function StudioPage({ initialPath = '', initialReport = null, initialGitH
                   aria-label={explorerOpen ? 'Collapse Source files' : 'Expand Files panel'}
                   title={explorerOpen ? 'Collapse source files' : 'Expand source files'}
                   onClick={() => setExplorerOpen(!explorerOpen)}>
-                  <span aria-hidden="true">{explorerOpen ? '‹' : '›'}</span>
+                  {explorerOpen ? <ChevronLeftIcon width={14} height={14} /> : <ChevronRightIcon width={14} height={14} />}
                   {explorerOpen && <span>Source files</span>}
                 </button>
                 {explorerOpen && <div className="source-list">{report.files.map((file) =>
@@ -401,7 +415,7 @@ export function StudioPage({ initialPath = '', initialReport = null, initialGitH
                   aria-label={inspectorOpen ? 'Collapse Inspector' : 'Expand Inspector'}
                   title={inspectorOpen ? 'Collapse inspector' : 'Expand inspector'}
                   onClick={() => setInspectorOpen(!inspectorOpen)}>
-                  <span aria-hidden="true">{inspectorOpen ? '›' : '‹'}</span>
+                  {inspectorOpen ? <ChevronRightIcon width={14} height={14} /> : <ChevronLeftIcon width={14} height={14} />}
                   {inspectorOpen && <span>Inspector</span>}
                 </button>
                 {inspectorOpen && <DetailsPanel
@@ -415,20 +429,20 @@ export function StudioPage({ initialPath = '', initialReport = null, initialGitH
             </section>
           }
           <div id="studio-impact"><ImpactPanel report={impact} loading={impactLoading} error={impactError} /></div>
-          <div id="studio-ml"><Suspense fallback={<p role="status" className="panel p-4 text-sm">Loading ML insights…</p>}><MLDashboard key={report.root} root={report.root} github={github}
+          <div id="studio-ml"><Suspense fallback={<PanelSkeleton label="Loading ML insights…" lines={4} />}><MLDashboard key={report.root} root={report.root} github={github}
             serverMode={serverMode} onSelectFile={selectNode}
             sharedLexicalStatus={activeLexicalStatus}
             sharedLexicalBusy={activeLexicalBusy}
             sharedLexicalVersion={activeLexicalVersion}
             onRunLexicalIndex={runSharedLexicalIndex} /></Suspense></div>
-          <div id="studio-chat"><Suspense fallback={<p role="status" className="panel p-4 text-sm">Loading codebase chat…</p>}><CodebaseChat key={report.root} root={report.root} github={github}
+          <div id="studio-chat"><Suspense fallback={<PanelSkeleton label="Loading codebase chat…" lines={4} />}><CodebaseChat key={report.root} root={report.root} github={github}
             serverMode={serverMode} sourceFiles={report.files.map((file) => file.path)} onSelectFile={selectNode}
             sharedLexicalStatus={activeLexicalStatus}
             sharedLexicalBusy={activeLexicalBusy}
             sharedLexicalVersion={activeLexicalVersion}
             onRunLexicalIndex={runSharedLexicalIndex}
             onLexicalStatusChange={updateSharedLexicalStatus} /></Suspense></div>
-          <div id="studio-diagnostics"><DiagnosticsPanel report={report} /></div>
+          <div id="studio-diagnostics"><DiagnosticsPanel report={report} openSignal={combinedDiagSignal} /></div>
         </>}
         </>}
     </main>

@@ -3,6 +3,11 @@ import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
 import { serverHealth } from './api/client';
 import type { AnalysisResponse, GitHubSnapshot, ImpactResponse } from './api/types';
 import { Brand } from './components/Brand';
+import {
+  AlertIcon, ChatIcon, ChevronLeftIcon, ChevronRightIcon, GraphIcon,
+  ImpactIcon, MoonIcon, SparkIcon, SunIcon,
+} from './components/Icons';
+import { PanelSkeleton } from './components/Skeletons';
 import { LandingPage } from './LandingPage';
 
 const StudioPage = lazy(() => import('./StudioPage').then((module) => ({ default: module.StudioPage })));
@@ -41,6 +46,8 @@ export default function RootApp() {
   const [studioSession, setStudioSession] = useState(0);
   const [serverMode, setServerMode] = useState<ServerMode>('loading');
   const [healthAttempt, setHealthAttempt] = useState(0);
+  const [activeSection, setActiveSection] = useState<string>('studio-graph');
+  const [diagnosticsOpenSignal, setDiagnosticsOpenSignal] = useState(0);
 
   const retryHealth = useCallback(() => {
     setServerMode('loading');
@@ -81,6 +88,23 @@ export default function RootApp() {
     window.localStorage.setItem('importtrail-theme', theme);
     document.documentElement.dataset.theme = theme;
   }, [theme]);
+  useEffect(() => {
+    if (page !== 'studio' || !studioReady || typeof IntersectionObserver === 'undefined') return;
+    const ids = ['studio-graph', 'studio-impact', 'studio-ml', 'studio-chat', 'studio-diagnostics'];
+    const elements = ids.map((id) => document.getElementById(id)).filter((el): el is HTMLElement => Boolean(el));
+    if (elements.length === 0) return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        const visible = entries
+          .filter((entry) => entry.isIntersecting)
+          .sort((a, b) => a.boundingClientRect.top - b.boundingClientRect.top);
+        if (visible[0]?.target.id) setActiveSection(visible[0].target.id);
+      },
+      { rootMargin: '-12% 0px -65% 0px', threshold: [0, 0.2] },
+    );
+    elements.forEach((el) => observer.observe(el));
+    return () => observer.disconnect();
+  }, [page, studioReady, studioSession]);
 
   function navigate(next: Page) {
     window.location.hash = `/${next}`;
@@ -133,7 +157,9 @@ export default function RootApp() {
       <nav className="top-nav" aria-label="Main navigation">{nav}</nav>
       <div className="top-actions">
         <button type="button" className="icon-button" onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
-          aria-label={`Switch to ${theme === 'dark' ? 'light' : 'dark'} theme`}>{theme === 'dark' ? '☀' : '☾'}</button>
+          aria-label={`Switch to ${theme === 'dark' ? 'light' : 'dark'} theme`}>
+          {theme === 'dark' ? <SunIcon width={18} height={18} /> : <MoonIcon width={18} height={18} />}
+        </button>
         <button type="button" className="button button-primary top-studio" onClick={() => openStudio()}>Open Studio ↗</button>
       </div>
     </header>
@@ -147,29 +173,51 @@ export default function RootApp() {
       <aside className={sidebarOpen ? 'studio-sidebar' : 'studio-sidebar collapsed'} aria-label="Studio navigation">
         <button type="button" className="sidebar-toggle" onClick={() => setSidebarOpen(!sidebarOpen)}
           aria-label={sidebarOpen ? 'Collapse sidebar' : 'Expand sidebar'} aria-expanded={sidebarOpen}>
-          {sidebarOpen ? '‹' : '›'}</button>
+          {sidebarOpen ? <ChevronLeftIcon width={16} height={16} /> : <ChevronRightIcon width={16} height={16} />}</button>
         {sidebarOpen && <><p className="sidebar-label">WORKSPACE</p>
-          {([['#studio-graph', '⌘', 'Dependency graph'], ['#studio-impact', '◇', 'Change impact'],
-            ['#studio-ml', '◈', 'ML insights'], ['#studio-chat', '✧', 'AI chat'],
-            ['#studio-diagnostics', '⚑', 'Diagnostics']] as const)
-            .map(([href, icon, label]) => studioReady ?
-              <a href={href} key={href}>{icon} <span>{label}</span></a> :
-              <span className="sidebar-disabled" aria-disabled="true" key={href}>{icon} <span>{label}</span></span>)}
+          {([
+            ['#studio-graph', GraphIcon, 'Dependency graph'],
+            ['#studio-impact', ImpactIcon, 'Change impact'],
+            ['#studio-ml', SparkIcon, 'ML insights'],
+            ['#studio-chat', ChatIcon, 'AI chat'],
+            ['#studio-diagnostics', AlertIcon, 'Diagnostics'],
+          ] as const).map(([href, Icon, label]) => {
+            const id = href.slice(1);
+            return studioReady ? (
+              <a
+                href={href}
+                key={href}
+                className={activeSection === id ? 'active' : undefined}
+                aria-current={activeSection === id ? 'location' : undefined}
+                onClick={() => {
+                  setActiveSection(id);
+                  if (id === 'studio-diagnostics') setDiagnosticsOpenSignal((n) => n + 1);
+                }}
+              >
+                <Icon width={15} height={15} /> <span>{label}</span>
+              </a>
+            ) : (
+              <span className="sidebar-disabled" aria-disabled="true" key={href}>
+                <Icon width={15} height={15} /> <span>{label}</span>
+              </span>
+            );
+          })}
           <div className="sidebar-note">{sidebarNote}</div>
         </>}
       </aside>
-      <Suspense fallback={<p role="status" className="panel p-6 text-sm">Loading Studio…</p>}>
+      <Suspense fallback={<div className="studio-main"><PanelSkeleton label="Loading Studio…" lines={4} /></div>}>
         <StudioPage key={studioSession} initialPath={studioPath} initialReport={previewReport}
           initialGitHub={previewGitHub} initialSelectedId={selectedId} initialImpact={impact}
           serverMode={serverMode} onRetryHealth={retryHealth}
+          diagnosticsOpenSignal={diagnosticsOpenSignal}
           onReportChange={setStudioReady} onWorkspaceChange={updateStudioWorkspace}
           onResetWorkspace={resetWorkspace} />
       </Suspense>
     </div>}
-    {page === 'docs' && <Suspense fallback={<p role="status" className="panel p-6 text-sm">Loading documentation…</p>}>
+    {page === 'docs' && <Suspense fallback={<main className="content-page"><PanelSkeleton label="Loading documentation…" lines={4} /></main>}>
       <DocsPage serverMode={serverMode} onOpenStudio={() => openStudio()} />
     </Suspense>}
-    {page === 'insights' && <Suspense fallback={<p role="status" className="panel p-6 text-sm">Loading ML insights…</p>}>
+    {page === 'insights' && <Suspense fallback={<main className="content-page"><PanelSkeleton label="Loading ML insights…" lines={4} /></main>}>
       <InsightsPage serverMode={serverMode} onOpenStudio={() => openStudio()} />
     </Suspense>}
     <footer className="site-footer"><Brand compact /><span>Understand what your code depends on.</span><span>{serverMode === 'hosted' ? 'Hosted mode · Public GitHub snapshots processed on server' : 'Local-first · JavaScript & TypeScript'}</span></footer>

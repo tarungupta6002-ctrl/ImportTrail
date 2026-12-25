@@ -4,6 +4,7 @@ import type { FormEvent } from 'react';
 import { analyzeRepository, importGitHub } from './api/client';
 import type { AnalysisResponse, GitHubSnapshot } from './api/types';
 import type { ServerMode } from './RootApp';
+import { GraphIcon } from './components/Icons';
 
 const GraphCanvas = lazy(() => import('./components/GraphCanvas').then((module) => ({ default: module.GraphCanvas })));
 
@@ -123,7 +124,7 @@ export function LandingPage({ onOpenStudio, onNavigate, serverMode, onRetryHealt
           <div className="hero-live-graph"><Suspense fallback={<p role="status">Loading graph…</p>}><GraphCanvas report={report} onSelect={() => onOpenStudio(report.root, report, github)} /></Suspense></div>
         ) : (
           <div className="hero-live-empty">
-            <span className="preview-glyph" aria-hidden="true">⌁</span>
+            <GraphIcon className="preview-glyph" width={36} height={36} />
             <p>Explore a real TypeScript dependency graph from GitHub.</p>
             <span className="hero-demo-meta">sindresorhus/js-types · read-only snapshot · no local files accessed</span>
             <button type="button" className="button button-primary" disabled={demoLoading || serverMode === 'unavailable'} onClick={() => void demo()}>
@@ -153,7 +154,7 @@ export function LandingPage({ onOpenStudio, onNavigate, serverMode, onRetryHealt
           </form>
         )}
         {error && <p role="alert" className="alert-error">{error}</p>}{loading && <p role="status">Scanning and analyzing repository…</p>}
-        {!report && !loading && !error && serverMode !== 'unavailable' && serverMode !== 'loading' && <div className="preview-empty"><span className="preview-glyph" aria-hidden="true">⌁</span><strong>Your dependency map starts here</strong><p>The preview stays empty until you analyze a real repository.</p></div>}
+        {!report && !loading && !error && serverMode !== 'unavailable' && serverMode !== 'loading' && <div className="preview-empty"><GraphIcon className="preview-glyph" width={36} height={36} /><strong>Your dependency map starts here</strong><p>The preview stays empty until you analyze a real repository.</p></div>}
         {report && <div className="preview-result"><div className="preview-stats"><span><strong>{report.files.length}</strong> source files</span><span><strong>{report.edges.length}</strong> graph edges</span><span><strong>{report.cycles.length}</strong> cycles</span></div><p className="preview-path">{github ? `${github.owner}/${github.repo} @ ${github.commit.slice(0, 12)}` : report.root}</p><div className="landing-graph-preview"><Suspense fallback={<p role="status">Loading graph…</p>}><GraphCanvas report={report} onSelect={() => onOpenStudio(report.root, report, github)} /></Suspense></div><button className="button button-secondary" onClick={() => onOpenStudio(report.root, report, github)}>Explore this graph in Studio →</button></div>}
       </div></section>
     <section className="landing-section architecture-section"><div className="section-intro"><p className="eyebrow">ARCHITECTURE</p><h2>One engine. Several ways in.</h2></div><div className="architecture-flow"><div><strong>JS / TS repository</strong><span>{serverMode === 'hosted' ? 'Public GitHub snapshot' : 'Local files'}</span></div><b>→</b><div><strong>Python core</strong><span>Parse · resolve · graph</span></div><b>→</b><div><strong>Studio · SDK · CLI</strong><span>Explore and automate</span></div></div><p className="architecture-note">{serverMode === 'hosted' ? 'Syntax anomalies run without an embedding model. Optional ML indexing and cited answers depend on server configuration or local setup, and remote AI requires per-question consent.' : 'Optional ML indexing and cited answers build on the same local analysis. Remote AI requires explicit configuration and source-sharing consent.'}</p></section>

@@ -39,7 +39,7 @@ export function DetailsPanel({ report, selectedId, onAnalyzeImpact, impactLoadin
   return (
     <aside className="panel max-h-full overflow-auto p-5" aria-label="Node details">
       <p className="eyebrow">Source file</p>
-      <h2 className="break-all text-lg font-semibold">{file.path}</h2>
+      <h2 className="inspector-file-heading text-base font-semibold">{file.path}</h2>
       {github && <a className="github-source-link" href={githubSource(github, file.path)} target="_blank" rel="noopener noreferrer">View at analyzed commit ↗</a>}
       {onAnalyzeImpact && <button
         type="button"

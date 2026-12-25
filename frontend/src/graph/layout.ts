@@ -136,9 +136,9 @@ export function styleFlowLayout(
         type: 'smoothstep',
         label: edge.occurrences.length > 1 ? `${edge.occurrences.length} imports` : undefined,
         animated: cyclic && !options.impact,
-        className: affected ? 'impact-edge' : undefined,
+        className: affected ? 'impact-edge' : touchesSelection ? 'selected-edge' : cyclic ? 'cycle-edge' : undefined,
         style: {
-          stroke: affected || touchesSelection ? '#2668bd' : cyclic ? '#bd7518' : '#87939d',
+          stroke: affected || touchesSelection ? 'var(--interactive)' : cyclic ? 'var(--warning)' : 'var(--edge-default)',
           strokeWidth: affected || touchesSelection ? 2.7 : 1.5,
           opacity: (options.impact ? !affected : options.selectedId && !touchesSelection) ? 0.22 : 1,
         },
