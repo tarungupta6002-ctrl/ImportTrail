@@ -224,3 +224,56 @@ it('renders anomaly details, metric filter chips, and pagination for large lists
   expect(screen.getByText('fn28')).toBeInTheDocument();
   expect(screen.queryByText('fn0')).not.toBeInTheDocument();
 });
+
+it('clears previous search results immediately, shows loading skeleton, and ignores stale responses', async () => {
+  let resolveSlow!: (value: unknown) => void;
+  api.mlSearch
+    .mockResolvedValueOnce({
+      query: 'first', model: 'fixture-code', revision: 'rev-1',
+      hits: [{ chunk, score: 0.91, graph_context: { imports: [], dependents: [] } }],
+      stale_files: [],
+    })
+    .mockImplementationOnce(() => new Promise((resolve) => { resolveSlow = resolve; }));
+
+  const user = userEvent.setup();
+  const { rerender } = render(<MLDashboard root={String.raw`C:\repo`} onSelectFile={vi.fn()} />);
+  await screen.findByText(/2 indexed files/);
+
+  await user.type(screen.getByLabelText('Semantic query'), 'first');
+  await user.click(screen.getByRole('button', { name: 'Search code' }));
+  expect(await screen.findByText(/cosine 0.910/)).toBeInTheDocument();
+
+  // Start a second search -> prior result vanishes immediately and skeleton appears.
+  const input = screen.getByLabelText('Semantic query');
+  await user.clear(input);
+  await user.type(input, 'second');
+  await user.click(screen.getByRole('button', { name: 'Search code' }));
+  expect(screen.queryByText(/cosine 0.910/)).not.toBeInTheDocument();
+  expect(screen.getByRole('status', { name: 'Searching code…' })).toBeInTheDocument();
+
+  // Switch repository while slow request is still in flight -> stale response must be ignored!
+  rerender(<MLDashboard root={String.raw`C:\other-repo`} onSelectFile={vi.fn()} />);
+  resolveSlow({
+    query: 'second', model: 'fixture-code', revision: 'rev-1',
+    hits: [{ chunk: other, score: 0.77, graph_context: { imports: [], dependents: [] } }],
+    stale_files: [],
+  });
+  await Promise.resolve();
+  expect(screen.queryByText(/cosine 0.770/)).not.toBeInTheDocument();
+});
+
+it('keeps advanced browser settings collapsed by default in hosted search', async () => {
+  api.mlStatus.mockResolvedValue({
+    indexed: false, state: 'empty', file_count: 0, chunk_count: 0,
+    configuration_stale: false, model: 'fixture-code', revision: 'rev-1',
+    ml_extra_installed: false, model_cached: false, model_ready: false,
+    availability_reason: 'Hosted mode.',
+  });
+  const user = userEvent.setup();
+  const { container } = render(<MLDashboard root="gh:demo" serverMode="hosted" onSelectFile={vi.fn()} />);
+  await user.click(screen.getByRole('tab', { name: 'Semantic search' }));
+  expect(screen.getByLabelText('Semantic query')).toBeInTheDocument();
+  const advanced = container.querySelector('details.ml-advanced');
+  expect(advanced).toBeInTheDocument();
+  expect(advanced).not.toHaveAttribute('open');
+});

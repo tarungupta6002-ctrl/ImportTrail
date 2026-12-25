@@ -429,3 +429,56 @@ it('blocks reset and question edits while a request is pending', async () => {
   expect(await screen.findByText('Found [a.ts:L1-L2]')).toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'Reset conversation' })).toBeEnabled();
 });
+
+it('clears previous keyword results immediately, shows skeleton, and ignores stale responses on repo switch', async () => {
+  api.lexicalStatus.mockResolvedValue({
+    indexed: true, state: 'ready', mode: 'lexical', lexical_ready: true,
+    file_count: 1, chunk_count: 2, configuration_stale: false,
+  });
+  let resolveSecond!: (value: object) => void;
+  api.lexicalSearch
+    .mockResolvedValueOnce({
+      query: 'first', mode: 'lexical', stale_files: [], configuration_stale: false, missing_embeddings: 0,
+      hits: [{
+        chunk: { id: 'lex-1', path: 'src/api/client.ts', kind: 'function', name: 'serverHealth',
+          start_line: 6, end_line: 10, text: 'export async function serverHealth() {}' },
+        rank: 1, score: 1 / 61, lexical_rank: 1, lexical_score: 4.25,
+        semantic_rank: null, semantic_score: null,
+      }],
+    })
+    .mockImplementationOnce(() => new Promise((resolve) => { resolveSecond = resolve; }));
+
+  const user = userEvent.setup();
+  const { rerender } = render(
+    <CodebaseChat root="gh:repo-a" sourceFiles={['src/api/client.ts']} onSelectFile={vi.fn()} serverMode="hosted" />,
+  );
+  expect(await screen.findByText(/1 indexed files.*FTS5 · BM25/)).toBeInTheDocument();
+  const input = screen.getByLabelText('Codebase question');
+  await user.type(input, 'first');
+  await user.click(screen.getByRole('button', { name: 'Search' }));
+  expect(await screen.findByText(/BM25 4\.25/)).toBeInTheDocument();
+
+  // Start second search -> old hit disappears immediately and skeleton renders.
+  await user.clear(input);
+  await user.type(input, 'second');
+  await user.click(screen.getByRole('button', { name: 'Search' }));
+  expect(screen.queryByText(/BM25 4\.25/)).not.toBeInTheDocument();
+  expect(screen.getByRole('status', { name: 'Searching repository…' })).toBeInTheDocument();
+
+  // Switch repository before second search completes -> stale response must be ignored!
+  rerender(
+    <CodebaseChat root="gh:repo-b" sourceFiles={['src/api/client.ts']} onSelectFile={vi.fn()} serverMode="hosted" />,
+  );
+  resolveSecond({
+    query: 'second', mode: 'lexical', stale_files: [], configuration_stale: false, missing_embeddings: 0,
+    hits: [{
+      chunk: { id: 'lex-stale', path: 'src/api/client.ts', kind: 'function', name: 'staleResult',
+        start_line: 1, end_line: 3, text: 'export function staleResult() {}' },
+      rank: 1, score: 1 / 61, lexical_rank: 1, lexical_score: 9.99,
+      semantic_rank: null, semantic_score: null,
+    }],
+  });
+  await Promise.resolve();
+  expect(screen.queryByText(/staleResult/)).not.toBeInTheDocument();
+  expect(screen.queryByText(/BM25 9\.99/)).not.toBeInTheDocument();
+});

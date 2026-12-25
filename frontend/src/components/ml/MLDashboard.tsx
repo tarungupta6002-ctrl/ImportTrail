@@ -17,6 +17,8 @@ import {
   mlStatus,
 } from '../../api/client';
 import { bestMatchRegionIndex, CodeSnippet, findMatchRegions } from '../CodeSnippet';
+import { ChevronDownIcon, SearchIcon, SlidersIcon } from '../Icons';
+import { SearchSkeleton } from '../Skeletons';
 import type {
   GitHubSnapshot,
   LexicalStatus,
@@ -86,10 +88,12 @@ export function MLDashboard({
   const [clusters, setClusters] = useState<MLClusterResult | null>(null);
   const [anomalies, setAnomalies] = useState<MLAnomalyResult | null>(null);
   const [busy, setBusy] = useState(false);
+  const [busyView, setBusyView] = useState<'status' | 'index' | View | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [browserState, setBrowserState] = useState<'idle' | 'downloading' | 'indexing' | 'ready' | 'error'>('idle');
   const [browserProgress, setBrowserProgress] = useState<number | null>(null);
   const [browserFile, setBrowserFile] = useState('');
+  const [browserStats, setBrowserStats] = useState<{ done: number; total: number; reused: number; eta: string } | null>(null);
   const [persistentEmbeddings, setPersistentEmbeddings] = useState(false);
   const [browserBackend, setBrowserBackend] = useState('');
   const [backendPreference, setBackendPreference] = useState<'wasm' | 'webgpu'>('wasm');
@@ -104,9 +108,12 @@ export function MLDashboard({
   const statusVersion = useRef(0);
   const lexVersion = useRef(0);
   const browserOpVersion = useRef(0);
+  const searchRequestId = useRef(0);
+  const actionRequestId = useRef(0);
   const tabChosen = useRef(false);
 
   function resetBrowserResults() {
+    searchRequestId.current += 1;
     setBrowserEmbeddedCount(0);
     setBrowserTotalAvailable(0);
     setBrowserDirsCovered(0);
@@ -115,10 +122,12 @@ export function MLDashboard({
     setBrowserError(null);
     setBrowserProgress(null);
     setBrowserFile('');
+    setBrowserStats(null);
     setHybridOutcome(null);
     setSearch(null);
     setShowRelated(false);
     setExpandedCodeIds({});
+    setMatchRegionIdx({});
   }
 
   useEffect(() => {
@@ -131,6 +140,9 @@ export function MLDashboard({
     setClusters(null);
     setAnomalies(null);
     setSelectedChunk(null);
+    setBusy(false);
+    setBusyView(null);
+    actionRequestId.current += 1;
     resetBrowserResults();
     browserOpVersion.current += 1;
     if (engineRef.current) {
@@ -253,7 +265,8 @@ export function MLDashboard({
     try {
       setBrowserState('downloading');
       setBrowserProgress(0);
-      setBrowserFile('Initializing model…');
+      setBrowserStats(null);
+      setBrowserFile('Preparing model files…');
       const modelInfo = await engine.loadModel((progress) => {
         if (opVersion !== browserOpVersion.current) return;
         if (progress.file) setBrowserFile(progress.file);
@@ -264,7 +277,8 @@ export function MLDashboard({
       if (opVersion !== browserOpVersion.current) return;
       setBrowserBackend(String(modelInfo?.backend ?? 'wasm'));
       setBrowserState('indexing');
-      setBrowserFile('Fetching directory-stratified code chunks…');
+      setBrowserFile('Preparing code chunks…');
+      setBrowserStats(null);
       setBrowserProgress(0);
       const chunkPayload = await mlLexicalChunks(root, MAX_BROWSER_CHUNKS);
       if (opVersion !== browserOpVersion.current) return;
@@ -286,8 +300,14 @@ export function MLDashboard({
             ? 'Estimating…'
             : idx.etaMs <= 0
             ? 'Finishing…'
-            : `about ${Math.ceil(idx.etaMs / 1000)}s left`;
-          setBrowserFile(`${idx.done} / ${idx.total} chunks · ${idx.reused ?? 0} reused · ${eta}`);
+            : `~${Math.ceil(idx.etaMs / 1000)}s left`;
+          setBrowserStats({
+            done: idx.done,
+            total: idx.total,
+            reused: idx.reused ?? 0,
+            eta,
+          });
+          setBrowserFile('');
           setBrowserBackend(idx.backend ?? 'wasm');
           setCacheNotice(idx.cacheWarning ?? null);
           setBrowserProgress(Math.round((idx.done / Math.max(1, idx.total)) * 100));
@@ -300,6 +320,7 @@ export function MLDashboard({
       setBrowserState('ready');
       setBrowserProgress(100);
       setBrowserFile('');
+      setBrowserStats(null);
     } catch (cause) {
       if (opVersion !== browserOpVersion.current) return;
       setBrowserState('error');
@@ -332,6 +353,7 @@ export function MLDashboard({
     setBrowserState('idle');
     setBrowserProgress(null);
     setBrowserFile('');
+    setBrowserStats(null);
     setBrowserError('Browser indexing cancelled.');
   }
 
@@ -347,16 +369,38 @@ export function MLDashboard({
   }
 
   async function run(action: 'status' | 'index' | View) {
+    const reqId = ++actionRequestId.current;
+    const sReqId = action === 'search' ? ++searchRequestId.current : searchRequestId.current;
     setBusy(true);
+    setBusyView(action);
     setError(null);
+    if (action === 'search') {
+      // Immediately clear previous results so stale hits never linger during a new search.
+      setHybridOutcome(null);
+      setSearch(null);
+      setShowRelated(false);
+      setExpandedCodeIds({});
+      setMatchRegionIdx({});
+    } else if (action === 'similar') {
+      setSimilar(null);
+    } else if (action === 'clusters') {
+      setClusters(null);
+      setSelectedChunk(null);
+    } else if (action === 'anomalies') {
+      setAnomalies(null);
+      setSelectedChunk(null);
+    }
     try {
       if (action === 'status') {
         const nextStatus = await mlStatus(root, model, revision);
+        if (reqId !== actionRequestId.current) return;
         statusVersion.current += 1;
         setStatus(nextStatus);
       } else if (action === 'index') {
         const nextStatus = await mlIndex(root, model, revision);
+        if (reqId !== actionRequestId.current) return;
         statusVersion.current += 1;
+        searchRequestId.current += 1;
         setStatus(nextStatus);
         setSearch(null);
         setHybridOutcome(null);
@@ -364,12 +408,11 @@ export function MLDashboard({
         setClusters(null);
       } else if (action === 'search') {
         const trimmed = query.trim();
-        setShowRelated(false);
-        setExpandedCodeIds({});
-        setMatchRegionIdx({});
         if (useLocalPythonML) {
+          const nextSearch = await mlSearch(root, trimmed, model, revision);
+          if (sReqId !== searchRequestId.current) return;
           setHybridOutcome(null);
-          setSearch(await mlSearch(root, trimmed, model, revision));
+          setSearch(nextSearch);
         } else if (engineRef.current && browserReady) {
           // Fuse browser-local MiniLM vectors with full-repository FTS5/BM25 lexical hits.
           const [semResult, lexResult] = await Promise.all([
@@ -378,28 +421,39 @@ export function MLDashboard({
               ? lexicalSearch(root, trimmed, 20).catch(() => null)
               : Promise.resolve(null),
           ]);
+          if (sReqId !== searchRequestId.current) return;
           setSearch(semResult);
           setHybridOutcome(rankHybridResults(trimmed, semResult.hits, lexResult?.hits ?? [], 10));
         }
       } else if (action === 'similar') {
-        setSimilar(useLocalPythonML
+        const nextSimilar = useLocalPythonML
           ? await mlSimilar(root, threshold, model, revision)
-          : await mlLexicalSimilar(root, lexThreshold, 30));
+          : await mlLexicalSimilar(root, lexThreshold, 30);
+        if (reqId !== actionRequestId.current) return;
+        setSimilar(nextSimilar);
         setSelectedPair(0);
       } else if (action === 'clusters') {
-        setClusters(useLocalPythonML
+        const nextClusters = useLocalPythonML
           ? await mlClusters(root, count, model, revision)
-          : await mlLexicalClusters(root, count));
+          : await mlLexicalClusters(root, count);
+        if (reqId !== actionRequestId.current) return;
+        setClusters(nextClusters);
         setSelectedChunk(null);
       } else {
-        setAnomalies(await mlAnomalies(root));
+        const nextAnomalies = await mlAnomalies(root);
+        if (reqId !== actionRequestId.current) return;
+        setAnomalies(nextAnomalies);
         setAnomalyPage(1);
         setSelectedChunk(null);
       }
     } catch (cause) {
+      if (action === 'search' ? sReqId !== searchRequestId.current : reqId !== actionRequestId.current) return;
       setError(cause instanceof Error ? cause.message : 'ML operation failed.');
     } finally {
-      setBusy(false);
+      if (reqId === actionRequestId.current) {
+        setBusy(false);
+        setBusyView(null);
+      }
     }
   }
 
@@ -479,6 +533,7 @@ export function MLDashboard({
         )}
         <CodeSnippet
           code={hit.chunk.text}
+          filePath={hit.chunk.path}
           startLine={hit.chunk.start_line}
           highlightLines={hit.matchedLines}
           compact={!expanded}
@@ -576,137 +631,179 @@ export function MLDashboard({
         {item.label}</button>)}
     </div>
 
+    {view === 'search' ? (
+      <form className="ml-action-bar ml-search-primary" onSubmit={submit}>
+        <label className="ml-grow">Search code
+          <div className="ml-search-input-wrap">
+            <SearchIcon className="ml-search-icon" width={15} height={15} />
+            <input className="input" aria-label="Semantic query" value={query} maxLength={4096}
+              disabled={useLocalPythonML ? !pythonIndexUsable : !browserReady}
+              onChange={(event) => setQuery(event.target.value)}
+              placeholder={useLocalPythonML || browserReady
+                ? 'Ask how something works or find a function…'
+                : 'Load the private search model below to search'} />
+          </div>
+        </label>
+        <button type="submit" className="button button-primary" disabled={actionDisabled}>
+          {busy && busyView === 'search' ? 'Searching…' : 'Search code'}
+        </button>
+      </form>
+    ) : (
+      <form className="ml-action-bar" onSubmit={submit}>
+        {view === 'similar' && <label>
+          <abbr className="ml-tip" title={useLocalPythonML
+            ? 'Minimum vector cosine similarity (-1 to 1) required to surface a pair.'
+            : 'Minimum sparse TF-IDF token similarity (0 to 1) required to surface a pair.'}>
+            Minimum {useLocalPythonML ? 'cosine' : 'TF-IDF'} score
+          </abbr>
+          <input className="input" aria-label="Similarity threshold" type="number"
+            min={useLocalPythonML ? '-1' : '0'} max="1" step="0.05"
+            disabled={useLocalPythonML ? !pythonIndexUsable : !lexicalIndexUsable}
+            value={activeThreshold}
+            onChange={(event) => useLocalPythonML
+              ? setThreshold(Number(event.target.value))
+              : setLexThreshold(Number(event.target.value))} /></label>}
+        {view === 'clusters' && <label>
+          <abbr className="ml-tip" title="Target number of groups formed by deterministic spherical K-means clustering.">
+            Cluster count
+          </abbr>
+          <input className="input" aria-label="Cluster count" type="number" min="2" max="20"
+            disabled={useLocalPythonML ? !pythonIndexUsable : !lexicalIndexUsable}
+            value={count} onChange={(event) => setCount(Number(event.target.value))} /></label>}
+        {view === 'anomalies' && <span>Syntax review hints — no model or index needed.</span>}
+        <button type="submit" className="button button-primary" disabled={actionDisabled}>
+          {busy ? 'Working…' : view === 'similar' ? 'Find pairs'
+            : view === 'clusters' ? 'Group code' : 'Measure code'}
+        </button>
+      </form>
+    )}
+
     {view === 'search' && !useLocalPythonML && (
       <div className="ml-browser-model" role="region" aria-label="Browser semantic search">
-        <p className="ml-notice">
-          <strong><abbr className="ml-tip" title="Combines SQLite FTS5/BM25 keyword retrieval with browser-local MiniLM embeddings via Reciprocal Rank Fusion.">Hybrid search</abbr></strong>
-          {' '}runs a small search model ({BROWSER_MODEL_ESTIMATED_MB} one-time download) privately inside your browser.
-          {' '}Your code is never sent to an external embedding service.
-          {' '}<code>{BROWSER_MODEL_ID}</code> · {BROWSER_MODEL_REVISION}
-          {lexStatus && lexStatus.chunk_count > 300 && (
-            <> Large repos take ~1–3 minutes on multi-thread desktop browsers (keyword search remains available while it runs).</>
-          )}
-        </p>
-        <div className="ml-browser-options">
-          <label className="ml-browser-field">
-            <span>Search engine</span>
-            <select className="input ml-browser-select" aria-label="Embedding backend" value={backendPreference}
-              disabled={browserState === 'downloading' || browserState === 'indexing'}
-              onChange={event => {
-                browserOpVersion.current += 1;
-                void engineRef.current?.cancel();
-                engineRef.current = null;
-                resetBrowserResults();
-                setBrowserState('idle');
-                setBackendPreference(event.target.value as 'wasm' | 'webgpu');
-              }}>
-              <option value="wasm">CPU · WASM (recommended)</option>
-              <option value="webgpu">GPU · WebGPU (experimental)</option>
-            </select>
-          </label>
-          <button type="button" className="button button-secondary ml-clear-cache-btn"
-            disabled={browserState === 'downloading' || browserState === 'indexing'}
-            onClick={() => void clearBrowserCache()}>Clear saved embeddings</button>
-        </div>
-        <label className="ml-checkbox-row">
-          <input type="checkbox" checked={persistentEmbeddings}
-            disabled={browserState === 'downloading' || browserState === 'indexing'}
-            onChange={event => setPersistentEmbeddings(event.target.checked)} />
-          <span>Save embeddings on this device for faster reloads (off by default; unchecking keeps existing saved data until cleared).</span>
-        </label>
-        {cacheNotice && <p className="ml-notice" role="status">{cacheNotice}</p>}
-        {browserBackend && <p className="ml-result-meta ml-backend-meta">Active engine: {browserBackend.toUpperCase()}</p>}
-        <div className="ml-model-bar">
-          {browserState !== 'ready' ? (
-            <>
-              <button type="button" className="button button-primary"
-                disabled={browserState === 'downloading' || browserState === 'indexing' || !lexicalIndexUsable || !browserSupported}
-                onClick={() => void loadAndEmbedInBrowser()}>
-                {browserState === 'downloading' ? `Downloading… ${browserProgress ?? 0}%`
-                  : browserState === 'indexing' ? `Embedding… ${browserProgress ?? 0}%`
-                  : browserState === 'error' ? `Retry model (${BROWSER_MODEL_ESTIMATED_MB})`
-                  : `Download & load model (${BROWSER_MODEL_ESTIMATED_MB})`}
-              </button>
-              {(browserState === 'downloading' || browserState === 'indexing') && (
-                <button type="button" className="button button-secondary" onClick={() => void cancelBrowserOperation()}>
-                  Cancel
+        <div className="ml-browser-summary">
+          <p className="ml-browser-copy">
+            <strong>Private in-browser search</strong> · {BROWSER_MODEL_ESTIMATED_MB} one-time download · code never leaves your device.
+          </p>
+          <div className="ml-model-bar" style={{ padding: 0, borderTop: 0 }}>
+            {browserState !== 'ready' ? (
+              <>
+                <button type="button" className="button button-primary"
+                  disabled={browserState === 'downloading' || browserState === 'indexing' || !lexicalIndexUsable || !browserSupported}
+                  onClick={() => void loadAndEmbedInBrowser()}>
+                  {browserState === 'downloading' ? `Downloading… ${browserProgress ?? 0}%`
+                    : browserState === 'indexing' ? `Embedding… ${browserProgress ?? 0}%`
+                    : browserState === 'error' ? `Retry model (${BROWSER_MODEL_ESTIMATED_MB})`
+                    : `Download & load model (${BROWSER_MODEL_ESTIMATED_MB})`}
                 </button>
-              )}
-            </>
-          ) : (
-            <>
-              <span className="ml-model-badge">
-                Ready · {browserEmbeddedCount} / {browserTotalAvailable || browserEmbeddedCount} eligible chunks
-                {browserDirsTotal > 0 ? ` (${browserDirsCovered}/${browserDirsTotal} dirs)` : ''} in browser memory
-              </span>
-              <button type="button" className="button button-secondary" onClick={() => void loadAndEmbedInBrowser()}>
-                Refresh embeddings
-              </button>
-              <button type="button" className="button button-secondary" onClick={() => void unloadBrowserModel()}>
-                Unload model
-              </button>
-            </>
-          )}
+                {(browserState === 'downloading' || browserState === 'indexing') && (
+                  <button type="button" className="button button-secondary" onClick={() => void cancelBrowserOperation()}>
+                    Cancel
+                  </button>
+                )}
+              </>
+            ) : (
+              <>
+                <span className="ml-model-badge">
+                  Ready · {browserEmbeddedCount}/{browserTotalAvailable || browserEmbeddedCount} chunks
+                  {browserDirsTotal > 0 ? ` (${browserDirsCovered}/${browserDirsTotal} dirs)` : ''}
+                </span>
+                <button type="button" className="button button-secondary" onClick={() => void loadAndEmbedInBrowser()}>
+                  Refresh
+                </button>
+                <button type="button" className="button button-secondary" onClick={() => void unloadBrowserModel()}>
+                  Unload
+                </button>
+              </>
+            )}
+          </div>
         </div>
         {(browserState === 'downloading' || browserState === 'indexing') && (
-          <div className="ml-progress" role="status">
+          <div className="ml-progress-card" role="status" aria-live="polite">
+            <div className="ml-progress-header">
+              <strong>{browserState === 'downloading' ? 'Downloading search model' : 'Indexing code locally'}</strong>
+              <span className="ml-progress-pct">{browserProgress ?? 0}%</span>
+            </div>
             <progress value={browserProgress ?? 0} max={100} aria-label="Model loading progress" />
-            <span>{browserFile}</span>
+            <div className="ml-progress-meta">
+              {browserStats ? (
+                <>
+                  <span>{browserStats.done} / {browserStats.total} chunks</span>
+                  <span>{browserStats.reused} reused</span>
+                  <span>{browserStats.eta}</span>
+                </>
+              ) : (
+                <span>{browserFile || 'Starting…'}</span>
+              )}
+            </div>
           </div>
         )}
+        <details className="ml-advanced">
+          <summary>
+            <SlidersIcon width={14} height={14} />
+            <span>Advanced settings</span>
+            <ChevronDownIcon className="disclosure-chevron" width={14} height={14} />
+          </summary>
+          <div className="ml-advanced-body">
+            <div className="ml-browser-options">
+              <label className="ml-browser-field">
+                <span>Search engine</span>
+                <select className="input ml-browser-select" aria-label="Embedding backend" value={backendPreference}
+                  disabled={browserState === 'downloading' || browserState === 'indexing'}
+                  onChange={event => {
+                    browserOpVersion.current += 1;
+                    void engineRef.current?.cancel();
+                    engineRef.current = null;
+                    resetBrowserResults();
+                    setBrowserState('idle');
+                    setBackendPreference(event.target.value as 'wasm' | 'webgpu');
+                  }}>
+                  <option value="wasm">CPU · WASM (recommended)</option>
+                  <option value="webgpu">GPU · WebGPU (experimental)</option>
+                </select>
+              </label>
+              <button type="button" className="button button-secondary ml-clear-cache-btn"
+                disabled={browserState === 'downloading' || browserState === 'indexing'}
+                onClick={() => void clearBrowserCache()}>Clear saved embeddings</button>
+            </div>
+            <label className="ml-checkbox-row">
+              <input type="checkbox" checked={persistentEmbeddings}
+                disabled={browserState === 'downloading' || browserState === 'indexing'}
+                onChange={event => setPersistentEmbeddings(event.target.checked)} />
+              <span>Save embeddings on this device for faster reloads (off by default).</span>
+            </label>
+            <p className="ml-advanced-meta">
+              Model: <code>{BROWSER_MODEL_ID}</code> · {BROWSER_MODEL_REVISION}
+              {browserBackend && ` · Engine: ${browserBackend.toUpperCase()}`}
+            </p>
+            {lexStatus && lexStatus.chunk_count > 300 && (
+              <p className="ml-notice" style={{ margin: 0 }}>
+                Large repositories typically take ~1–3 minutes on desktop browsers. Keyword search stays usable while indexing runs.
+              </p>
+            )}
+          </div>
+        </details>
+        {cacheNotice && <p className="ml-notice" role="status">{cacheNotice}</p>}
         {browserTruncated && (
           <p className="ml-notice">
-            Partial browser coverage: embedded {browserEmbeddedCount} of {browserTotalAvailable} eligible chunks (directory-stratified to avoid alphabetical bias). Keyword index still covers the full repository.
+            Partial browser coverage: {browserEmbeddedCount} of {browserTotalAvailable} eligible chunks embedded across directories. Keyword search covers the full repository.
           </p>
         )}
         {!browserSupported && (
-          <p className="ml-error">Web Workers or WebAssembly are unavailable. Use Keyword search (FTS5 · BM25) in the Evidence workspace below.</p>
+          <p className="ml-error">Web Workers or WebAssembly are unavailable. Use Keyword search in the Evidence workspace below.</p>
         )}
         {!lexicalIndexUsable && (
-          <p className="ml-notice">Build the keyword index above before enabling browser semantic search.</p>
+          <p className="ml-notice">Index the repository above to enable in-browser search.</p>
         )}
         {browserError && (
           <p role="alert" className="ml-error">
-            {browserError} Use Keyword search (FTS5 · BM25) in the Evidence workspace below as a fallback.
+            {browserError} Use Keyword search in the Evidence workspace below as a fallback.
           </p>
         )}
       </div>
     )}
 
-    <form className="ml-action-bar" onSubmit={submit}>
-      {view === 'search' && <label className="ml-grow">Question
-        <input className="input" aria-label="Semantic query" value={query} maxLength={4096}
-          disabled={useLocalPythonML ? !pythonIndexUsable : !browserReady}
-          onChange={(event) => setQuery(event.target.value)} placeholder="Find code that validates a path" /></label>}
-      {view === 'similar' && <label>
-        <abbr className="ml-tip" title={useLocalPythonML
-          ? 'Minimum vector cosine similarity (-1 to 1) required to surface a pair.'
-          : 'Minimum sparse TF-IDF token similarity (0 to 1) required to surface a pair.'}>
-          Minimum {useLocalPythonML ? 'cosine' : 'TF-IDF'} score
-        </abbr>
-        <input className="input" aria-label="Similarity threshold" type="number"
-          min={useLocalPythonML ? '-1' : '0'} max="1" step="0.05"
-          disabled={useLocalPythonML ? !pythonIndexUsable : !lexicalIndexUsable}
-          value={activeThreshold}
-          onChange={(event) => useLocalPythonML
-            ? setThreshold(Number(event.target.value))
-            : setLexThreshold(Number(event.target.value))} /></label>}
-      {view === 'clusters' && <label>
-        <abbr className="ml-tip" title="Target number of groups formed by deterministic spherical K-means clustering.">
-          Cluster count
-        </abbr>
-        <input className="input" aria-label="Cluster count" type="number" min="2" max="20"
-          disabled={useLocalPythonML ? !pythonIndexUsable : !lexicalIndexUsable}
-          value={count} onChange={(event) => setCount(Number(event.target.value))} /></label>}
-      {view === 'anomalies' && <span>Experimental syntax metrics; no model or index needed.</span>}
-      <button type="submit" className="button button-primary" disabled={actionDisabled}>
-        {busy ? 'Working…' : view === 'search' ? 'Search code'
-          : view === 'similar' ? 'Find pairs'
-          : view === 'clusters' ? 'Group code' : 'Measure code'}
-      </button>
-    </form>
-
-    {busy && <p role="status" className="ml-notice">Processing this repository…</p>}
+    {busy && busyView === 'search' && <div className="ml-results"><SearchSkeleton count={2} label="Searching code…" /></div>}
+    {busy && busyView !== 'search' && busyView !== null && <div className="ml-results"><SearchSkeleton count={1} label="Processing repository…" /></div>}
     {error && <p role="alert" className="ml-error">{error}</p>}
     {stale && stale.length > 0 && <p className="ml-notice">Stale files excluded: {stale.join(', ')}. Refresh the index.</p>}
 
@@ -765,7 +862,7 @@ export function MLDashboard({
         {hit.graph_context.imports.length + hit.graph_context.dependents.length > 0 && (
           <p>{hit.graph_context.imports.length} imports · {hit.graph_context.dependents.length} dependents</p>
         )}
-        <CodeSnippet code={hit.chunk.text.slice(0, 1600)} startLine={hit.chunk.start_line} />
+        <CodeSnippet code={hit.chunk.text.slice(0, 1600)} filePath={hit.chunk.path} startLine={hit.chunk.start_line} />
       </li>)}</ol>
     </div>}
 
@@ -783,7 +880,7 @@ export function MLDashboard({
           <strong>{pair.score.toFixed(3)}</strong></button>)}</div>
         <div className="ml-compare">{([currentPair.left, currentPair.right] as const).map((chunk) =>
           <article key={chunk.id}><h3>{chunk.name || chunk.kind}</h3>{reference(chunk)}
-            <CodeSnippet code={chunk.text.slice(0, 4000)} startLine={chunk.start_line} /></article>)}</div>
+            <CodeSnippet code={chunk.text.slice(0, 4000)} filePath={chunk.path} startLine={chunk.start_line} /></article>)}</div>
         <p className="ml-notice">{currentPair.exact_text ? 'Exact text match.' : 'Different source text.'}</p></>}
     </div>}
 
@@ -822,7 +919,7 @@ export function MLDashboard({
         })}
       </section>)}</div>
       {selected && <div className="ml-selected-chunk"><h3>{selected.name || selected.kind}</h3>
-        {reference(selected)}<CodeSnippet code={selected.text.slice(0, 4000)} startLine={selected.start_line} /></div>}
+        {reference(selected)}<CodeSnippet code={selected.text.slice(0, 4000)} filePath={selected.path} startLine={selected.start_line} /></div>}
     </div>}
 
     {view === 'anomalies' && anomalies && <div className="ml-results">

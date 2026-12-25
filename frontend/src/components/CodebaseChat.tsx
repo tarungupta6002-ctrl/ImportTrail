@@ -7,6 +7,7 @@ import type { AnswerResponse, ChatConfig, ChatProvider, ChatTurn, GitHubSnapshot
   ProviderDetail, ProviderAvailabilityState, SearchResponse } from '../api/types';
 import { githubSource } from '../api/client';
 import { CodeSnippet } from './CodeSnippet';
+import { SearchSkeleton } from './Skeletons';
 
 type SearchMode = 'keyword' | 'semantic';
 
@@ -111,9 +112,11 @@ export function CodebaseChat({
   const [search, setSearch] = useState<SearchResponse | null>(null);
   const [lexSearch, setLexSearch] = useState<LexicalSearchResponse | null>(null);
   const [busy, setBusy] = useState(false);
+  const [busyAction, setBusyAction] = useState<'index' | 'search' | 'ask' | null>(null);
   const [error, setError] = useState<string | null>(null);
   const statusRequest = useRef(0);
   const lexStatusRequest = useRef(0);
+  const requestSeq = useRef(0);
 
   useEffect(() => {
     let active = true;
@@ -121,6 +124,8 @@ export function CodebaseChat({
     setSearchMode(hosted ? 'keyword' : 'semantic');
     const request = ++statusRequest.current;
     const lexRequest = ++lexStatusRequest.current;
+    requestSeq.current += 1;
+    setBusy(false); setBusyAction(null);
     setStatus(null); if (!usesSharedLexical) setLocalLexStatus(null); setProviders(null); setError(null);
     setSearch(null); setLexSearch(null); setAnswers([]); setHistory([]);
     setLastFailedQuestion(null); setConsent(false);
@@ -194,6 +199,7 @@ export function CodebaseChat({
 
   useEffect(() => {
     if (!usesSharedLexical || sharedLexicalVersion === 0) return;
+    requestSeq.current += 1;
     setLexSearch(null);
     setAnswers([]);
     setHistory([]);
@@ -236,15 +242,18 @@ export function CodebaseChat({
 
   async function refreshIndex() {
     if (busy || (isKeyword && usesSharedLexical && sharedLexicalBusy)) return;
-    setBusy(true); setError(null);
+    const seq = ++requestSeq.current;
+    setBusy(true); setBusyAction('index'); setError(null);
     if (isKeyword) {
       const request = ++lexStatusRequest.current;
       try {
         const nextLex = onRunLexicalIndex ? await onRunLexicalIndex(root) : await lexicalIndex(root);
+        if (seq !== requestSeq.current) return;
         if (!usesSharedLexical && request === lexStatusRequest.current) setLocalLexStatus(nextLex);
         else onLexicalStatusChange?.(root, nextLex);
         setLexSearch(null); setAnswers([]); setHistory([]); setLastFailedQuestion(null);
       } catch (cause) {
+        if (seq !== requestSeq.current) return;
         setError(cause instanceof Error ? cause.message : 'Keyword indexing failed.');
         if (!usesSharedLexical) {
           try {
@@ -254,15 +263,20 @@ export function CodebaseChat({
             // Keep the indexing error visible if status recovery also fails.
           }
         }
-      } finally { setBusy(false); }
+      } finally {
+        if (seq === requestSeq.current) { setBusy(false); setBusyAction(null); }
+      }
       return;
     }
     const request = ++statusRequest.current;
     try {
       await ragIndex(root);
-      setStatus(await ragStatus(root));
+      const nextStatus = await ragStatus(root);
+      if (seq !== requestSeq.current) return;
+      setStatus(nextStatus);
       setSearch(null); setAnswers([]); setHistory([]);
     } catch (cause) {
+      if (seq !== requestSeq.current) return;
       setError(cause instanceof Error ? cause.message : 'Indexing failed.');
       try {
         const currentStatus = await ragStatus(root);
@@ -270,7 +284,9 @@ export function CodebaseChat({
       } catch {
         // Keep the indexing error visible if status recovery also fails.
       }
-    } finally { setBusy(false); }
+    } finally {
+      if (seq === requestSeq.current) { setBusy(false); setBusyAction(null); }
+    }
   }
 
   async function submit(action: 'search' | 'ask', overrideQuery?: string) {
@@ -280,12 +296,19 @@ export function CodebaseChat({
       if (!lexicalIndexUsable) {
         setError('No usable keyword index is available.'); return;
       }
-      setBusy(true); setError(null);
+      const seq = ++requestSeq.current;
+      // Hide previous results immediately so stale hits never linger.
+      setLexSearch(null); setBusy(true); setBusyAction('search'); setError(null);
       try {
-        setLexSearch(await lexicalSearch(root, query));
+        const result = await lexicalSearch(root, query);
+        if (seq !== requestSeq.current) return;
+        setLexSearch(result);
       } catch (cause) {
+        if (seq !== requestSeq.current) return;
         setError(cause instanceof Error ? cause.message : 'Keyword search failed.');
-      } finally { setBusy(false); }
+      } finally {
+        if (seq === requestSeq.current) { setBusy(false); setBusyAction(null); }
+      }
       return;
     }
     if (action === 'ask' && isKeyword) {
@@ -303,10 +326,12 @@ export function CodebaseChat({
       if (!chosenModel) {
         setError(mustPickAllowlisted ? 'No allowlisted model is configured for this provider.' : 'Enter a chat model name.'); return;
       }
-      setBusy(true); setError(null); setLastFailedQuestion(null);
+      const seq = ++requestSeq.current;
+      setBusy(true); setBusyAction('ask'); setError(null); setLastFailedQuestion(null);
       try {
         const boundedHistory = history.slice(-Math.max(0, maxHistoryTurns));
         const result = await lexicalAsk(root, query, provider, chosenModel, boundedHistory, consent);
+        if (seq !== requestSeq.current) return;
         setAnswers((previous) => [...previous, result]);
         if (result.status === 'answered' && result.answer.length <= 4096 && maxHistoryTurns > 0) {
           setHistory((previous) => [...previous, { role: 'user' as const, content: query },
@@ -314,11 +339,12 @@ export function CodebaseChat({
         }
         setQuestion('');
       } catch (cause) {
+        if (seq !== requestSeq.current) return;
         setLastFailedQuestion(query);
         setError(cause instanceof Error ? cause.message : 'AI chat request failed.');
       } finally {
         if (REMOTE.includes(provider)) setConsent(false);
-        setBusy(false);
+        if (seq === requestSeq.current) { setBusy(false); setBusyAction(null); }
       }
       return;
     }
@@ -334,12 +360,17 @@ export function CodebaseChat({
     if (action === 'ask' && !model.trim()) {
       setError('Enter a chat model name.'); return;
     }
-    setBusy(true); setError(null); setLastFailedQuestion(null);
+    const seq = ++requestSeq.current;
+    if (action === 'search') setSearch(null);
+    setBusy(true); setBusyAction(action); setError(null); setLastFailedQuestion(null);
     try {
       if (action === 'search') {
-        setSearch(await ragSearch(root, query));
+        const result = await ragSearch(root, query);
+        if (seq !== requestSeq.current) return;
+        setSearch(result);
       } else {
         const result = await ragAsk(root, query, provider, model.trim(), history, consent);
+        if (seq !== requestSeq.current) return;
         setAnswers((previous) => [...previous, result]);
         if (result.status === 'answered' && result.answer.length <= 4096) {
           setHistory((previous) => [...previous, { role: 'user' as const, content: query },
@@ -348,11 +379,12 @@ export function CodebaseChat({
       }
       setQuestion('');
     } catch (cause) {
+      if (seq !== requestSeq.current) return;
       if (action === 'ask') setLastFailedQuestion(query);
       setError(cause instanceof Error ? cause.message : 'Request failed.');
     } finally {
       if (action === 'ask' && REMOTE.includes(provider)) setConsent(false);
-      setBusy(false);
+      if (seq === requestSeq.current) { setBusy(false); setBusyAction(null); }
     }
   }
 
@@ -443,10 +475,17 @@ export function CodebaseChat({
         disabled={busy || !indexUsable || ((isKeyword ? Boolean(chatConfig) : Boolean(providers)) && !providerUsable)}
         className="button button-primary">{isKeyword ? 'Ask AI' : 'Ask'}</button>}
       <button type="button" disabled={busy}
-        onClick={() => { setAnswers([]); setHistory([]); setSearch(null); setLexSearch(null); setQuestion(''); setLastFailedQuestion(null); }}
+        onClick={() => {
+          requestSeq.current += 1;
+          setAnswers([]); setHistory([]); setSearch(null); setLexSearch(null);
+          setQuestion(''); setLastFailedQuestion(null); setError(null);
+        }}
         className="button button-ghost">{isKeyword ? 'Reset chat & results' : 'Reset conversation'}</button>
     </form>
-    {busy && <p role="status">Working with the repository index…</p>}
+    {busy && <SearchSkeleton
+      count={busyAction === 'ask' ? 1 : 2}
+      label={busyAction === 'search' ? 'Searching repository…' : busyAction === 'ask' ? 'Generating cited answer…' : 'Indexing repository…'}
+    />}
     {error && <div role="alert" className="text-red-700 flex flex-wrap items-center gap-2">
       <span>{error}</span>
       {lastFailedQuestion && !busy && <button type="button" className="button button-secondary"
@@ -457,7 +496,7 @@ export function CodebaseChat({
       {lexSearch.configuration_stale && <p className="text-amber-700">Index configuration changed. Refresh index.</p>}
       {lexSearch.stale_files.length > 0 && <p className="text-amber-700">Stale files excluded: {lexSearch.stale_files.join(', ')}. Refresh index.</p>}
       {lexSearch.hits.length === 0 && <p>No matching keyword chunks.</p>}
-      <ul>{lexSearch.hits.map((hit) => <li key={hit.chunk.id} className="border-t py-3 text-sm space-y-1">
+      <ul className="chat-result-list">{lexSearch.hits.map((hit) => <li key={hit.chunk.id} className="chat-result-item">
         <div className="flex flex-wrap items-center gap-2">
           <strong>#{hit.rank}</strong>
           <span>{hit.chunk.name || hit.chunk.kind}</span>
@@ -469,7 +508,7 @@ export function CodebaseChat({
           {github && sourceFiles.includes(hit.chunk.path) &&
             <button type="button" className="citation-link" onClick={() => onSelectFile(hit.chunk.path)}>Show in graph</button>}
         </div>
-        <CodeSnippet code={hit.chunk.text.slice(0, 1600)} />
+        <CodeSnippet code={hit.chunk.text.slice(0, 1600)} filePath={hit.chunk.path} startLine={hit.chunk.start_line} />
       </li>)}</ul></div>}
     {!isKeyword && search && <div className="chat-results"><h3 className="font-semibold">Search results</h3>
       {search.configuration_stale && <p className="text-amber-700">Index configuration changed. Refresh index.</p>}
