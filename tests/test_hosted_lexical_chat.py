@@ -108,6 +108,30 @@ def test_real_frontend_natural_language_queries_and_insufficient_evidence(
     assert llm4.calls == []
 
 
+def test_lexical_qa_rejects_half_coverage_incidental_ui_matches(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Matching only 2/4 generic concepts (e.g. 'process' + 'card') must not call the LLM."""
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "cache"))
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "Panel.tsx").write_text(
+        "export function Panel() {\n"
+        "  return <div className='empty-card'>Processing repository…</div>;\n"
+        "}\n",
+        encoding="utf-8",
+    )
+    index_repository_lexical(repo)
+    llm = _MockLLM()
+    ans = answer_codebase_lexical(
+        repo, "How does this app process credit card payments?", llm, consent_remote_source=True
+    )
+    assert ans.status == "insufficient_evidence"
+    assert ans.citations == ()
+    assert llm.calls == []
+
+
 def test_fake_citations_consent_secret_redaction_and_untrusted_prompt_framing(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

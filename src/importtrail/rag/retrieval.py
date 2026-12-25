@@ -141,11 +141,12 @@ def _text_token_set(text: str) -> set[str]:
 
 
 def _min_lexical_matches(raw_term_count: int) -> int:
+    """Require strict-majority concept coverage (>50%) for grounded lexical QA."""
     if raw_term_count <= 1:
         return 1
     if raw_term_count <= 3:
         return min(2, raw_term_count)
-    return max(2, (raw_term_count + 1) // 2)
+    return max(3, (raw_term_count + 2) // 2)
 
 
 def _matching_lines(chunk: Chunk, concept_groups: list[frozenset[str]], limit: int = 8) -> list[int]:
