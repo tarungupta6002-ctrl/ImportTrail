@@ -1,6 +1,7 @@
 /** Safe, dependency-free JS/TS syntax highlighter rendered as plain React nodes. */
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
+import { CheckIcon, CopyIcon, WrapIcon } from './Icons';
 
 const TOKEN = /(\/\/[^\n]*|\/\*[\s\S]*?\*\/|`(?:\\[\s\S]|[^`])*`|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\b(?:import|export|from|const|let|var|function|return|if|else|for|while|switch|case|break|continue|async|await|try|catch|finally|throw|new|class|extends|implements|interface|type|enum|default|as|in|of|typeof|instanceof|true|false|null|undefined|void|require)\b|\b\d+(?:\.\d+)?\b)/g;
 
@@ -161,6 +162,8 @@ export function CodeSnippet({
   compact = false,
   maxCompactLines = 14,
   focusLine,
+  filePath,
+  showControls = true,
 }: {
   code: string;
   startLine?: number;
@@ -168,8 +171,12 @@ export function CodeSnippet({
   compact?: boolean;
   maxCompactLines?: number;
   focusLine?: number;
+  filePath?: string;
+  showControls?: boolean;
 }) {
   const preRef = useRef<HTMLPreElement | null>(null);
+  const [wrapped, setWrapped] = useState(false);
+  const [copyFeedback, setCopyFeedback] = useState<{ kind: 'code' | 'path'; ok: boolean } | null>(null);
   const base = startLine ?? 1;
   const win = compact
     ? selectCompactWindow(code, base, highlightLines, maxCompactLines, focusLine)
@@ -178,6 +185,12 @@ export function CodeSnippet({
   const displayBase = win ? win.startLine : base;
   const highlighted = new Set(highlightLines ?? []);
   const lines = displayCode.split(/\r?\n/);
+
+  useEffect(() => {
+    if (!copyFeedback) return;
+    const timer = window.setTimeout(() => setCopyFeedback(null), copyFeedback.ok ? 2000 : 5000);
+    return () => window.clearTimeout(timer);
+  }, [copyFeedback]);
 
   // Keep the selected match line visible inside the scrollable <pre> when expanded.
   useEffect(() => {
@@ -190,20 +203,90 @@ export function CodeSnippet({
     pre.scrollTop = nextTop;
   }, [compact, focusLine, code]);
 
-  if (startLine === undefined && (!highlightLines || highlightLines.length === 0)) {
-    return <pre><code>{highlightTokens(code)}</code></pre>;
+  async function copyText(kind: 'code' | 'path', value: string) {
+    try {
+      if (!navigator.clipboard || typeof navigator.clipboard.writeText !== 'function') {
+        throw new Error('Clipboard unavailable');
+      }
+      await navigator.clipboard.writeText(value);
+      setCopyFeedback({ kind, ok: true });
+    } catch {
+      setCopyFeedback({ kind, ok: false });
+    }
   }
+
+  const endLine = base + code.split(/\r?\n/).length - 1;
+  const pathCopyValue = filePath
+    ? `${filePath}${startLine !== undefined ? `:L${base}${endLine > base ? `-L${endLine}` : ''}` : ''}`
+    : '';
+  const hasLineGutter = startLine !== undefined;
+  const preClass = ['code-snippet-lines', wrapped ? 'code-wrap' : ''].filter(Boolean).join(' ');
 
   // Keep line numbers in a sibling gutter outside <code> so copy-paste yields pure source code.
   return (
     <div className="code-snippet-wrap">
+      {showControls && (
+        <div className="code-snippet-toolbar" role="group" aria-label="Code snippet actions">
+          <span className="code-snippet-meta">
+            {filePath ? (
+              <span className="code-snippet-path" title={pathCopyValue}>{filePath}</span>
+            ) : (
+              <span>{lines.length} {lines.length === 1 ? 'line' : 'lines'}</span>
+            )}
+          </span>
+          <div className="code-snippet-actions">
+            {copyFeedback && !copyFeedback.ok && (
+              <span className="code-copy-error" role="status">Copy failed — select manually</span>
+            )}
+            <button
+              type="button"
+              className="code-action-btn"
+              aria-pressed={wrapped}
+              onClick={() => setWrapped((prev) => !prev)}
+              title={wrapped ? 'Switch to horizontal scroll' : 'Wrap long lines'}
+            >
+              <WrapIcon width={13} height={13} />
+              <span>{wrapped ? 'Wrapped' : 'Wrap'}</span>
+            </button>
+            {filePath && (
+              <button
+                type="button"
+                className="code-action-btn"
+                onClick={() => void copyText('path', pathCopyValue)}
+                aria-label={`Copy path ${pathCopyValue}`}
+              >
+                {copyFeedback?.kind === 'path' && copyFeedback.ok
+                  ? <CheckIcon width={13} height={13} />
+                  : <CopyIcon width={13} height={13} />}
+                <span>{copyFeedback?.kind === 'path' && copyFeedback.ok ? 'Path copied' : 'Copy path'}</span>
+              </button>
+            )}
+            <button
+              type="button"
+              className="code-action-btn"
+              onClick={() => void copyText('code', code)}
+              aria-label="Copy code"
+            >
+              {copyFeedback?.kind === 'code' && copyFeedback.ok
+                ? <CheckIcon width={13} height={13} />
+                : <CopyIcon width={13} height={13} />}
+              <span>{copyFeedback?.kind === 'code' && copyFeedback.ok ? 'Copied' : 'Copy code'}</span>
+            </button>
+          </div>
+          {copyFeedback?.ok && (
+            <span className="sr-only" role="status">
+              {copyFeedback.kind === 'path' ? 'File path copied to clipboard.' : 'Code copied to clipboard.'}
+            </span>
+          )}
+        </div>
+      )}
       {win && win.omittedBefore > 0 && (
         <div className="code-omitted" aria-label={`${win.omittedBefore} earlier lines hidden`}>
           ⋯ {win.omittedBefore} earlier {win.omittedBefore === 1 ? 'line' : 'lines'} (L{base}–L{displayBase - 1})
         </div>
       )}
-      <pre ref={preRef} className="code-snippet-lines">
-        {startLine !== undefined && (
+      <pre ref={preRef} className={preClass}>
+        {hasLineGutter && (
           <span className="code-line-gutter" aria-hidden="true">
             {lines.map((_, idx) => {
               const lineNumber = displayBase + idx;

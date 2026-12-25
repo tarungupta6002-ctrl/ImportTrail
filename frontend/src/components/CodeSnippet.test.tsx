@@ -1,5 +1,6 @@
 import { render, screen } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import userEvent from '@testing-library/user-event';
+import { describe, expect, it, vi } from 'vitest';
 import {
   bestMatchRegionIndex,
   CodeSnippet,
@@ -68,5 +69,38 @@ describe('CodeSnippet smart compact preview', () => {
     expect(win.endLine).toBe(113);
     expect(win.omittedBefore).toBe(0);
     expect(win.omittedAfter).toBe(26);
+  });
+
+  it('copies pure code, copies file path with lines, handles clipboard errors, and toggles line wrap', async () => {
+    const user = userEvent.setup();
+    const code = 'export function add(a: number, b: number) {\n  return a + b;\n}';
+    const { container } = render(
+      <CodeSnippet code={code} filePath="src/math.ts" startLine={10} />,
+    );
+
+    const copyCodeBtn = screen.getByRole('button', { name: 'Copy code' });
+    await user.click(copyCodeBtn);
+    expect(await navigator.clipboard.readText()).toBe(code);
+    expect(copyCodeBtn).toHaveTextContent('Copied');
+
+    const copyPathBtn = screen.getByRole('button', { name: 'Copy path src/math.ts:L10-L12' });
+    await user.click(copyPathBtn);
+    expect(await navigator.clipboard.readText()).toBe('src/math.ts:L10-L12');
+    expect(copyPathBtn).toHaveTextContent('Path copied');
+
+    const wrapBtn = screen.getByRole('button', { name: 'Wrap' });
+    expect(wrapBtn).toHaveAttribute('aria-pressed', 'false');
+    await user.click(wrapBtn);
+    expect(wrapBtn).toHaveAttribute('aria-pressed', 'true');
+    expect(wrapBtn).toHaveTextContent('Wrapped');
+    expect(container.querySelector('.code-snippet-lines')).toHaveClass('code-wrap');
+
+    const writeSpy = vi.spyOn(navigator.clipboard, 'writeText').mockRejectedValueOnce(new Error('Denied'));
+    try {
+      await user.click(copyCodeBtn);
+      expect(await screen.findByText(/Copy failed — select manually/)).toBeInTheDocument();
+    } finally {
+      writeSpy.mockRestore();
+    }
   });
 });
