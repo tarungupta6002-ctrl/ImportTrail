@@ -149,6 +149,9 @@ it('enables lexical similarity, clustering, anomalies, and optional browser sema
   expect(await screen.findByText(/No keyword index yet/)).toBeInTheDocument();
   expect(screen.getByText(/Ready without server models/)).toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'Find pairs' })).toBeDisabled();
+  expect(screen.getByText(/Index required before running Similar code/i)).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Index repository now' })).toBeEnabled();
+  expect(document.querySelector('abbr.ml-tip')).toBeNull();
 
   // Build keyword index -> unlocks Similar code & Clusters immediately without server ML.
   await user.click(screen.getByRole('button', { name: 'Index repository' }));

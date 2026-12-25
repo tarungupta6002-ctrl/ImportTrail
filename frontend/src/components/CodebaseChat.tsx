@@ -433,6 +433,21 @@ export function CodebaseChat({
       {(isKeyword ? lexStatus?.configuration_stale : status?.configuration_stale) && ' · Model or parser changed; refresh the index.'}
       {!isKeyword && !semanticIndexUsable && status?.availability_reason && ` · ${status.availability_reason}`}
     </p>}
+    {!indexUsable && canIndex && (isKeyword ? Boolean(lexStatus) : Boolean(status || lexStatus)) && (
+      <div className="empty-index-card" role="status">
+        <div className="empty-index-copy">
+          <strong>Index this repository to start {isKeyword ? 'searching' : 'asking questions'}</strong>
+          <p>{isKeyword
+            ? 'The search bar and Search button stay disabled until this repository is indexed once.'
+            : 'Ask AI stays disabled until ImportTrail builds an index of this repository’s code.'}</p>
+        </div>
+        <button type="button" className="button button-primary"
+          disabled={busy || ((isKeyword || useLexicalForChat) && sharedLexicalBusy)}
+          onClick={() => void refreshIndex()}>
+          Index repository now
+        </button>
+      </div>
+    )}
     {isKeyword ? (
       <form onSubmit={(event) => { event.preventDefault(); void submit('search'); }} className="chat-search-form">
         <input aria-label="Codebase question" value={question} maxLength={maxQuestionChars} disabled={busy || !indexUsable}

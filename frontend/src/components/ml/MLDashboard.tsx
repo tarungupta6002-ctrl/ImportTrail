@@ -18,6 +18,7 @@ import {
 } from '../../api/client';
 import { bestMatchRegionIndex, CodeSnippet, findMatchRegions } from '../CodeSnippet';
 import { ChevronDownIcon, SearchIcon, SlidersIcon } from '../Icons';
+import { InfoTooltip } from '../InfoTooltip';
 import { SearchSkeleton } from '../Skeletons';
 import type {
   GitHubSnapshot,
@@ -504,9 +505,13 @@ export function MLDashboard({
           </div>
           <span className="ml-score-note">
             {hit.semanticScore !== null && (
-              <abbr className="ml-tip" title="Vector similarity from -1 to 1. Not an accuracy percentage or correctness guarantee.">
-                cosine {hit.semanticScore.toFixed(3)}
-              </abbr>
+              <span className="info-label-inline">
+                match score {hit.semanticScore.toFixed(3)}
+                <InfoTooltip
+                  label="About match score"
+                  text="How close this code feels to your question (-1 to 1). Higher is closer, not a guarantee it is exact."
+                />
+              </span>
             )}
             {hit.semanticRank !== null && hit.lexicalRank !== null && ' · '}
             {hit.lexicalRank !== null && `keyword #${hit.lexicalRank}`}
@@ -618,7 +623,14 @@ export function MLDashboard({
           {lexStatus?.indexed ? 'Refresh keyword index' : 'Index repository'}</button>
       </div>
       <p className="ml-notice" role="status">
-        <strong>Ready without server models:</strong> Similar code (<abbr className="ml-tip" title="Term Frequency–Inverse Document Frequency: compares shared rare code tokens, not semantic meaning.">token similarity</abbr>), Clusters, and Anomalies run immediately once indexed.
+        <strong>Ready without server models:</strong>{' '}
+        <span className="info-label-inline">
+          Similar code
+          <InfoTooltip
+            label="About similar code"
+            text="Finds code that shares unusual words and names. It compares text patterns, not deeper meaning."
+          />
+        </span>, Clusters, and Anomalies run immediately once indexed.
         {hosted
           ? ' Optional browser search keeps code on your device.'
           : ' Use the private browser search below or install local ML extras.'}
@@ -651,11 +663,15 @@ export function MLDashboard({
     ) : (
       <form className="ml-action-bar" onSubmit={submit}>
         {view === 'similar' && <label>
-          <abbr className="ml-tip" title={useLocalPythonML
-            ? 'Minimum vector cosine similarity (-1 to 1) required to surface a pair.'
-            : 'Minimum sparse TF-IDF token similarity (0 to 1) required to surface a pair.'}>
-            Minimum {useLocalPythonML ? 'cosine' : 'TF-IDF'} score
-          </abbr>
+          <span className="info-label-inline">
+            Minimum similarity
+            <InfoTooltip
+              label="About minimum similarity"
+              text={useLocalPythonML
+                ? 'Raise this to show only very close matches. Lower it to see more ideas (-1 to 1).'
+                : 'Raise this to show only files sharing many of the same names and words (0 to 1).'}
+            />
+          </span>
           <input className="input" aria-label="Similarity threshold" type="number"
             min={useLocalPythonML ? '-1' : '0'} max="1" step="0.05"
             disabled={useLocalPythonML ? !pythonIndexUsable : !lexicalIndexUsable}
@@ -664,9 +680,13 @@ export function MLDashboard({
               ? setThreshold(Number(event.target.value))
               : setLexThreshold(Number(event.target.value))} /></label>}
         {view === 'clusters' && <label>
-          <abbr className="ml-tip" title="Target number of groups formed by deterministic spherical K-means clustering.">
+          <span className="info-label-inline">
             Cluster count
-          </abbr>
+            <InfoTooltip
+              label="About cluster count"
+              text="How many groups to sort your code into. Try 3–5 for small repos or more for large ones."
+            />
+          </span>
           <input className="input" aria-label="Cluster count" type="number" min="2" max="20"
             disabled={useLocalPythonML ? !pythonIndexUsable : !lexicalIndexUsable}
             value={count} onChange={(event) => setCount(Number(event.target.value))} /></label>}
@@ -792,13 +812,37 @@ export function MLDashboard({
           <p className="ml-error">Web Workers or WebAssembly are unavailable. Use Keyword search in the Evidence workspace below.</p>
         )}
         {!lexicalIndexUsable && (
-          <p className="ml-notice">Index the repository above to enable in-browser search.</p>
+          <div className="empty-index-card" role="status">
+            <div className="empty-index-copy">
+              <strong>Index this repository to unlock search</strong>
+              <p>The search input and model download stay disabled until code is indexed once.</p>
+            </div>
+            <button type="button" className="button button-primary" disabled={busy || sharedLexicalBusy}
+              onClick={() => void ensureLexicalIndex()}>
+              Index repository now
+            </button>
+          </div>
         )}
         {browserError && (
           <p role="alert" className="ml-error">
             {browserError} Use Keyword search in the Evidence workspace below as a fallback.
           </p>
         )}
+      </div>
+    )}
+
+    {!useLocalPythonML && !lexicalIndexUsable && view !== 'search' && view !== 'anomalies' && lexStatus && (
+      <div className="ml-results">
+        <div className="empty-index-card" role="status">
+          <div className="empty-index-copy">
+            <strong>Index required before running {view === 'similar' ? 'Similar code' : 'Clusters'}</strong>
+            <p>Action buttons stay disabled until ImportTrail builds a lightweight text index of this repository.</p>
+          </div>
+          <button type="button" className="button button-primary" disabled={busy || sharedLexicalBusy}
+            onClick={() => void ensureLexicalIndex()}>
+            Index repository now
+          </button>
+        </div>
       </div>
     )}
 
@@ -855,9 +899,13 @@ export function MLDashboard({
       {search.hits.length === 0 && <p>No matching chunks.</p>}
       <ol>{search.hits.map((hit) => <li key={hit.chunk.id} className="ml-result-row">
         <div><strong>{hit.chunk.name || hit.chunk.kind}</strong>{' '}
-          <abbr className="ml-tip" title="Vector similarity from -1 to 1. Not an accuracy percentage.">
+          <span className="info-label-inline">
             cosine {hit.score.toFixed(3)}
-          </abbr></div>
+            <InfoTooltip
+              label="About similarity score"
+              text="How close this code feels to your question (-1 to 1). Higher is closer, not a guarantee it is exact."
+            />
+          </span></div>
         {reference(hit.chunk)}
         {hit.graph_context.imports.length + hit.graph_context.dependents.length > 0 && (
           <p>{hit.graph_context.imports.length} imports · {hit.graph_context.dependents.length} dependents</p>
@@ -891,9 +939,13 @@ export function MLDashboard({
         {clusters.silhouette !== null && (
           <>
             {' · '}
-            <abbr className="ml-tip" title="Cluster cohesion vs separation (-1 to 1). Higher indicates tighter, better-separated groups.">
-              silhouette {clusters.silhouette.toFixed(3)}
-            </abbr>
+            <span className="info-label-inline">
+              group quality {clusters.silhouette.toFixed(3)}
+              <InfoTooltip
+                label="About group quality"
+                text="How neatly the groups separate (-1 to 1). Higher means code inside each group is more alike."
+              />
+            </span>
             {clusters.silhouette_sampled && clusters.silhouette_sample_size
               ? ` (sampled ${clusters.silhouette_sample_size})` : ''}
           </>
