@@ -103,4 +103,25 @@ describe('CodeSnippet smart compact preview', () => {
       writeSpy.mockRestore();
     }
   });
+
+  it('enables line wrapping by default on small mobile viewports and lets users toggle horizontal scroll', async () => {
+    const prevWidth = window.innerWidth;
+    Object.defineProperty(window, 'innerWidth', { writable: true, configurable: true, value: 390 });
+    try {
+      const user = userEvent.setup();
+      const { container } = render(
+        <CodeSnippet code="const longLine = 'abcdefghijklmnopqrstuvwxyz';" filePath="src/mobile.ts" startLine={1} />,
+      );
+      const wrapBtn = screen.getByRole('button', { name: 'Wrapped' });
+      expect(wrapBtn).toHaveAttribute('aria-pressed', 'true');
+      expect(container.querySelector('.code-snippet-lines')).toHaveClass('code-wrap');
+
+      await user.click(wrapBtn);
+      expect(wrapBtn).toHaveAttribute('aria-pressed', 'false');
+      expect(wrapBtn).toHaveTextContent('Wrap');
+      expect(container.querySelector('.code-snippet-lines')).not.toHaveClass('code-wrap');
+    } finally {
+      Object.defineProperty(window, 'innerWidth', { writable: true, configurable: true, value: prevWidth });
+    }
+  });
 });

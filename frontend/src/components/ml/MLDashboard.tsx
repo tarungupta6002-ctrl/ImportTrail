@@ -585,8 +585,8 @@ export function MLDashboard({
       <div>
         <h2>ML insights</h2>
         <p>{useLocalPythonML
-          ? 'Explore code patterns from this repository’s AST chunks.'
-          : 'Scalable lexical similarity, clustering, syntax anomalies, and optional browser-local hybrid search.'}</p>
+          ? 'Search code, find similar functions, group related code, and review syntax hints.'
+          : 'Search code privately in your browser, compare similar code, explore groups, and check syntax hints.'}</p>
       </div>
       <span className="ml-model-badge">{useLocalPythonML && status
         ? `${status.model}@${status.revision.slice(0, 12)}`
@@ -618,10 +618,10 @@ export function MLDashboard({
           {lexStatus?.indexed ? 'Refresh keyword index' : 'Index repository'}</button>
       </div>
       <p className="ml-notice" role="status">
-        <strong>Independent readiness:</strong> Similar code (<abbr className="ml-tip" title="Term Frequency–Inverse Document Frequency: compares shared rare code tokens, not semantic meaning.">TF-IDF</abbr>), Clusters, and Anomalies run without server ML models or API keys.
+        <strong>Ready without server models:</strong> Similar code (<abbr className="ml-tip" title="Term Frequency–Inverse Document Frequency: compares shared rare code tokens, not semantic meaning.">token similarity</abbr>), Clusters, and Anomalies run immediately once indexed.
         {hosted
-          ? ' Hybrid search fuses full-repo keyword hits with optional browser-local Transformer embeddings.'
-          : ' Local Python ML is unavailable; install optional ML deps locally or use browser-local semantic search below.'}
+          ? ' Optional browser search keeps code on your device.'
+          : ' Use the private browser search below or install local ML extras.'}
       </p>
     </>}
 
@@ -682,7 +682,7 @@ export function MLDashboard({
       <div className="ml-browser-model" role="region" aria-label="Browser semantic search">
         <div className="ml-browser-summary">
           <p className="ml-browser-copy">
-            <strong>Private in-browser search</strong> · {BROWSER_MODEL_ESTIMATED_MB} one-time download · code never leaves your device.
+            <strong>Private in-browser search</strong> · one-time model download · code never leaves your device.
           </p>
           <div className="ml-model-bar" style={{ padding: 0, borderTop: 0 }}>
             {browserState !== 'ready' ? (

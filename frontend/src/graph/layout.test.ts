@@ -93,4 +93,18 @@ describe('API graph mapping', () => {
     expect(second.nodes[0].position).toBe(first.nodes[0].position);
     expect(second.nodes.find((node) => node.id === 'b.ts')?.className).toContain('selected');
   });
+
+  it('filters to only the selected node and its direct connections when connectedTo is set', () => {
+    const extended = {
+      ...report,
+      nodes: [
+        ...report.nodes,
+        { id: 'orphan.ts', label: 'orphan.ts', kind: 'file' as const },
+      ],
+    };
+    const flow = toFlow(extended, { connectedTo: 'b.ts' });
+    expect(flow.nodes.map((node) => node.id).sort()).toEqual(['a.ts', 'b.ts']);
+    expect(flow.nodes.find((node) => node.id === 'orphan.ts')).toBeUndefined();
+    expect(flow.nodes.find((node) => node.id === 'package:react')).toBeUndefined();
+  });
 });

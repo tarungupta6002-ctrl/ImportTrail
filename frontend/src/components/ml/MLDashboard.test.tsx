@@ -147,7 +147,7 @@ it('enables lexical similarity, clustering, anomalies, and optional browser sema
   const user = userEvent.setup();
   render(<MLDashboard root="gh:demo" serverMode="hosted" onSelectFile={vi.fn()} />);
   expect(await screen.findByText(/No keyword index yet/)).toBeInTheDocument();
-  expect(screen.getByText(/Independent readiness/)).toBeInTheDocument();
+  expect(screen.getByText(/Ready without server models/)).toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'Find pairs' })).toBeDisabled();
 
   // Build keyword index -> unlocks Similar code & Clusters immediately without server ML.

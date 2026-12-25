@@ -175,7 +175,8 @@ export function CodeSnippet({
   showControls?: boolean;
 }) {
   const preRef = useRef<HTMLPreElement | null>(null);
-  const [wrapped, setWrapped] = useState(false);
+  const [wrapped, setWrapped] = useState(() =>
+    typeof window !== 'undefined' && window.innerWidth <= 760);
   const [copyFeedback, setCopyFeedback] = useState<{ kind: 'code' | 'path'; ok: boolean } | null>(null);
   const base = startLine ?? 1;
   const win = compact

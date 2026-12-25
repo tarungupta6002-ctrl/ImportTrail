@@ -18,6 +18,8 @@ export interface FlowFilterOptions {
   query?: string;
   showExternal?: boolean;
   onlyCycles?: boolean;
+  connectedTo?: string | null;
+  impactIds?: string[];
 }
 
 export interface FlowStyleOptions {
@@ -52,9 +54,19 @@ export function computeFlowLayout(report: AnalysisResponse, options: FlowFilterO
     cycle.forEach((source, index) => cycleEdges.add(`${source}\0${cycle[(index + 1) % cycle.length]}`));
   }
   const query = options.query?.toLowerCase() ?? '';
+  let connectedFilter: Set<string> | null = null;
+  if (options.connectedTo) {
+    connectedFilter = new Set([options.connectedTo]);
+    for (const id of options.impactIds ?? []) connectedFilter.add(id);
+    for (const edge of report.edges) {
+      if (edge.source === options.connectedTo) connectedFilter.add(edge.target);
+      if (edge.target === options.connectedTo) connectedFilter.add(edge.source);
+    }
+  }
   const nodes = report.nodes.filter((node) =>
     (options.showExternal !== false || node.kind !== 'external') &&
     (!options.onlyCycles || cycleNodes.has(node.id)) &&
+    (!connectedFilter || connectedFilter.has(node.id)) &&
     (!query || node.label.toLowerCase().includes(query) ||
       node.id.toLowerCase().includes(query)));
   const visible = new Set(nodes.map((node) => node.id));
@@ -139,7 +151,7 @@ export function styleFlowLayout(
         className: affected ? 'impact-edge' : touchesSelection ? 'selected-edge' : cyclic ? 'cycle-edge' : undefined,
         style: {
           stroke: affected || touchesSelection ? 'var(--interactive)' : cyclic ? 'var(--warning)' : 'var(--edge-default)',
-          strokeWidth: affected || touchesSelection ? 2.7 : 1.5,
+          strokeWidth: affected || touchesSelection ? 3 : cyclic ? 2.1 : 1.75,
           opacity: (options.impact ? !affected : options.selectedId && !touchesSelection) ? 0.22 : 1,
         },
       };

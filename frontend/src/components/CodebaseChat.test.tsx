@@ -210,17 +210,19 @@ it('enables keyword search in hosted mode while keeping semantic and AI chat dis
   expect(await screen.findByText(/No keyword index yet/)).toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'Index repository' })).toBeEnabled();
   expect(screen.getByRole('button', { name: 'Search' })).toBeDisabled();
-  expect(screen.getByRole('button', { name: 'Ask AI' })).toBeDisabled();
-  expect(screen.getByText(/Keyword search works without API keys/)).toBeInTheDocument();
+  // Keyword search hides AI provider, model, consent, and Ask AI controls completely!
+  expect(screen.queryByLabelText('Provider')).not.toBeInTheDocument();
+  expect(screen.queryByLabelText('Chat model')).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Ask AI' })).not.toBeInTheDocument();
 
   // Index and search using FTS5/BM25 keyword mode without any ML model or API key.
   await user.click(screen.getByRole('button', { name: 'Index repository' }));
   expect(api.lexicalIndex).toHaveBeenCalledWith('gh:demo');
-  expect(await screen.findByText(/2 indexed files.*FTS5 · BM25/)).toBeInTheDocument();
+  expect(await screen.findByText(/2 indexed files · 4 chunks/)).toBeInTheDocument();
   await user.type(screen.getByLabelText('Codebase question'), 'serverHealth');
   await user.click(screen.getByRole('button', { name: 'Search' }));
   expect(api.lexicalSearch).toHaveBeenCalledWith('gh:demo', 'serverHealth');
-  expect(await screen.findByText(/BM25 4\.25/)).toBeInTheDocument();
+  expect(await screen.findByText(/score 4\.25/)).toBeInTheDocument();
   expect(screen.getByRole('link', { name: 'src/api/client.ts:L6-L10 ↗' })).toHaveAttribute(
     'href',
     `https://github.com/example/demo/blob/${'b'.repeat(40)}/src/api/client.ts#L6-L10`,
@@ -229,19 +231,23 @@ it('enables keyword search in hosted mode while keeping semantic and AI chat dis
     node?.tagName === 'CODE' && Boolean(node.textContent?.includes('export async function serverHealth'))
   )).toBeInTheDocument();
 
-  // Semantic / AI chat tab stays accurately gated on ML and provider availability.
-  await user.click(screen.getByRole('tab', { name: /Semantic \/ AI chat/i }));
-  expect(await screen.findByText(/Index is empty/)).toBeInTheDocument();
-  expect(screen.getByText(/Semantic embedding search is not enabled on this hosted server/)).toBeInTheDocument();
+  // AI chat tab shows provider, model, and accurate availability gating.
+  await user.click(screen.getByRole('tab', { name: /^AI chat$/i }));
+  expect(await screen.findByText(/Semantic embedding search is not enabled on this hosted server/)).toBeInTheDocument();
   expect(screen.getByText(/No hosted AI chat provider and model allowlist are currently configured/)).toBeInTheDocument();
-  expect(screen.getByRole('button', { name: 'Index repository' })).toBeDisabled();
   expect(screen.getByRole('button', { name: 'Search' })).toBeDisabled();
-  expect(screen.getByRole('button', { name: 'Ask' })).toBeDisabled();
+  expect(screen.getByRole('button', { name: 'Ask AI' })).toBeDisabled();
   expect(screen.getByRole('option', { name: /ollama.*Local setup required/i })).toBeDisabled();
   expect(screen.getByRole('option', { name: /gemini.*Not configured/i })).toBeDisabled();
 });
 
 it('supports hosted lexical AI chat with allowlisted model, consent, citations, and retry', async () => {
+  api.ragStatus.mockResolvedValue({
+    indexed: false, state: 'empty', file_count: 0, chunk_count: 0,
+    configuration_stale: false, model: 'fixture', revision: 'r1',
+    ml_extra_installed: false, model_cached: false, model_ready: false,
+    availability_reason: 'Hosted semantic search disabled.',
+  });
   api.lexicalStatus.mockResolvedValue({
     indexed: true, state: 'ready', mode: 'lexical', lexical_ready: true,
     file_count: 1, chunk_count: 2, configuration_stale: false,
@@ -275,7 +281,8 @@ it('supports hosted lexical AI chat with allowlisted model, consent, citations, 
   render(<CodebaseChat root="gh:demo" sourceFiles={['src/api/client.ts']} onSelectFile={vi.fn()} serverMode="hosted"
     github={{ repository_id: 'gh:demo', owner: 'example', repo: 'demo', commit: 'b'.repeat(40),
       requested_ref: 'main', file_count: 1, source_url: 'https://github.com/example/demo' }} />);
-  expect(await screen.findByText(/1 indexed files.*FTS5 · BM25/)).toBeInTheDocument();
+  expect(await screen.findByText(/1 indexed files · 2 chunks/)).toBeInTheDocument();
+  await user.click(screen.getByRole('tab', { name: /^AI chat$/i }));
   expect(await screen.findByRole('option', { name: 'gemini-2.0-flash' })).toBeInTheDocument();
   await user.type(screen.getByLabelText('Codebase question'), 'How does server health work?');
   // Missing consent blocks call.
@@ -301,6 +308,12 @@ it('supports hosted lexical AI chat with allowlisted model, consent, citations, 
 });
 
 it('clears conversation history, answers, and remote consent when repository changes', async () => {
+  api.ragStatus.mockResolvedValue({
+    indexed: false, state: 'empty', file_count: 0, chunk_count: 0,
+    configuration_stale: false, model: 'fixture', revision: 'r1',
+    ml_extra_installed: false, model_cached: false, model_ready: false,
+    availability_reason: 'Hosted semantic search disabled.',
+  });
   api.lexicalStatus.mockResolvedValue({
     indexed: true, state: 'ready', mode: 'lexical', lexical_ready: true,
     file_count: 1, chunk_count: 2, configuration_stale: false,
@@ -324,7 +337,8 @@ it('clears conversation history, answers, and remote consent when repository cha
   const { rerender } = render(
     <CodebaseChat root="gh:repo-a" sourceFiles={['src/api/client.ts']} onSelectFile={vi.fn()} serverMode="hosted" />,
   );
-  expect(await screen.findByText(/1 indexed files.*FTS5 · BM25/)).toBeInTheDocument();
+  expect(await screen.findByText(/1 indexed files · 2 chunks/)).toBeInTheDocument();
+  await user.click(screen.getByRole('tab', { name: /^AI chat$/i }));
   await user.type(screen.getByLabelText('Codebase question'), 'How does server health work?');
   await user.click(screen.getByRole('checkbox'));
   await user.click(screen.getByRole('button', { name: 'Ask AI' }));
@@ -336,7 +350,8 @@ it('clears conversation history, answers, and remote consent when repository cha
   rerender(
     <CodebaseChat root="gh:repo-b" sourceFiles={['src/api/client.ts']} onSelectFile={vi.fn()} serverMode="hosted" />,
   );
-  expect(await screen.findByText(/1 indexed files.*FTS5 · BM25/)).toBeInTheDocument();
+  expect(await screen.findByText(/1 indexed files · 2 chunks/)).toBeInTheDocument();
+  await user.click(screen.getByRole('tab', { name: /^AI chat$/i }));
   expect(screen.queryByText(/Checks \/api\/health/)).not.toBeInTheDocument();
   expect(screen.getByRole('checkbox')).not.toBeChecked();
 });
@@ -452,17 +467,17 @@ it('clears previous keyword results immediately, shows skeleton, and ignores sta
   const { rerender } = render(
     <CodebaseChat root="gh:repo-a" sourceFiles={['src/api/client.ts']} onSelectFile={vi.fn()} serverMode="hosted" />,
   );
-  expect(await screen.findByText(/1 indexed files.*FTS5 · BM25/)).toBeInTheDocument();
+  expect(await screen.findByText(/1 indexed files · 2 chunks/)).toBeInTheDocument();
   const input = screen.getByLabelText('Codebase question');
   await user.type(input, 'first');
   await user.click(screen.getByRole('button', { name: 'Search' }));
-  expect(await screen.findByText(/BM25 4\.25/)).toBeInTheDocument();
+  expect(await screen.findByText(/score 4\.25/)).toBeInTheDocument();
 
   // Start second search -> old hit disappears immediately and skeleton renders.
   await user.clear(input);
   await user.type(input, 'second');
   await user.click(screen.getByRole('button', { name: 'Search' }));
-  expect(screen.queryByText(/BM25 4\.25/)).not.toBeInTheDocument();
+  expect(screen.queryByText(/score 4\.25/)).not.toBeInTheDocument();
   expect(screen.getByRole('status', { name: 'Searching repository…' })).toBeInTheDocument();
 
   // Switch repository before second search completes -> stale response must be ignored!
@@ -480,5 +495,5 @@ it('clears previous keyword results immediately, shows skeleton, and ignores sta
   });
   await Promise.resolve();
   expect(screen.queryByText(/staleResult/)).not.toBeInTheDocument();
-  expect(screen.queryByText(/BM25 9\.99/)).not.toBeInTheDocument();
+  expect(screen.queryByText(/score 9\.99/)).not.toBeInTheDocument();
 });

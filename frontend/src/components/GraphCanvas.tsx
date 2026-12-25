@@ -8,7 +8,7 @@ import type { Node, NodeProps } from '@xyflow/react';
 import type { AnalysisResponse, ImpactResponse } from '../api/types';
 import { computeFlowLayout, styleFlowLayout } from '../graph/layout';
 import type { FlowNodeData } from '../graph/layout';
-import { FitViewIcon, ZoomInIcon, ZoomOutIcon } from './Icons';
+import { FitViewIcon, FocusIcon, MaximizeIcon, MinimizeIcon, ZoomInIcon, ZoomOutIcon } from './Icons';
 
 function useCompactViewport(breakpoint = 760): boolean {
   const [compact, setCompact] = useState(() => window.innerWidth <= breakpoint);
@@ -45,43 +45,72 @@ const FileNode = memo(function FileNode({ data }: NodeProps<Node<FlowNodeData>>)
 const nodeTypes = { file: FileNode };
 const miniMapNodeColor = (node: Node<FlowNodeData>) => node.data.kind === 'external' ? '#9ca2a7' : '#5273a0';
 
-function GraphZoomControls() {
+function GraphZoomControls({ onFocusSelected, canFocus, fullscreen, onToggleFullscreen }: {
+  onFocusSelected: () => void;
+  canFocus: boolean;
+  fullscreen: boolean;
+  onToggleFullscreen: () => void;
+}) {
   const { zoomIn, zoomOut, fitView } = useReactFlow();
   const { zoom } = useViewport();
   return (
-    <div className="graph-zoom-group" role="group" aria-label="Graph zoom controls">
+    <>
+      <div className="graph-zoom-group" role="group" aria-label="Graph zoom controls">
+        <button
+          type="button"
+          className="graph-zoom-btn"
+          aria-label="Zoom out"
+          title="Zoom out"
+          onClick={() => void zoomOut({ duration: 150 })}
+        >
+          <ZoomOutIcon width={14} height={14} />
+        </button>
+        <span className="graph-zoom-readout" aria-label="Current zoom level">
+          {Math.round(zoom * 100)}%
+        </span>
+        <button
+          type="button"
+          className="graph-zoom-btn"
+          aria-label="Zoom in"
+          title="Zoom in"
+          onClick={() => void zoomIn({ duration: 150 })}
+        >
+          <ZoomInIcon width={14} height={14} />
+        </button>
+        <button
+          type="button"
+          className="graph-zoom-btn"
+          aria-label="Fit all nodes to view"
+          title="Fit all nodes to view"
+          onClick={() => void fitView({ padding: 0.14, minZoom: 0.15, maxZoom: 1.15, duration: 180 })}
+        >
+          <FitViewIcon width={14} height={14} />
+          <span>Fit all</span>
+        </button>
+      </div>
       <button
         type="button"
-        className="graph-zoom-btn"
-        aria-label="Zoom out"
-        title="Zoom out"
-        onClick={() => void zoomOut({ duration: 150 })}
+        className="graph-action-btn"
+        disabled={!canFocus}
+        onClick={onFocusSelected}
+        aria-label="Focus on selected node"
+        title={canFocus ? 'Center and zoom onto the selected node' : 'Select a node to focus'}
       >
-        <ZoomOutIcon width={14} height={14} />
-      </button>
-      <span className="graph-zoom-readout" aria-label="Current zoom level">
-        {Math.round(zoom * 100)}%
-      </span>
-      <button
-        type="button"
-        className="graph-zoom-btn"
-        aria-label="Zoom in"
-        title="Zoom in"
-        onClick={() => void zoomIn({ duration: 150 })}
-      >
-        <ZoomInIcon width={14} height={14} />
+        <FocusIcon width={14} height={14} />
+        <span>Focus</span>
       </button>
       <button
         type="button"
-        className="graph-zoom-btn"
-        aria-label="Fit graph to view"
-        title="Fit to view"
-        onClick={() => void fitView({ padding: 0.14, maxZoom: 1.15, duration: 180 })}
+        className="graph-fullscreen-btn"
+        aria-pressed={fullscreen}
+        aria-label={fullscreen ? 'Exit fullscreen graph' : 'Enter fullscreen graph'}
+        title={fullscreen ? 'Exit fullscreen (Esc)' : 'Expand graph fullscreen'}
+        onClick={onToggleFullscreen}
       >
-        <FitViewIcon width={14} height={14} />
-        <span>Fit</span>
+        {fullscreen ? <MinimizeIcon width={14} height={14} /> : <MaximizeIcon width={14} height={14} />}
+        <span>{fullscreen ? 'Exit' : 'Fullscreen'}</span>
       </button>
-    </div>
+    </>
   );
 }
 
@@ -111,14 +140,27 @@ function GraphCanvasInner({ report, onSelect, onClearSelection, selectedId, impa
   const [query, setQuery] = useState('');
   const [showExternal, setShowExternal] = useState(true);
   const [onlyCycles, setOnlyCycles] = useState(false);
+  const [connectedOnly, setConnectedOnly] = useState(false);
   const [showMiniMap, setShowMiniMap] = useState(false);
+  const [fullscreen, setFullscreen] = useState(false);
   const trimmedQuery = query.trim();
   const compactViewport = useCompactViewport(760);
-  const { fitView } = useReactFlow();
+  const { fitView, setCenter, getZoom } = useReactFlow();
 
+  const activeConnectedTo = connectedOnly && selectedId ? selectedId : null;
+  const impactIds = useMemo(
+    () => impact?.affected_files.map((item) => item.path) ?? [],
+    [impact],
+  );
   const baseLayout = useMemo(
-    () => computeFlowLayout(report, { query: trimmedQuery, showExternal, onlyCycles }),
-    [report, trimmedQuery, showExternal, onlyCycles],
+    () => computeFlowLayout(report, {
+      query: trimmedQuery,
+      showExternal,
+      onlyCycles,
+      connectedTo: activeConnectedTo,
+      impactIds,
+    }),
+    [report, trimmedQuery, showExternal, onlyCycles, activeConnectedTo, impactIds],
   );
   const styled = useMemo(
     () => styleFlowLayout(baseLayout, { selectedId, impact }),
@@ -132,23 +174,61 @@ function GraphCanvasInner({ report, onSelect, onClearSelection, selectedId, impa
       if (node.position.x < minX) minX = node.position.x;
       if (node.position.y < minY) minY = node.position.y;
     }
-    const zoom = compactViewport ? 0.62 : 0.72;
+    const zoom = compactViewport ? 0.56 : 0.72;
     return { x: (compactViewport ? 18 : 40) - minX * zoom, y: (compactViewport ? 20 : 35) - minY * zoom, zoom };
   }, [baseLayout, compactViewport]);
 
-  // Keep nodes framed in view on initial mount and viewport orientation changes.
+  const focusNode = useCallback((nodeId: string, zoomOverride?: number) => {
+    const found = baseLayout.nodes.find((item) => item.raw.id === nodeId);
+    if (!found) return;
+    const nextZoom = zoomOverride ?? Math.max(0.95, getZoom());
+    void setCenter(found.position.x + 95, found.position.y + 27, { zoom: Math.min(1.5, nextZoom), duration: 220 });
+  }, [baseLayout.nodes, getZoom, setCenter]);
+
+  const handleFocusSelected = useCallback(() => {
+    if (selectedId) focusNode(selectedId);
+  }, [focusNode, selectedId]);
+
+  // Escape exits fullscreen cleanly before Studio clears node selection.
+  useEffect(() => {
+    if (!fullscreen) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        event.stopPropagation();
+        setFullscreen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
+  }, [fullscreen]);
+
+  // Avoid unreadable micro-zoom on mount for large graphs; keep small/filtered/connected graphs fitted.
   useEffect(() => {
     if (!baseLayout.nodes.length) return;
     const frame = window.requestAnimationFrame(() => {
-      void fitView({ padding: 0.14, maxZoom: 1.05, minZoom: 0.2, duration: 0 });
+      if (baseLayout.nodes.length <= 18 || activeConnectedTo || onlyCycles || trimmedQuery) {
+        void fitView({ padding: 0.14, maxZoom: 1.08, minZoom: 0.25, duration: 0 });
+      } else if (selectedId && baseLayout.nodes.some((item) => item.raw.id === selectedId)) {
+        focusNode(selectedId, compactViewport ? 0.58 : 0.78);
+      } else {
+        void fitView({ padding: 0.12, maxZoom: 1.0, minZoom: compactViewport ? 0.45 : 0.58, duration: 0 });
+      }
     });
     return () => window.cancelAnimationFrame(frame);
-  }, [baseLayout, compactViewport, fitView]);
+  }, [activeConnectedTo, baseLayout.nodes.length, compactViewport, fitView, focusNode, fullscreen, onlyCycles, selectedId, trimmedQuery]);
 
   const handleNodeClick = useCallback((_: unknown, node: Node<FlowNodeData>) => onSelect(node.id), [onSelect]);
+  const handleNodeDoubleClick = useCallback((_: unknown, node: Node<FlowNodeData>) => {
+    onSelect(node.id);
+    focusNode(node.id, 1.0);
+  }, [focusNode, onSelect]);
 
   return (
-    <div className="graph-container" aria-label="Dependency graph">
+    <div
+      className={fullscreen ? 'graph-container graph-fullscreen' : 'graph-container'}
+      aria-label="Dependency graph"
+    >
       <div className="graph-toolbar">
         <span className="graph-count">
           {styled.nodes.length} nodes · {styled.edges.length} edges{impact && ` · ${impact.total_count} affected`}
@@ -158,25 +238,32 @@ function GraphCanvasInner({ report, onSelect, onClearSelection, selectedId, impa
           <input id="graph-search" className="input" placeholder="Search files or packages" value={query} onChange={(event) => setQuery(event.target.value)} />
           <label className="filter-toggle"><input type="checkbox" checked={showExternal} onChange={(event) => setShowExternal(event.target.checked)} /> Packages</label>
           <label className="filter-toggle"><input type="checkbox" checked={onlyCycles} onChange={(event) => setOnlyCycles(event.target.checked)} /> Cycles only</label>
+          <label className="filter-toggle" title={selectedId ? 'Show only the selected node and its direct connections' : 'Select a node first'}>
+            <input type="checkbox" checked={connectedOnly} disabled={!selectedId} onChange={(event) => setConnectedOnly(event.target.checked)} /> Connected only
+          </label>
           <label className="filter-toggle"><input type="checkbox" checked={showMiniMap} onChange={(event) => setShowMiniMap(event.target.checked)} /> MiniMap</label>
-          <GraphZoomControls />
+          <GraphZoomControls
+            canFocus={Boolean(selectedId)}
+            onFocusSelected={handleFocusSelected}
+            fullscreen={fullscreen}
+            onToggleFullscreen={() => setFullscreen((prev) => !prev)}
+          />
           {onClearSelection && (selectedId || impact) && <button
             type="button"
             className="graph-reset-button"
-            onClick={onClearSelection}
+            onClick={() => { setConnectedOnly(false); onClearSelection(); }}
             aria-label={impact ? 'Reset impact and clear selection' : 'Clear selection'}
           >{impact ? 'Reset impact' : 'Clear selection'}</button>}
         </div>
       </div>
       <div className="graph-stage">
         <ReactFlow
-          key={`${trimmedQuery}\0${showExternal}\0${onlyCycles}`}
+          key={`${trimmedQuery}\0${showExternal}\0${onlyCycles}\0${activeConnectedTo ?? ''}`}
           nodes={styled.nodes}
           edges={styled.edges}
           nodeTypes={nodeTypes}
           onNodeClick={handleNodeClick}
-          fitView
-          fitViewOptions={{ padding: 0.14, maxZoom: 1.05, minZoom: 0.2 }}
+          onNodeDoubleClick={handleNodeDoubleClick}
           defaultViewport={initialViewport}
           minZoom={0.08}
           maxZoom={2}
