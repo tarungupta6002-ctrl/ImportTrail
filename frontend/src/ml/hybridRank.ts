@@ -38,7 +38,8 @@ const STOP_WORDS = new Set([
   'when', 'where', 'which', 'who', 'why', 'will', 'with', 'work', 'works',
   'would', 'you', 'your',
 ]);
-const TEST_INTENT = new Set(['test', 'tests', 'testing', 'spec', 'specs', 'mock', 'fixture', 'assert', 'vitest', 'pytest']);
+const TEST_INTENT = new Set(['tests', 'testing', 'spec', 'specs', 'mock', 'mocks', 'fixture', 'fixtures', 'assert', 'vitest', 'pytest', 'jest']);
+const TEST_VERB_RE = /\b(?:function|method|helper|matcher|to|can|will|should|would|does|did|do)\s+test\b|\btest\s+(?:whether|if|that|against)\b/i;
 const SCRIPT_INTENT = new Set([
   'script', 'scripts', 'seed', 'seeding', 'migration', 'migrate',
   'cli', 'command', 'commands', 'argv', 'args', 'argument', 'arguments',
@@ -93,7 +94,7 @@ function stem(word: string): string {
   if (word.endsWith('es') && word.length > 4 && 'sxzho'.includes(word[word.length - 3])) return word.slice(0, -2);
   let out = word;
   if (out.endsWith('s') && !out.endsWith('ss') && out.length > 3) out = out.slice(0, -1);
-  if (out.endsWith('e') && out.length > 5) return out.slice(0, -1);
+  if (out.endsWith('e') && out.length > 4) return out.slice(0, -1);
   return out;
 }
 
@@ -330,15 +331,41 @@ export function findMatchingLines(chunk: MLChunk, query: string, maxLines = 8): 
   return rankMatchingLines(chunk, query, maxLines).lines;
 }
 
-function roleMultiplier(path: string, rawWords: Set<string>, text = '', name: string | null = null, usageIntent = false): number {
+function hasTestIntent(query: string, rawWords: Set<string>): boolean {
+  if ([...rawWords].some((w) => TEST_INTENT.has(w))) return true;
+  if (!rawWords.has('test')) return false;
+  return !TEST_VERB_RE.test(query);
+}
+
+function isTypeOnlyPath(path: string): boolean {
   const low = path.toLowerCase();
-  const wantsTest = [...rawWords].some((w) => TEST_INTENT.has(w));
+  const base = low.slice(low.lastIndexOf('/') + 1);
+  return (
+    low.endsWith('.d.ts') ||
+    low.endsWith('.d.mts') ||
+    low.endsWith('.d.cts') ||
+    base === 'types.ts' ||
+    base === 'types.tsx' ||
+    base === 'interfaces.ts'
+  );
+}
+
+function roleMultiplier(query: string, path: string, rawWords: Set<string>, text = '', name: string | null = null, usageIntent = false): number {
+  const low = path.toLowerCase();
+  const wantsTest = hasTestIntent(query, rawWords);
   const wantsScript = [...rawWords].some((w) => SCRIPT_INTENT.has(w));
   const wantsUi = [...rawWords].some((w) => FRAMEWORK_UI_INTENT.has(w));
-  const isTest = low.includes('.test.') || low.includes('.spec.') || low.startsWith('tests/') || low.includes('/tests/') || low.includes('/__tests__/');
+  const isTest =
+    low.includes('.test.') ||
+    low.includes('.spec.') ||
+    low.startsWith('test/') ||
+    low.startsWith('tests/') ||
+    low.startsWith('__tests__/') ||
+    low.includes('/test/') ||
+    low.includes('/tests/') ||
+    low.includes('/__tests__/');
   if (isTest && !wantsTest) return 0.60;
-  const isDts = low.endsWith('.d.ts') || low.endsWith('.d.mts') || low.endsWith('.d.cts');
-  if (isDts && ![...rawWords].some((w) => TYPE_INTENT.has(w))) return 0.55;
+  if (isTypeOnlyPath(path) && ![...rawWords].some((w) => TYPE_INTENT.has(w))) return 0.55;
   const isCli = low.startsWith('bin/') || low.includes('/bin/');
   const isScript = isCli || low.startsWith('scripts/') || low.includes('/seed-') || low.startsWith('seed-');
   if (isScript) {
@@ -624,7 +651,7 @@ export function rankHybridResults(
       redundantModulePenalty +
       containerClassPenalty;
 
-    const score = Math.max(0, (rrf + bonus) * roleMultiplier(chunk.path, rawWords, chunk.text, chunk.name, usageIntent));
+    const score = Math.max(0, (rrf + bonus) * roleMultiplier(query, chunk.path, rawWords, chunk.text, chunk.name, usageIntent));
 
     // Calibrated confidence: only mark strong when evidence is decisive (avoids noisy Best Match badges).
     let confidence: MatchConfidence = 'weak';

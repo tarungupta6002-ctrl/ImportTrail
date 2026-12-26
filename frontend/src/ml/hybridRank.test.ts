@@ -531,4 +531,60 @@ describe('hybridRank', () => {
     expect(outcome.hits[0].chunk.path).toBe('src/lib/inventory.ts');
     expect(outcome.hits[0].chunk.name).toBe('availableStock');
   });
+
+  it('damps singular test/ directories on verb "test" and damps type-only files vs implementations', () => {
+    const impl = {
+      ...healthChunk,
+      id: 'lib/picomatch.js:1:function',
+      path: 'lib/picomatch.js',
+      name: 'picomatch',
+      text: 'function picomatch(glob, options) { return isMatch(glob, options); }',
+    };
+    const testHit = {
+      ...healthChunk,
+      id: 'test/api.scan.js:1:module',
+      path: 'test/api.scan.js',
+      name: null,
+      text: 'assert(picomatch.scan("a/b").isGlob); // test whether path matches glob',
+    };
+    const matchRes = rankHybridResults(
+      'How does the matcher function test whether a file path matches a glob?',
+      [
+        { chunk: testHit, score: 0.44, graph_context: { imports: [], dependents: [] } },
+        { chunk: impl, score: 0.42, graph_context: { imports: [], dependents: [] } },
+      ],
+      [
+        { chunk: impl, rank: 1, score: 0.016, lexical_rank: 1, lexical_score: 18, semantic_rank: null, semantic_score: null, confidence: 'strong' as const },
+        { chunk: testHit, rank: 2, score: 0.015, lexical_rank: 2, lexical_score: 16, semantic_rank: null, semantic_score: null, confidence: 'moderate' as const },
+      ],
+    );
+    expect(matchRes.hits[0].chunk.path).toBe('lib/picomatch.js');
+
+    const mergeImpl = {
+      ...healthChunk,
+      id: 'lib/merge-configs.ts:1:function',
+      path: 'lib/merge-configs.ts',
+      name: 'mergeConfigs',
+      text: 'export function mergeConfigs(base, ext) { return { ...base, ...ext }; }',
+    };
+    const typesOnly = {
+      ...healthChunk,
+      id: 'lib/types.ts:1:module',
+      path: 'lib/types.ts',
+      name: null,
+      text: 'export interface Config { mergeConfigs?: boolean; rules?: string[]; }',
+    };
+    const typeRes = rankHybridResults(
+      'How are custom configuration objects merged with default rules?',
+      [
+        { chunk: typesOnly, score: 0.46, graph_context: { imports: [], dependents: [] } },
+        { chunk: mergeImpl, score: 0.45, graph_context: { imports: [], dependents: [] } },
+      ],
+      [
+        { chunk: mergeImpl, rank: 1, score: 0.016, lexical_rank: 1, lexical_score: 16, semantic_rank: null, semantic_score: null, confidence: 'moderate' as const },
+        { chunk: typesOnly, rank: 2, score: 0.015, lexical_rank: 2, lexical_score: 15, semantic_rank: null, semantic_score: null, confidence: 'moderate' as const },
+      ],
+    );
+    expect(typeRes.hits[0].chunk.path).toBe('lib/merge-configs.ts');
+  });
 });

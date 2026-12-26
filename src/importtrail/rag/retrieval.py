@@ -28,7 +28,8 @@ _STOP_WORDS = frozenset({
     "when", "where", "which", "who", "why", "will", "with", "work", "works",
     "would", "you", "your",
 })
-_TEST_INTENT_WORDS = frozenset({"test", "tests", "testing", "spec", "specs", "mock", "fixture", "assert", "vitest", "pytest"})
+_TEST_INTENT_WORDS = frozenset({"tests", "testing", "spec", "specs", "mock", "mocks", "fixture", "fixtures", "assert", "vitest", "pytest", "jest"})
+_TEST_VERB_RE = re.compile(r"\b(?:function|method|helper|matcher|to|can|will|should|would|does|did|do)\s+test\b|\btest\s+(?:whether|if|that|against)\b", re.IGNORECASE)
 _SCRIPT_INTENT_WORDS = frozenset({
     "script", "scripts", "seed", "seeding", "migration", "migrate",
     "cli", "command", "commands", "argv", "args", "argument", "arguments",
@@ -318,16 +319,32 @@ def _exact_exported_declaration_line(chunk: Chunk, ident_lower: str) -> int | No
     return None
 
 
-def _file_role_multiplier(path: str, query_words: set[str]) -> float:
-    """Apply intent-aware weighting to test/seed/script and UI page files."""
+def _is_type_only_path(path: str) -> bool:
     low = path.lower()
-    wants_test = bool(query_words & _TEST_INTENT_WORDS)
+    base = low.rsplit("/", 1)[-1]
+    return low.endswith((".d.ts", ".d.mts", ".d.cts")) or base in ("types.ts", "types.tsx", "interfaces.ts")
+
+
+def _has_test_intent(query: str, query_words: set[str]) -> bool:
+    if query_words & _TEST_INTENT_WORDS:
+        return True
+    if "test" not in query_words:
+        return False
+    # Ignore the verb form ("does the function test whether...") while honoring
+    # noun/test-suite intent ("where is the authCheck test?").
+    return not _TEST_VERB_RE.search(query)
+
+
+def _file_role_multiplier(path: str, query_words: set[str], *, wants_test: bool | None = None) -> float:
+    """Apply intent-aware weighting to test/seed/script/type and UI page files."""
+    low = path.lower()
+    if wants_test is None:
+        wants_test = bool(query_words & _TEST_INTENT_WORDS)
     wants_script = bool(query_words & _SCRIPT_INTENT_WORDS)
     wants_ui = bool(query_words & {"page", "modal", "button", "dialog", "banner", "header", "footer", "drawer", "panel", "card", "component"})
     if _is_test_path(path) and not wants_test:
         return 0.60
-    is_dts = low.endswith((".d.ts", ".d.mts", ".d.cts"))
-    if is_dts and not (query_words & _TYPE_INTENT_WORDS):
+    if _is_type_only_path(path) and not (query_words & _TYPE_INTENT_WORDS):
         return 0.55
     is_cli = low.startswith("bin/") or "/bin/" in low
     is_script = is_cli or low.startswith("scripts/") or "/seed-" in low or low.startswith("seed-")
@@ -560,14 +577,19 @@ def retrieve(index: SQLiteIndex, query: str, *, mode: RetrievalMode = "hybrid",
                             kind_mult *= 0.86
                         elif len(chunk.text) > 4800:
                             kind_mult *= 0.85
-                        role_mult = _file_role_multiplier(chunk.path, query_words)
+                        wants_test = _has_test_intent(query, query_words)
+                        role_mult = _file_role_multiplier(chunk.path, query_words, wants_test=wants_test)
                         # Strongly prefer production definitions over test-file shadows
                         # unless the user explicitly asked for tests.
-                        wants_test = bool(query_words & _TEST_INTENT_WORDS)
                         if is_exact_def and _is_test_path(chunk.path) and not wants_test:
                             role_mult = min(role_mult, 0.25)
-                        # Prefer canonical TS implementation over duplicate JS shim when names match.
-                        ext_mult = 1.05 if chunk.path.endswith((".ts", ".tsx")) else 1.0
+                        # Prefer canonical TS implementation over duplicate JS shim when names match,
+                        # without boosting declaration/type-only files.
+                        ext_mult = (
+                            1.05
+                            if chunk.path.endswith((".ts", ".tsx")) and not _is_type_only_path(chunk.path)
+                            else 1.0
+                        )
                         # Scale name/path bonuses by coverage so matching 1 generic concept in a
                         # filename cannot overwhelm multi-concept matches in the implementation body.
                         boost_scale = 0.35 + 0.65 * coverage
@@ -693,12 +715,13 @@ def retrieve(index: SQLiteIndex, query: str, *, mode: RetrievalMode = "hybrid",
     hits: list[RetrievalHit] = []
     for rank, chunk_id in enumerate(selected_ids, 1):
         meta = hit_meta.get(chunk_id)
+        reported_lex_rank = rank if (mode == "lexical" and filter_stop_words) else lexical_ranks.get(chunk_id)
         rrf_score = sum(1 / (rrf_k + component_rank) for component_rank in
                         (lexical_ranks.get(chunk_id), semantic_ranks.get(chunk_id))
                         if component_rank is not None)
         hits.append(RetrievalHit(
             chunks[chunk_id], rank, rrf_score,
-            lexical_ranks.get(chunk_id), lexical_scores.get(chunk_id),
+            reported_lex_rank, lexical_scores.get(chunk_id),
             semantic_ranks.get(chunk_id), semantic_scores.get(chunk_id),
             confidence=meta["confidence"] if meta else None,
             matched_terms=meta["matched_terms"] if meta else (),

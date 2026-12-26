@@ -319,3 +319,34 @@ def test_body_only_bm25_and_split_recall_column_and_silent_e_stemming(
     for base, inflected in (("cache", "cached"), ("parse", "parsed"), ("store", "stored"), ("merge", "merged")):
         assert _stem_token(base) == _stem_token(inflected)
 
+
+def test_role_damping_for_type_only_files_and_verb_test_intent(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from importtrail.rag.retrieval import _file_role_multiplier, _has_test_intent, retrieve
+
+    assert _has_test_intent("How does the matcher function test whether a path matches?", {"how", "does", "the", "matcher", "function", "test", "whether", "a", "path", "matches"}) is False
+    assert _has_test_intent("Where is the authCheck test?", {"where", "is", "the", "authcheck", "test"}) is True
+    assert _has_test_intent("How are listeners cleaned up in tests?", {"how", "are", "listeners", "cleaned", "up", "in", "tests"}) is True
+    assert _file_role_multiplier("lib/types.ts", {"merge", "configs"}) < 1.0
+    assert _file_role_multiplier("lib/types.ts", {"merge", "types"}) == 1.16
+    assert _file_role_multiplier("src/types.ts", {"merge", "types"}) == 1.0
+    assert _file_role_multiplier("deep-map/path.d.ts", {"path", "update"}) < 1.0
+    assert _file_role_multiplier("test/braces.js", {"brace", "parse"}, wants_test=False) < 1.0
+
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "cache"))
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+    root = tmp_path / "repo"
+    (root / "lib").mkdir(parents=True)
+    # Create a large function split across multiple slices to verify post-dedup sequential lexical_rank.
+    body = "\n".join(f"  const step{i} = mergeConfigItem(a, b, {i});" for i in range(120))
+    (root / "lib" / "big.ts").write_text(f"export function mergeConfigs(a: any, b: any) {{\n{body}\n  return a;\n}}\n", encoding="utf-8")
+    (root / "lib" / "types.ts").write_text("export interface MergeConfigs { a: string; b: string; }\n", encoding="utf-8")
+    (root / "lib" / "small.ts").write_text("export function mergeHelper(a: any, b: any) { return mergeConfigs(a, b); }\n", encoding="utf-8")
+    index_repository_lexical(root)
+    with open_lexical_index(root) as idx:
+        rep = retrieve(idx, "How are configs merged?", mode="lexical", limit=10, filter_stop_words=True)
+        assert [h.lexical_rank for h in rep.hits] == list(range(1, len(rep.hits) + 1))
+        assert rep.hits[0].chunk.path == "lib/big.ts"
+
+
