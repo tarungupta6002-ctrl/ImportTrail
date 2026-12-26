@@ -17,7 +17,7 @@ class IndexMetadata:
     chunking_version: str
     embedding_model: str
     embedding_revision: str
-    schema_version: int = 2
+    schema_version: int = 3
     alias_config_hash: str = ""
 
     def to_dict(self) -> dict[str, Any]:

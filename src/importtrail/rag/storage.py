@@ -17,7 +17,7 @@ from importtrail.ml.models import Chunk
 from importtrail.models import ExportRecord, ImportRecord, ImportedSymbol
 from importtrail.rag.models import EmbeddingRecord, FileMetadata, IndexedFile, IndexMetadata
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 LEXICAL_MODEL = "lexical-fts5"
 LEXICAL_REVISION = "bm25-4"
 _FTS_TOKEN_RE = re.compile(r"[A-Za-z0-9_]+")
@@ -253,7 +253,7 @@ class SQLiteIndex:
                 time.sleep(delay)
                 delay = min(delay * 2, 0.1)
 
-    def _create_v2_tables(self) -> None:
+    def _create_v3_tables(self) -> None:
         statements = (
             "CREATE TABLE IF NOT EXISTS metadata (key TEXT PRIMARY KEY, value TEXT NOT NULL)",
             """CREATE TABLE files (
@@ -261,10 +261,13 @@ class SQLiteIndex:
                 size_bytes INTEGER NOT NULL, modified_ns INTEGER NOT NULL
             )""",
             """CREATE TABLE chunks (
-                id TEXT PRIMARY KEY, file_path TEXT NOT NULL REFERENCES files(path) ON DELETE CASCADE,
+                rowid_pk INTEGER PRIMARY KEY AUTOINCREMENT,
+                id TEXT NOT NULL UNIQUE,
+                file_path TEXT NOT NULL REFERENCES files(path) ON DELETE CASCADE,
                 kind TEXT NOT NULL, name TEXT, start_line INTEGER NOT NULL,
                 end_line INTEGER NOT NULL, text TEXT NOT NULL
             )""",
+            "CREATE INDEX idx_chunks_file_path ON chunks(file_path)",
             """CREATE TABLE embeddings (
                 chunk_id TEXT PRIMARY KEY REFERENCES chunks(id) ON DELETE CASCADE,
                 model TEXT NOT NULL, revision TEXT NOT NULL,
@@ -296,6 +299,33 @@ class SQLiteIndex:
                 PRIMARY KEY (file_path, ordinal)
             )""",
             "CREATE INDEX idx_exports_name ON exports(name)",
+            """CREATE TABLE file_links (
+                source_path TEXT NOT NULL REFERENCES files(path) ON DELETE CASCADE,
+                target_path TEXT NOT NULL REFERENCES files(path) ON DELETE CASCADE,
+                kind TEXT NOT NULL CHECK (kind IN ('dts_doc_of', 'test_of', 'reexport_of')),
+                depth INTEGER NOT NULL DEFAULT 1 CHECK (depth >= 1),
+                line INTEGER NOT NULL DEFAULT 1 CHECK (line >= 1),
+                PRIMARY KEY (source_path, target_path, kind)
+            )""",
+            "CREATE INDEX idx_file_links_target ON file_links(target_path, kind)",
+            """CREATE TABLE symbol_docs (
+                runtime_path TEXT NOT NULL REFERENCES files(path) ON DELETE CASCADE,
+                symbol_name TEXT NOT NULL,
+                doc_source_path TEXT NOT NULL REFERENCES files(path) ON DELETE CASCADE,
+                doc_line INTEGER NOT NULL CHECK (doc_line >= 1),
+                doc_text TEXT NOT NULL,
+                PRIMARY KEY (runtime_path, symbol_name, doc_source_path, doc_line)
+            )""",
+            "CREATE INDEX idx_symbol_docs_source ON symbol_docs(doc_source_path)",
+            """CREATE TABLE chunk_calls (
+                caller_chunk_id TEXT NOT NULL REFERENCES chunks(id) ON DELETE CASCADE,
+                callee_chunk_id TEXT NOT NULL REFERENCES chunks(id) ON DELETE CASCADE,
+                line INTEGER NOT NULL CHECK (line >= 1),
+                via_symbol TEXT NOT NULL DEFAULT '',
+                resolution TEXT NOT NULL CHECK (resolution IN ('local', 'imported', 'barrel')),
+                PRIMARY KEY (caller_chunk_id, callee_chunk_id, line, via_symbol)
+            )""",
+            "CREATE INDEX idx_chunk_calls_callee ON chunk_calls(callee_chunk_id)",
             """CREATE VIRTUAL TABLE chunks_fts USING fts5(
                 chunk_id UNINDEXED,
                 path_tokens,
@@ -307,13 +337,24 @@ class SQLiteIndex:
         for statement in statements:
             self._connection.execute(statement)
 
-    def _upgrade_v1_to_v2(self) -> None:
-        """Atomically rebuild derived schema v1 tables into schema v2 inside a transaction."""
+    def _upgrade_to_v3(self) -> None:
+        """Atomically rebuild derived schema v1/v2 tables into schema v3 inside a transaction."""
         for trigger in ("chunks_insert", "chunks_delete", "chunks_update"):
             self._connection.execute(f"DROP TRIGGER IF EXISTS {trigger}")
-        for table in ("chunks_fts", "imported_symbols", "exports", "imports", "embeddings", "chunks", "files"):
+        for table in (
+            "chunks_fts",
+            "chunk_calls",
+            "symbol_docs",
+            "file_links",
+            "imported_symbols",
+            "exports",
+            "imports",
+            "embeddings",
+            "chunks",
+            "files",
+        ):
             self._connection.execute(f"DROP TABLE IF EXISTS {table}")
-        self._create_v2_tables()
+        self._create_v3_tables()
         self._connection.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
         self._db_schema_version = SCHEMA_VERSION
         self._fts_col_count = 5
@@ -333,7 +374,7 @@ class SQLiteIndex:
                         "SELECT name FROM sqlite_master WHERE name NOT LIKE 'sqlite_%'").fetchall()
                     if objects:
                         raise ValueError("Unversioned database is not an ImportTrail index")
-                    self._create_v2_tables()
+                    self._create_v3_tables()
                     self._connection.execute("INSERT INTO metadata VALUES (?, ?)",
                                              ("identity", json.dumps(self.metadata.to_dict(), sort_keys=True)))
                     self._connection.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
@@ -343,7 +384,7 @@ class SQLiteIndex:
                 if self._connection.in_transaction:
                     self._connection.rollback()
                 raise
-        if version not in (1, SCHEMA_VERSION):
+        if version not in (1, 2, SCHEMA_VERSION):
             raise ValueError(f"Unsupported index schema version: {version}")
         row = self._connection.execute("SELECT value FROM metadata WHERE key = 'identity'").fetchone()
         if row is None:
@@ -354,8 +395,8 @@ class SQLiteIndex:
             raise ValueError("Index belongs to another repository or exclusion configuration")
         self._db_schema_version = version
         self._fts_col_count = len(self._connection.execute("PRAGMA table_info(chunks_fts)").fetchall()) if version >= 2 else 2
-        if version == 1:
-            # Leave v1 untouched on read-only opens; rebuild atomically in reset_for_configuration().
+        if version < SCHEMA_VERSION:
+            # Leave v1/v2 untouched on read-only opens; rebuild atomically in reset_for_configuration().
             self.schema_outdated = True
             self.needs_rebuild = True
         elif previous != current or self._fts_col_count < 5:
@@ -368,11 +409,11 @@ class SQLiteIndex:
             raise RuntimeError("Reset index configuration before writing")
 
     def reset_for_configuration(self) -> None:
-        """Invalidate derived data on producer change and atomically migrate v1 to v2."""
+        """Invalidate derived data on producer change and atomically migrate v1/v2 to v3."""
         if not self._connection.in_transaction:
             raise RuntimeError("Index reset requires a transaction")
-        if self._db_schema_version == 1:
-            self._upgrade_v1_to_v2()
+        if self._db_schema_version < SCHEMA_VERSION:
+            self._upgrade_to_v3()
             self._connection.execute("UPDATE metadata SET value = ? WHERE key = 'identity'",
                                      (json.dumps(self.metadata.to_dict(), sort_keys=True),))
             self.needs_rebuild = False
@@ -402,7 +443,7 @@ class SQLiteIndex:
         if not self._connection.in_transaction:
             raise RuntimeError("Index identity refresh requires a transaction")
         version = int(self._connection.execute("PRAGMA user_version").fetchone()[0])
-        if version not in (1, SCHEMA_VERSION):
+        if version not in (1, 2, SCHEMA_VERSION):
             raise ValueError(f"Unsupported index schema version: {version}")
         row = self._connection.execute("SELECT value FROM metadata WHERE key = 'identity'").fetchone()
         if row is None:
@@ -413,7 +454,7 @@ class SQLiteIndex:
             raise ValueError("Index belongs to another repository or exclusion configuration")
         self._db_schema_version = version
         self._fts_col_count = len(self._connection.execute("PRAGMA table_info(chunks_fts)").fetchall()) if version >= 2 else 2
-        self.schema_outdated = version == 1
+        self.schema_outdated = version < SCHEMA_VERSION
         self.needs_rebuild = self.schema_outdated or previous != current or self._fts_col_count < 5
 
     def _check_key(self, relative: str) -> None:
@@ -443,21 +484,32 @@ class SQLiteIndex:
             (file.path, file.content_hash, file.size_bytes, file.modified_ns))
 
     def put_chunk(self, chunk: Chunk) -> None:
-        """Insert or update a source chunk and its weighted split-token FTS5 row."""
+        """Insert or update a source chunk and its rowid-synced FTS5 row in O(log N)."""
         self._require_transaction()
         self._check_path(chunk.path)
         if chunk.start_line < 1 or chunk.end_line < chunk.start_line:
             raise ValueError("Invalid chunk line range")
-        self._connection.execute("""INSERT INTO chunks VALUES (?, ?, ?, ?, ?, ?, ?)
-            ON CONFLICT(id) DO UPDATE SET file_path=excluded.file_path, kind=excluded.kind,
-            name=excluded.name, start_line=excluded.start_line, end_line=excluded.end_line,
-            text=excluded.text""", (chunk.id, chunk.path, chunk.kind, chunk.name,
-                                     chunk.start_line, chunk.end_line, chunk.text))
+        existing = self._connection.execute(
+            "SELECT rowid_pk FROM chunks WHERE id = ?", (chunk.id,)
+        ).fetchone()
+        row = self._connection.execute(
+            """INSERT INTO chunks(id, file_path, kind, name, start_line, end_line, text)
+               VALUES (?, ?, ?, ?, ?, ?, ?)
+               ON CONFLICT(id) DO UPDATE SET file_path=excluded.file_path, kind=excluded.kind,
+               name=excluded.name, start_line=excluded.start_line, end_line=excluded.end_line,
+               text=excluded.text
+               RETURNING rowid_pk""",
+            (chunk.id, chunk.path, chunk.kind, chunk.name,
+             chunk.start_line, chunk.end_line, chunk.text),
+        ).fetchone()
+        rowid_pk = int(row[0])
+        if existing is not None:
+            self._connection.execute("DELETE FROM chunks_fts WHERE rowid = ?", (rowid_pk,))
         path_tokens, symbol_tokens, body_tokens, body_split_tokens = _fts_columns_for_chunk(chunk)
-        self._connection.execute("DELETE FROM chunks_fts WHERE chunk_id = ?", (chunk.id,))
         self._connection.execute(
-            "INSERT INTO chunks_fts(chunk_id, path_tokens, symbol_tokens, body_tokens, body_split_tokens) VALUES (?, ?, ?, ?, ?)",
-            (chunk.id, path_tokens, symbol_tokens, body_tokens, body_split_tokens),
+            "INSERT INTO chunks_fts(rowid, chunk_id, path_tokens, symbol_tokens, body_tokens, body_split_tokens) "
+            "VALUES (?, ?, ?, ?, ?, ?)",
+            (rowid_pk, chunk.id, path_tokens, symbol_tokens, body_tokens, body_split_tokens),
         )
 
     def put_embedding(self, embedding: EmbeddingRecord) -> None:
@@ -612,11 +664,116 @@ class SQLiteIndex:
         vector = struct.unpack(f"<{row['dimensions']}d", row["vector"])
         return EmbeddingRecord(row["chunk_id"], vector, row["model"], row["revision"])
 
+    def put_file_links(self, source_path: str, records: tuple[tuple[str, str, int, int], ...]) -> None:
+        """Replace outgoing graph file links ``(target_path, kind, depth, line)`` for one source file."""
+        self._require_transaction()
+        self._check_path(source_path)
+        self._connection.execute("DELETE FROM file_links WHERE source_path = ?", (source_path,))
+        if not records:
+            return
+        for target_path, kind, depth, line in records:
+            self._check_path(target_path)
+            if kind not in ("dts_doc_of", "test_of", "reexport_of"):
+                raise ValueError(f"Unsupported file link kind: {kind}")
+            if depth < 1 or line < 1:
+                raise ValueError("File link depth and line must be >= 1")
+        self._connection.executemany(
+            "INSERT OR REPLACE INTO file_links(source_path, target_path, kind, depth, line) "
+            "VALUES (?, ?, ?, ?, ?)",
+            [(source_path, target, kind, depth, line) for target, kind, depth, line in records],
+        )
+
+    def get_file_links(self, path: str, *, direction: str = "outgoing", kind: str | None = None) -> tuple[dict[str, object], ...]:
+        """Query persisted ``file_links`` by source (outgoing) or target (incoming)."""
+        self._check_path(path)
+        col = "source_path" if direction == "outgoing" else "target_path" if direction == "incoming" else None
+        if col is None:
+            raise ValueError("direction must be 'outgoing' or 'incoming'")
+        if kind is None:
+            cursor = self._connection.execute(
+                f"SELECT * FROM file_links WHERE {col} = ? ORDER BY source_path, target_path, kind", (path,)
+            )
+        else:
+            cursor = self._connection.execute(
+                f"SELECT * FROM file_links WHERE {col} = ? AND kind = ? ORDER BY source_path, target_path",
+                (path, kind),
+            )
+        return tuple(dict(row) for row in cursor)
+
+    def put_symbol_docs(self, runtime_path: str, records: tuple[tuple[str, str, int, str], ...]) -> None:
+        """Replace sibling declaration docs ``(symbol_name, doc_source_path, doc_line, doc_text)``."""
+        self._require_transaction()
+        self._check_path(runtime_path)
+        self._connection.execute("DELETE FROM symbol_docs WHERE runtime_path = ?", (runtime_path,))
+        if not records:
+            return
+        for _sym, doc_source_path, doc_line, _doc_text in records:
+            self._check_path(doc_source_path)
+            if doc_line < 1:
+                raise ValueError("Symbol doc line must be >= 1")
+        self._connection.executemany(
+            "INSERT OR REPLACE INTO symbol_docs(runtime_path, symbol_name, doc_source_path, doc_line, doc_text) "
+            "VALUES (?, ?, ?, ?, ?)",
+            [(runtime_path, sym, src, line, text) for sym, src, line, text in records],
+        )
+
+    def get_symbol_docs(self, runtime_path: str, symbol_name: str | None = None) -> tuple[dict[str, object], ...]:
+        """Look up persisted symbol documentation for one runtime file."""
+        self._check_path(runtime_path)
+        if symbol_name is None:
+            cursor = self._connection.execute(
+                "SELECT * FROM symbol_docs WHERE runtime_path = ? ORDER BY symbol_name, doc_source_path, doc_line",
+                (runtime_path,),
+            )
+        else:
+            cursor = self._connection.execute(
+                "SELECT * FROM symbol_docs WHERE runtime_path = ? AND symbol_name = ? "
+                "ORDER BY doc_source_path, doc_line",
+                (runtime_path, symbol_name),
+            )
+        return tuple(dict(row) for row in cursor)
+
+    def put_chunk_calls(self, caller_chunk_id: str, records: tuple[tuple[str, int, str, str], ...]) -> None:
+        """Replace outgoing call edges ``(callee_chunk_id, line, via_symbol, resolution)``."""
+        self._require_transaction()
+        self._connection.execute("DELETE FROM chunk_calls WHERE caller_chunk_id = ?", (caller_chunk_id,))
+        if not records:
+            return
+        for _callee, line, _via, resolution in records:
+            if line < 1:
+                raise ValueError("Call edge line must be >= 1")
+            if resolution not in ("local", "imported", "barrel"):
+                raise ValueError(f"Unsupported call resolution: {resolution}")
+        self._connection.executemany(
+            "INSERT OR REPLACE INTO chunk_calls(caller_chunk_id, callee_chunk_id, line, via_symbol, resolution) "
+            "VALUES (?, ?, ?, ?, ?)",
+            [(caller_chunk_id, callee, line, via, res) for callee, line, via, res in records],
+        )
+
+    def get_chunk_calls(self, chunk_id: str, *, direction: str = "outgoing") -> tuple[dict[str, object], ...]:
+        """Query persisted ``chunk_calls`` by caller (outgoing) or callee (incoming)."""
+        col = "caller_chunk_id" if direction == "outgoing" else "callee_chunk_id" if direction == "incoming" else None
+        if col is None:
+            raise ValueError("direction must be 'outgoing' or 'incoming'")
+        cursor = self._connection.execute(
+            f"SELECT * FROM chunk_calls WHERE {col} = ? ORDER BY line, caller_chunk_id, callee_chunk_id",
+            (chunk_id,),
+        )
+        return tuple(dict(row) for row in cursor)
+
     def delete_file(self, path: str) -> None:
-        """Delete a file and all dependent chunks, vectors, imports, symbols, and FTS entries."""
+        """Delete a file and cascade chunks, FTS entries (by rowid), vectors, imports, symbols, and graph links."""
         self._require_transaction()
         self._check_key(path)
-        if self._db_schema_version >= 2:
+        if self._db_schema_version >= 3:
+            rowids = self._connection.execute(
+                "SELECT rowid_pk FROM chunks WHERE file_path = ?", (path,)
+            ).fetchall()
+            if rowids:
+                self._connection.executemany(
+                    "DELETE FROM chunks_fts WHERE rowid = ?", [(int(r[0]),) for r in rowids]
+                )
+        elif self._db_schema_version == 2:
             self._connection.execute(
                 "DELETE FROM chunks_fts WHERE chunk_id IN (SELECT id FROM chunks WHERE file_path = ?)",
                 (path,),
@@ -630,6 +787,13 @@ class SQLiteIndex:
     def count_chunks(self) -> int:
         """Return the number of indexed chunks without loading chunk text."""
         return int(self._connection.execute("SELECT COUNT(*) FROM chunks").fetchone()[0])
+
+    def count_embeddings(self, model: str, revision: str) -> int:
+        """Count persisted embeddings for one model identity without loading blobs."""
+        return int(self._connection.execute(
+            "SELECT COUNT(*) FROM embeddings WHERE model = ? AND revision = ?",
+            (model, revision),
+        ).fetchone()[0])
 
     def list_files(self) -> tuple[FileMetadata, ...]:
         """Return stored file metadata in stable path order."""

@@ -124,9 +124,9 @@ def test_v1_readonly_status_and_safe_transactional_migration_to_v2(
     report = index_repository_lexical(root)
     assert report.added == 1
     with sqlite3.connect(db_path) as conn:
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION == 2
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION == 3
         tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-        assert {"imports", "imported_symbols", "exports", "chunks_fts"}.issubset(tables)
+        assert {"imports", "imported_symbols", "exports", "file_links", "symbol_docs", "chunk_calls", "chunks_fts"}.issubset(tables)
     after = lexical_index_status(root)
     assert after["indexed"] is True and after["state"] == "ready"
     assert "schema_outdated" not in after

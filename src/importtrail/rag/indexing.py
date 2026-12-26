@@ -14,9 +14,10 @@ from importtrail.ml.chunking import _chunk_bytes
 from importtrail.ml.embeddings import EmbeddingProvider, encode_vectors
 from importtrail.ml.models import Chunk
 from importtrail.models import ExportRecord, ImportRecord, ImportedSymbol
-from importtrail.parser import extract_source, extract_source_with_symbols
+from importtrail.parser import extract_source, extract_source_with_symbols, parse_source_tree
 
 _DEFAULT_EXTRACT_SOURCE = extract_source
+_DEFAULT_CHUNK_BYTES = _chunk_bytes
 from importtrail.rag.models import EmbeddingRecord, FileMetadata, IndexedFile, IndexMetadata
 from importtrail.rag.storage import LEXICAL_MODEL, LEXICAL_REVISION, SQLiteIndex
 from importtrail.resolver import resolve_asset_import, resolve_import
@@ -194,11 +195,15 @@ def _index_repository(root: Path | str, provider: EmbeddingProvider | None, *,
         changed_paths = added_paths + modified_paths
         inventory_changed = bool(added_paths or deleted_paths or index.needs_rebuild)
 
-        cached: dict[str, IndexedFile | None] = {path: index.get_file(path) for path in unchanged_paths}
-        cached_imports = {path: item.imports for path, item in cached.items()
-                          if item is not None and (inventory_changed or any(
-                              record.resolution in ("asset", "unresolved")
-                              for record in item.imports))}
+        # Bulk-load imports in one SQL query instead of N+1 get_file() calls on unchanged files.
+        unchanged_set = set(unchanged_paths)
+        all_imports = index.list_all_imports() if unchanged_set else {}
+        cached_imports = {
+            path: records
+            for path in unchanged_paths
+            if (records := all_imports.get(path)) is not None
+            and (inventory_changed or any(record.resolution in ("asset", "unresolved") for record in records))
+        }
 
         # Stage deletes/reset inside the transaction; any failure or cancellation rolls back atomically.
         index.reset_for_configuration()
@@ -230,11 +235,18 @@ def _index_repository(root: Path | str, provider: EmbeddingProvider | None, *,
                 if sha256(source).hexdigest() != current[relative].content_hash:
                     raise RuntimeError(f"Source changed during indexing: {relative}")
                 if extract_source is _DEFAULT_EXTRACT_SOURCE:
-                    raw_imports, exports, raw_symbols, _diagnostics = extract_source_with_symbols(relative, source)
+                    parsed_tree = parse_source_tree(relative, source)
+                    raw_imports, exports, raw_symbols, _diagnostics = extract_source_with_symbols(
+                        relative, source, tree=parsed_tree
+                    )
+                    if _chunk_bytes is _DEFAULT_CHUNK_BYTES:
+                        file_chunks, _chunk_diags = _chunk_bytes(relative, source, tree=parsed_tree)
+                    else:
+                        file_chunks, _chunk_diags = _chunk_bytes(relative, source)
                 else:
                     raw_imports, exports, _diagnostics = extract_source(relative, source)
                     raw_symbols = ()
-                file_chunks, _chunk_diags = _chunk_bytes(relative, source)
+                    file_chunks, _chunk_diags = _chunk_bytes(relative, source)
                 if max_chunks is not None:
                     running_chunks += len(file_chunks)
                     if running_chunks > max_chunks:
@@ -322,9 +334,9 @@ def _index_repository(root: Path | str, provider: EmbeddingProvider | None, *,
         if frozenset(path.as_posix() for path in scan_repository(repository, exclusions)) != available:
             raise RuntimeError("Repository source inventory changed during indexing")
         reused = 0
-        if provider is not None and cached:
-            stored_ids = set(index.get_embeddings_map(identity.embedding_model, identity.embedding_revision))
-            reused = sum(chunk.id in stored_ids for item in cached.values() if item is not None for chunk in item.chunks)
+        if provider is not None and unchanged_paths:
+            total_emb = index.count_embeddings(identity.embedding_model, identity.embedding_revision)
+            reused = max(0, total_emb - chunks_embedded)
     return IndexReport(len(added_paths), len(modified_paths), len(deleted_paths),
                        len(unchanged_paths), chunks_embedded, reused, reresolved,
                        perf_counter() - started)

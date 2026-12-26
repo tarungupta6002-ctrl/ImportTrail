@@ -3,7 +3,7 @@
 from collections.abc import Iterable
 from pathlib import Path
 
-from tree_sitter import Node, Parser
+from tree_sitter import Node, Parser, Tree
 
 from importtrail.ml.models import Chunk, ChunkReport, MLDiagnostic
 from importtrail.parser import _language
@@ -168,14 +168,14 @@ def _arrow_decl_name(node: Node) -> tuple[str | None, str | None]:
     return None, None
 
 
-def _chunk_bytes(path: str, source: bytes) -> tuple[list[Chunk], list[MLDiagnostic]]:
+def _chunk_bytes(path: str, source: bytes, *, tree: Tree | None = None) -> tuple[list[Chunk], list[MLDiagnostic]]:
     """Extract deterministic AST chunks from one already-read JS/TS source buffer."""
     chunks: list[Chunk] = []
     diagnostics: list[MLDiagnostic] = []
     if not source.strip():
         return chunks, diagnostics
-    tree = Parser(_language(path)).parse(source)
-    root_node = tree.root_node
+    parsed = Parser(_language(path)).parse(source) if tree is None else tree
+    root_node = parsed.root_node
     module_chunk = _chunk(path, "module", None, root_node, source)
     if root_node.has_error:
         diagnostics.append(MLDiagnostic(path, "syntax_error", "AST contains syntax errors"))

@@ -3,7 +3,7 @@
 from dataclasses import dataclass
 from pathlib import Path
 
-from tree_sitter import Language, Node, Parser
+from tree_sitter import Language, Node, Parser, Tree
 import tree_sitter_javascript
 import tree_sitter_typescript
 
@@ -179,11 +179,17 @@ def _imported_symbols_from_reexport(path: str, line: int, specifier: str, node: 
     return bindings
 
 
+def parse_source_tree(path: str, source: bytes) -> Tree:
+    """Parse JS/TS source bytes once with the matching Tree-sitter grammar."""
+    return Parser(_language(path)).parse(source)
+
+
 def extract_source_with_symbols(
-    path: str, source: bytes
+    path: str, source: bytes, *, tree: Tree | None = None
 ) -> tuple[tuple[RawImport, ...], tuple[ExportRecord, ...], tuple[ImportedSymbol, ...], tuple[Diagnostic, ...]]:
-    """Parse one file and return imports, exports, imported symbol bindings, and diagnostics."""
-    root = Parser(_language(path)).parse(source).root_node
+    """Parse one file (or reuse ``tree``) and return imports, exports, imported symbol bindings, and diagnostics."""
+    parsed = parse_source_tree(path, source) if tree is None else tree
+    root = parsed.root_node
     imports: list[RawImport] = []
     exports: list[ExportRecord] = []
     imported_symbols: list[ImportedSymbol] = []
@@ -264,8 +270,8 @@ def extract_source_with_symbols(
 
 
 def extract_source(
-    path: str, source: bytes
+    path: str, source: bytes, *, tree: Tree | None = None
 ) -> tuple[tuple[RawImport, ...], tuple[ExportRecord, ...], tuple[Diagnostic, ...]]:
-    """Parse one file and return static syntax occurrences and diagnostics."""
-    imports, exports, _symbols, diagnostics = extract_source_with_symbols(path, source)
+    """Parse one file (or reuse ``tree``) and return static syntax occurrences and diagnostics."""
+    imports, exports, _symbols, diagnostics = extract_source_with_symbols(path, source, tree=tree)
     return imports, exports, diagnostics
