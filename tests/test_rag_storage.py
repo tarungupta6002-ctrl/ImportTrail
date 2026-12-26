@@ -54,7 +54,7 @@ def test_create_persist_fts_and_cascade(tmp_path: Path) -> None:
         assert index.get_embedding(chunk.id) == embedding
         assert index._connection.execute(
             "SELECT chunk_id FROM chunks_fts WHERE chunks_fts MATCH 'export'").fetchone()[0] == chunk.id
-        assert index._connection.execute("PRAGMA user_version").fetchone()[0] == 1
+        assert index._connection.execute("PRAGMA user_version").fetchone()[0] == 2
         with index.transaction():
             index.delete_file(file.path)
         assert index.get_file(file.path) is None

@@ -7,7 +7,7 @@ from tree_sitter import Language, Node, Parser
 import tree_sitter_javascript
 import tree_sitter_typescript
 
-from importtrail.models import Diagnostic, ExportRecord, ImportKind
+from importtrail.models import Diagnostic, ExportRecord, ImportKind, ImportedSymbol
 
 _JAVASCRIPT = Language(tree_sitter_javascript.language())
 _TYPESCRIPT = Language(tree_sitter_typescript.language_typescript())
@@ -123,13 +123,70 @@ def _export_names(node: Node) -> tuple[str, ...]:
     return ()
 
 
-def extract_source(
+def _imported_symbols_from_import(path: str, line: int, specifier: str, node: Node) -> list[ImportedSymbol]:
+    """Extract default, namespace, and named symbol bindings from an import statement."""
+    stmt_type_only = any(child.type == "type" for child in node.children)
+    clause = next((c for c in node.named_children if c.type == "import_clause"), None)
+    if clause is None:
+        return []
+    bindings: list[ImportedSymbol] = []
+    for child in clause.named_children:
+        if child.type == "identifier" and child.text:
+            local = child.text.decode("utf-8")
+            bindings.append(ImportedSymbol(path, line, specifier, "default", local, stmt_type_only))
+        elif child.type == "namespace_import":
+            ident = next((sub for sub in child.named_children if sub.type == "identifier"), None)
+            if ident is not None and ident.text:
+                bindings.append(ImportedSymbol(path, line, specifier, "*", ident.text.decode("utf-8"), stmt_type_only))
+        elif child.type == "named_imports":
+            for spec in child.named_children:
+                if spec.type != "import_specifier":
+                    continue
+                name_node = spec.child_by_field_name("name")
+                alias_node = spec.child_by_field_name("alias")
+                if name_node is None or not name_node.text:
+                    continue
+                imported_name = name_node.text.decode("utf-8")
+                local_name = alias_node.text.decode("utf-8") if alias_node and alias_node.text else imported_name
+                is_type = stmt_type_only or any(sub.type == "type" for sub in spec.children)
+                bindings.append(ImportedSymbol(path, line, specifier, imported_name, local_name, is_type))
+    return bindings
+
+
+def _imported_symbols_from_reexport(path: str, line: int, specifier: str, node: Node) -> list[ImportedSymbol]:
+    """Extract symbol bindings re-exported from another module specifier."""
+    stmt_type_only = any(child.type == "type" for child in node.children)
+    clause = next((c for c in node.named_children if c.type == "export_clause"), None)
+    if clause is None:
+        raw = node.text or b""
+        if raw.startswith(b"export *"):
+            alias = node.child_by_field_name("alias")
+            local = alias.text.decode("utf-8") if alias and alias.text else "*"
+            return [ImportedSymbol(path, line, specifier, "*", local, stmt_type_only)]
+        return []
+    bindings: list[ImportedSymbol] = []
+    for spec in clause.named_children:
+        if spec.type != "export_specifier":
+            continue
+        name_node = spec.child_by_field_name("name")
+        alias_node = spec.child_by_field_name("alias")
+        if name_node is None or not name_node.text:
+            continue
+        imported_name = name_node.text.decode("utf-8")
+        local_name = alias_node.text.decode("utf-8") if alias_node and alias_node.text else imported_name
+        is_type = stmt_type_only or any(sub.type == "type" for sub in spec.children)
+        bindings.append(ImportedSymbol(path, line, specifier, imported_name, local_name, is_type))
+    return bindings
+
+
+def extract_source_with_symbols(
     path: str, source: bytes
-) -> tuple[tuple[RawImport, ...], tuple[ExportRecord, ...], tuple[Diagnostic, ...]]:
-    """Parse one file and return static syntax occurrences and diagnostics."""
+) -> tuple[tuple[RawImport, ...], tuple[ExportRecord, ...], tuple[ImportedSymbol, ...], tuple[Diagnostic, ...]]:
+    """Parse one file and return imports, exports, imported symbol bindings, and diagnostics."""
     root = Parser(_language(path)).parse(source).root_node
     imports: list[RawImport] = []
     exports: list[ExportRecord] = []
+    imported_symbols: list[ImportedSymbol] = []
     diagnostics: list[Diagnostic] = []
 
     def visit(node: Node) -> None:
@@ -159,6 +216,7 @@ def extract_source(
                 ))
             else:
                 imports.append(RawImport(line, specifier, "import", type_only=_is_type_only_import(node)))
+                imported_symbols.extend(_imported_symbols_from_import(path, line, specifier, node))
             return
         if node.type == "export_statement":
             value = node.child_by_field_name("source")
@@ -172,6 +230,7 @@ def extract_source(
                 ))
             if specifier is not None:
                 imports.append(RawImport(line, specifier, "reexport", type_only=type_only))
+                imported_symbols.extend(_imported_symbols_from_reexport(path, line, specifier, node))
             raw = node.text or b""
             kind = "reexport" if value is not None else "default" if raw.startswith(b"export default") else "declaration"
             exports.append(ExportRecord(path, line, kind, _export_names(node), specifier, type_only=type_only))
@@ -201,4 +260,12 @@ def extract_source(
             visit(child)
 
     visit(root)
-    return tuple(imports), tuple(exports), tuple(diagnostics)
+    return tuple(imports), tuple(exports), tuple(imported_symbols), tuple(diagnostics)
+
+
+def extract_source(
+    path: str, source: bytes
+) -> tuple[tuple[RawImport, ...], tuple[ExportRecord, ...], tuple[Diagnostic, ...]]:
+    """Parse one file and return static syntax occurrences and diagnostics."""
+    imports, exports, _symbols, diagnostics = extract_source_with_symbols(path, source)
+    return imports, exports, diagnostics

@@ -301,7 +301,8 @@ def _is_test_path(path: str) -> bool:
     low = path.lower()
     return (
         ".test." in low or ".spec." in low
-        or low.startswith("tests/") or "/tests/" in low
+        or low.startswith(("test/", "tests/", "__tests__/"))
+        or "/test/" in low or "/tests/" in low
         or "/__tests__/" in low
     )
 
@@ -562,6 +563,12 @@ def retrieve(index: SQLiteIndex, query: str, *, mode: RetrievalMode = "hybrid",
                         # filename cannot overwhelm multi-concept matches in the implementation body.
                         boost_scale = 0.35 + 0.65 * coverage
                         def_bonus = 9.0 if exact_symbol_def else (8.5 if exact_export_decl else 0.0)
+                        # Tiny tie-breaker when the chunk's symbol name literally matches a raw
+                        # query word (including stop words like "code" in "_Renderer.code()"),
+                        # without affecting concept coverage or confidence thresholds.
+                        raw_name_tiebreak = 0.15 if (
+                            chunk.name and chunk.name.lower() in query_words and len(chunk.name) >= 3
+                        ) else 0.0
                         combined = (
                             (
                                 0.45 * bm25_val
@@ -571,6 +578,7 @@ def retrieve(index: SQLiteIndex, query: str, *, mode: RetrievalMode = "hybrid",
                                 + 2.4 * exact_hits
                                 + def_bonus
                                 + 0.55 * matched_concepts
+                                + raw_name_tiebreak
                             )
                             * kind_mult
                             * role_mult

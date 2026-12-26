@@ -50,7 +50,7 @@ _DEFAULT_HOSTED_MAX_BYTES = 32_000_000
 
 app = FastAPI(title="ImportTrail", version=_VERSION)
 _rate_limiter = SlidingWindowRateLimiter()
-_chat_guard = HostedChatGuard()
+_chat_guard = HostedChatGuard(persist=True)
 app.add_middleware(SecurityHeadersMiddleware)
 app.add_middleware(RequestLimitMiddleware, limiter=_rate_limiter)
 _cors_origins = parse_cors_origins()

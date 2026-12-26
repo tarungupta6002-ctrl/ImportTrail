@@ -17,7 +17,7 @@ from importtrail.rag.llm import (GeminiProvider, LLMProvider, OllamaProvider,
                                  OpenAICompatibleProvider, ollama_available)
 from importtrail.rag.qa import AnswerReport, ConversationTurn, ask_codebase
 from importtrail.rag.retrieval import RetrievalReport, retrieve
-from importtrail.rag.storage import default_index_path
+from importtrail.rag.storage import SQLiteIndex, default_index_path
 
 ProviderName = Literal["ollama", "gemini", "openai", "groq", "openrouter"]
 
@@ -111,6 +111,7 @@ def _inspect_index_status(repository: Path, path: Path, opener, base: dict[str, 
             file_count = index.count_files()
             chunk_count = index.count_chunks()
             stale = index.needs_rebuild
+            schema_outdated = index.schema_outdated
     except (sqlite3.Error, ValueError, OSError):
         return {"indexed": False, "state": "failed", "file_count": 0, "chunk_count": 0,
                 "configuration_stale": False, **base}
@@ -118,8 +119,9 @@ def _inspect_index_status(repository: Path, path: Path, opener, base: dict[str, 
         return {"indexed": False, "state": "empty", "file_count": file_count,
                 "chunk_count": chunk_count, "configuration_stale": stale, **base}
     state = "stale" if stale else "ready"
-    return {"indexed": True, "state": state, "file_count": file_count,
-            "chunk_count": chunk_count, "configuration_stale": stale, **base}
+    return {"indexed": not schema_outdated, "state": state, "file_count": file_count,
+            "chunk_count": chunk_count, "configuration_stale": stale,
+            **({"schema_outdated": True} if schema_outdated else {}), **base}
 
 
 def index_status(root: Path | str, provider: EmbeddingProvider, *,
@@ -130,8 +132,8 @@ def index_status(root: Path | str, provider: EmbeddingProvider, *,
     if not repository.is_dir():
         raise ValueError("Repository root must be a directory")
     exclusions = tuple(sorted(set(exclude)))
-    path = Path(database_path) if database_path is not None else default_index_path(
-        _metadata(repository, exclusions, provider))
+    identity = _metadata(repository, exclusions, provider)
+    path = Path(database_path) if database_path is not None else default_index_path(identity)
     availability = _availability(provider, hosted=hosted)
     base = {
         "model": provider.identity.model,
@@ -141,7 +143,7 @@ def index_status(root: Path | str, provider: EmbeddingProvider, *,
     return _inspect_index_status(
         repository,
         path,
-        lambda db: open_repository_index(repository, provider, exclude=exclusions, database_path=db),
+        lambda db: SQLiteIndex(identity, db),
         base,
     )
 
@@ -154,12 +156,12 @@ def lexical_index_status(root: Path | str, *,
     if not repository.is_dir():
         raise ValueError("Repository root must be a directory")
     exclusions = tuple(sorted(set(exclude)))
-    path = Path(database_path) if database_path is not None else default_index_path(
-        _lexical_metadata(repository, exclusions))
+    identity = _lexical_metadata(repository, exclusions)
+    path = Path(database_path) if database_path is not None else default_index_path(identity)
     return _inspect_index_status(
         repository,
         path,
-        lambda db: open_lexical_index(repository, exclude=exclusions, database_path=db),
+        lambda db: SQLiteIndex(identity, db),
         {"mode": "lexical", "lexical_ready": True},
     )
 

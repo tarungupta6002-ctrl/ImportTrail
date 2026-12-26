@@ -7,18 +7,48 @@ import json
 import math
 import os
 from pathlib import Path
+import re
 import shutil
 import sqlite3
 import struct
 import time
 
 from importtrail.ml.models import Chunk
-from importtrail.models import ImportRecord
+from importtrail.models import ExportRecord, ImportRecord, ImportedSymbol
 from importtrail.rag.models import EmbeddingRecord, FileMetadata, IndexedFile, IndexMetadata
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 LEXICAL_MODEL = "lexical-fts5"
-LEXICAL_REVISION = "bm25-2"
+LEXICAL_REVISION = "bm25-3"
+_FTS_TOKEN_RE = re.compile(r"[A-Za-z0-9_]+")
+_CAMEL_SPLIT_RE = re.compile(r"([a-z0-9])([A-Z])|([A-Z]+)([A-Z][a-z])")
+
+
+def expand_fts_tokens(text: str, *, max_chars: int = 8000) -> str:
+    """Keep original identifiers alongside split camelCase/PascalCase/snake_case tokens."""
+    sample = text[:max_chars]
+    parts: list[str] = []
+    for raw in _FTS_TOKEN_RE.findall(sample):
+        low = raw.lower()
+        parts.append(low)
+        if "_" in raw or any(ch.isupper() for ch in raw[1:]):
+            spaced = _CAMEL_SPLIT_RE.sub(
+                lambda m: f"{m.group(1) or m.group(3)} {m.group(2) or m.group(4)}",
+                raw,
+            )
+            for piece in spaced.replace("_", " ").split():
+                piece_low = piece.lower()
+                if piece_low and piece_low != low:
+                    parts.append(piece_low)
+    return " ".join(parts)
+
+
+def _fts_columns_for_chunk(chunk: Chunk) -> tuple[str, str, str]:
+    path_text = chunk.path.replace("/", " ").replace(".", " ").replace("-", " ")
+    path_tokens = expand_fts_tokens(path_text, max_chars=512)
+    symbol_tokens = expand_fts_tokens(chunk.name or "", max_chars=256)
+    body_tokens = expand_fts_tokens(chunk.text, max_chars=8000)
+    return path_tokens, symbol_tokens, body_tokens
 
 
 def _cache_root() -> Path:
@@ -122,12 +152,14 @@ class SQLiteIndex:
         self.metadata = IndexMetadata(str(root), tuple(sorted(set(metadata.exclusions))),
                                       metadata.parser_version, metadata.chunking_version,
                                       metadata.embedding_model, metadata.embedding_revision,
-                                      SCHEMA_VERSION)
+                                      SCHEMA_VERSION, metadata.alias_config_hash)
         self.path = Path(path) if path is not None else default_index_path(self.metadata)
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self._connection = sqlite3.connect(self.path, isolation_level=None, timeout=5.0)
         self._connection.row_factory = sqlite3.Row
         self.needs_rebuild = False
+        self.schema_outdated = False
+        self._db_schema_version = SCHEMA_VERSION
         try:
             self._connection.execute("PRAGMA foreign_keys = ON")
             self._connection.execute("PRAGMA busy_timeout = 5000")
@@ -196,6 +228,70 @@ class SQLiteIndex:
                 time.sleep(delay)
                 delay = min(delay * 2, 0.1)
 
+    def _create_v2_tables(self) -> None:
+        statements = (
+            "CREATE TABLE IF NOT EXISTS metadata (key TEXT PRIMARY KEY, value TEXT NOT NULL)",
+            """CREATE TABLE files (
+                path TEXT PRIMARY KEY, content_hash TEXT NOT NULL,
+                size_bytes INTEGER NOT NULL, modified_ns INTEGER NOT NULL
+            )""",
+            """CREATE TABLE chunks (
+                id TEXT PRIMARY KEY, file_path TEXT NOT NULL REFERENCES files(path) ON DELETE CASCADE,
+                kind TEXT NOT NULL, name TEXT, start_line INTEGER NOT NULL,
+                end_line INTEGER NOT NULL, text TEXT NOT NULL
+            )""",
+            """CREATE TABLE embeddings (
+                chunk_id TEXT PRIMARY KEY REFERENCES chunks(id) ON DELETE CASCADE,
+                model TEXT NOT NULL, revision TEXT NOT NULL,
+                dimensions INTEGER NOT NULL, vector BLOB NOT NULL
+            )""",
+            """CREATE TABLE imports (
+                file_path TEXT NOT NULL REFERENCES files(path) ON DELETE CASCADE,
+                ordinal INTEGER NOT NULL, line INTEGER NOT NULL, specifier TEXT NOT NULL,
+                kind TEXT NOT NULL, resolution TEXT NOT NULL, target TEXT,
+                candidates_json TEXT NOT NULL,
+                type_only INTEGER NOT NULL DEFAULT 0,
+                dynamic INTEGER NOT NULL DEFAULT 0,
+                PRIMARY KEY (file_path, ordinal)
+            )""",
+            """CREATE TABLE imported_symbols (
+                file_path TEXT NOT NULL REFERENCES files(path) ON DELETE CASCADE,
+                ordinal INTEGER NOT NULL, line INTEGER NOT NULL, specifier TEXT NOT NULL,
+                imported_name TEXT NOT NULL, local_name TEXT NOT NULL,
+                type_only INTEGER NOT NULL DEFAULT 0, target TEXT,
+                PRIMARY KEY (file_path, ordinal)
+            )""",
+            "CREATE INDEX idx_imported_symbols_target ON imported_symbols(target)",
+            "CREATE INDEX idx_imported_symbols_name ON imported_symbols(imported_name)",
+            """CREATE TABLE exports (
+                file_path TEXT NOT NULL REFERENCES files(path) ON DELETE CASCADE,
+                ordinal INTEGER NOT NULL, line INTEGER NOT NULL, kind TEXT NOT NULL,
+                name TEXT NOT NULL, specifier TEXT,
+                type_only INTEGER NOT NULL DEFAULT 0,
+                PRIMARY KEY (file_path, ordinal)
+            )""",
+            "CREATE INDEX idx_exports_name ON exports(name)",
+            """CREATE VIRTUAL TABLE chunks_fts USING fts5(
+                chunk_id UNINDEXED,
+                path_tokens,
+                symbol_tokens,
+                body_tokens
+            )""",
+        )
+        for statement in statements:
+            self._connection.execute(statement)
+
+    def _upgrade_v1_to_v2(self) -> None:
+        """Atomically rebuild derived schema v1 tables into schema v2 inside a transaction."""
+        for trigger in ("chunks_insert", "chunks_delete", "chunks_update"):
+            self._connection.execute(f"DROP TRIGGER IF EXISTS {trigger}")
+        for table in ("chunks_fts", "imported_symbols", "exports", "imports", "embeddings", "chunks", "files"):
+            self._connection.execute(f"DROP TABLE IF EXISTS {table}")
+        self._create_v2_tables()
+        self._connection.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
+        self._db_schema_version = SCHEMA_VERSION
+        self.schema_outdated = False
+
     def _initialize(self) -> None:
         version = int(self._connection.execute("PRAGMA user_version").fetchone()[0])
         if version == 0:
@@ -210,42 +306,7 @@ class SQLiteIndex:
                         "SELECT name FROM sqlite_master WHERE name NOT LIKE 'sqlite_%'").fetchall()
                     if objects:
                         raise ValueError("Unversioned database is not an ImportTrail index")
-                    statements = (
-                        "CREATE TABLE metadata (key TEXT PRIMARY KEY, value TEXT NOT NULL)",
-                        """CREATE TABLE files (
-                            path TEXT PRIMARY KEY, content_hash TEXT NOT NULL,
-                            size_bytes INTEGER NOT NULL, modified_ns INTEGER NOT NULL
-                        )""",
-                        """CREATE TABLE chunks (
-                            id TEXT PRIMARY KEY, file_path TEXT NOT NULL REFERENCES files(path) ON DELETE CASCADE,
-                            kind TEXT NOT NULL, name TEXT, start_line INTEGER NOT NULL,
-                            end_line INTEGER NOT NULL, text TEXT NOT NULL
-                        )""",
-                        """CREATE TABLE embeddings (
-                            chunk_id TEXT PRIMARY KEY REFERENCES chunks(id) ON DELETE CASCADE,
-                            model TEXT NOT NULL, revision TEXT NOT NULL,
-                            dimensions INTEGER NOT NULL, vector BLOB NOT NULL
-                        )""",
-                        """CREATE TABLE imports (
-                            file_path TEXT NOT NULL REFERENCES files(path) ON DELETE CASCADE,
-                            ordinal INTEGER NOT NULL, line INTEGER NOT NULL, specifier TEXT NOT NULL,
-                            kind TEXT NOT NULL, resolution TEXT NOT NULL, target TEXT,
-                            candidates_json TEXT NOT NULL, PRIMARY KEY (file_path, ordinal)
-                        )""",
-                        "CREATE VIRTUAL TABLE chunks_fts USING fts5(chunk_id UNINDEXED, text)",
-                        """CREATE TRIGGER chunks_insert AFTER INSERT ON chunks BEGIN
-                            INSERT INTO chunks_fts(rowid, chunk_id, text) VALUES (new.rowid, new.id, new.text);
-                        END""",
-                        """CREATE TRIGGER chunks_delete AFTER DELETE ON chunks BEGIN
-                            DELETE FROM chunks_fts WHERE rowid = old.rowid;
-                        END""",
-                        """CREATE TRIGGER chunks_update AFTER UPDATE ON chunks BEGIN
-                            DELETE FROM chunks_fts WHERE rowid = old.rowid;
-                            INSERT INTO chunks_fts(rowid, chunk_id, text) VALUES (new.rowid, new.id, new.text);
-                        END""",
-                    )
-                    for statement in statements:
-                        self._connection.execute(statement)
+                    self._create_v2_tables()
                     self._connection.execute("INSERT INTO metadata VALUES (?, ?)",
                                              ("identity", json.dumps(self.metadata.to_dict(), sort_keys=True)))
                     self._connection.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
@@ -255,7 +316,7 @@ class SQLiteIndex:
                 if self._connection.in_transaction:
                     self._connection.rollback()
                 raise
-        if version != SCHEMA_VERSION:
+        if version not in (1, SCHEMA_VERSION):
             raise ValueError(f"Unsupported index schema version: {version}")
         row = self._connection.execute("SELECT value FROM metadata WHERE key = 'identity'").fetchone()
         if row is None:
@@ -264,7 +325,12 @@ class SQLiteIndex:
         current = self.metadata.to_dict()
         if any(previous.get(key) != current[key] for key in ("repository_root", "exclusions")):
             raise ValueError("Index belongs to another repository or exclusion configuration")
-        if previous != current:
+        self._db_schema_version = version
+        if version == 1:
+            # Leave v1 untouched on read-only opens; rebuild atomically in reset_for_configuration().
+            self.schema_outdated = True
+            self.needs_rebuild = True
+        elif previous != current:
             self.needs_rebuild = True
 
     def _require_transaction(self) -> None:
@@ -274,19 +340,29 @@ class SQLiteIndex:
             raise RuntimeError("Reset index configuration before writing")
 
     def reset_for_configuration(self) -> None:
-        """Invalidate all derived data after a producer version change."""
+        """Invalidate derived data on producer change and atomically migrate v1 to v2."""
         if not self._connection.in_transaction:
             raise RuntimeError("Index reset requires a transaction")
+        if self._db_schema_version == 1:
+            self._upgrade_v1_to_v2()
+            self._connection.execute("UPDATE metadata SET value = ? WHERE key = 'identity'",
+                                     (json.dumps(self.metadata.to_dict(), sort_keys=True),))
+            self.needs_rebuild = False
+            return
         if self.needs_rebuild:
+            self._connection.execute("DELETE FROM chunks_fts")
             self._connection.execute("DELETE FROM files")
             self._connection.execute("UPDATE metadata SET value = ? WHERE key = 'identity'",
                                      (json.dumps(self.metadata.to_dict(), sort_keys=True),))
             self.needs_rebuild = False
 
     def refresh_configuration(self) -> None:
-        """Refresh producer identity inside a consistent SQLite transaction."""
+        """Refresh producer identity and schema version inside a consistent transaction."""
         if not self._connection.in_transaction:
             raise RuntimeError("Index identity refresh requires a transaction")
+        version = int(self._connection.execute("PRAGMA user_version").fetchone()[0])
+        if version not in (1, SCHEMA_VERSION):
+            raise ValueError(f"Unsupported index schema version: {version}")
         row = self._connection.execute("SELECT value FROM metadata WHERE key = 'identity'").fetchone()
         if row is None:
             raise ValueError("Index identity is missing")
@@ -294,7 +370,9 @@ class SQLiteIndex:
         current = self.metadata.to_dict()
         if any(previous.get(key) != current[key] for key in ("repository_root", "exclusions")):
             raise ValueError("Index belongs to another repository or exclusion configuration")
-        self.needs_rebuild = previous != current
+        self._db_schema_version = version
+        self.schema_outdated = version == 1
+        self.needs_rebuild = self.schema_outdated or previous != current
 
     def _check_key(self, relative: str) -> None:
         """Validate a root-relative database key without following the filesystem."""
@@ -323,7 +401,7 @@ class SQLiteIndex:
             (file.path, file.content_hash, file.size_bytes, file.modified_ns))
 
     def put_chunk(self, chunk: Chunk) -> None:
-        """Insert or update a source chunk and its FTS5 text atomically."""
+        """Insert or update a source chunk and its weighted split-token FTS5 row."""
         self._require_transaction()
         self._check_path(chunk.path)
         if chunk.start_line < 1 or chunk.end_line < chunk.start_line:
@@ -333,6 +411,12 @@ class SQLiteIndex:
             name=excluded.name, start_line=excluded.start_line, end_line=excluded.end_line,
             text=excluded.text""", (chunk.id, chunk.path, chunk.kind, chunk.name,
                                      chunk.start_line, chunk.end_line, chunk.text))
+        path_tokens, symbol_tokens, body_tokens = _fts_columns_for_chunk(chunk)
+        self._connection.execute("DELETE FROM chunks_fts WHERE chunk_id = ?", (chunk.id,))
+        self._connection.execute(
+            "INSERT INTO chunks_fts(chunk_id, path_tokens, symbol_tokens, body_tokens) VALUES (?, ?, ?, ?)",
+            (chunk.id, path_tokens, symbol_tokens, body_tokens),
+        )
 
     def put_embedding(self, embedding: EmbeddingRecord) -> None:
         """Persist a finite float64 vector tied to the configured model."""
@@ -348,16 +432,109 @@ class SQLiteIndex:
             (embedding.chunk_id, embedding.model, embedding.revision, len(embedding.vector), vector))
 
     def put_imports(self, path: str, records: tuple[ImportRecord, ...]) -> None:
-        """Replace all import occurrences for one file, retaining their order."""
+        """Replace all import occurrences for one file, retaining metadata and order."""
         self._require_transaction()
         self._check_path(path)
         if any(record.source != path or record.line < 1 for record in records):
             raise ValueError("Import source or line is invalid")
         self._connection.execute("DELETE FROM imports WHERE file_path = ?", (path,))
-        self._connection.executemany("INSERT INTO imports VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        self._connection.executemany(
+            "INSERT INTO imports VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             [(path, ordinal, record.line, record.specifier, record.kind,
-              record.resolution, record.target, json.dumps(record.candidates))
-             for ordinal, record in enumerate(records)])
+              record.resolution, record.target, json.dumps(record.candidates),
+              int(record.type_only), int(record.dynamic))
+             for ordinal, record in enumerate(records)],
+        )
+
+    def put_imported_symbols(self, path: str, records: tuple[tuple[ImportedSymbol, str | None], ...]) -> None:
+        """Replace imported symbol bindings and their resolved targets for one file."""
+        self._require_transaction()
+        self._check_path(path)
+        self._connection.execute("DELETE FROM imported_symbols WHERE file_path = ?", (path,))
+        self._connection.executemany(
+            "INSERT INTO imported_symbols VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            [(path, ordinal, sym.line, sym.specifier, sym.imported_name,
+              sym.local_name, int(sym.type_only), target)
+             for ordinal, (sym, target) in enumerate(records)],
+        )
+
+    def put_exports(self, path: str, records: tuple[ExportRecord, ...]) -> None:
+        """Replace exported symbol declarations for one file."""
+        self._require_transaction()
+        self._check_path(path)
+        self._connection.execute("DELETE FROM exports WHERE file_path = ?", (path,))
+        rows: list[tuple[object, ...]] = []
+        ordinal = 0
+        for rec in records:
+            names = rec.names or ("",)
+            for name in names:
+                rows.append((path, ordinal, rec.line, rec.kind, name, rec.specifier, int(rec.type_only)))
+                ordinal += 1
+        self._connection.executemany("INSERT INTO exports VALUES (?, ?, ?, ?, ?, ?, ?)", rows)
+
+    def get_imported_symbols(self, path: str) -> tuple[dict[str, object], ...]:
+        """Return persisted imported symbol bindings for one file."""
+        self._check_path(path)
+        return tuple(
+            {
+                "file_path": row["file_path"], "line": row["line"],
+                "specifier": row["specifier"], "imported_name": row["imported_name"],
+                "local_name": row["local_name"], "type_only": bool(row["type_only"]),
+                "target": row["target"],
+            }
+            for row in self._connection.execute(
+                "SELECT * FROM imported_symbols WHERE file_path = ? ORDER BY ordinal", (path,)
+            )
+        )
+
+    def get_exports(self, path: str) -> tuple[ExportRecord, ...]:
+        """Return persisted export records for one file."""
+        self._check_path(path)
+        return tuple(
+            ExportRecord(
+                row["file_path"], row["line"], row["kind"],
+                (row["name"],) if row["name"] else (),
+                row["specifier"], bool(row["type_only"]),
+            )
+            for row in self._connection.execute(
+                "SELECT * FROM exports WHERE file_path = ? ORDER BY ordinal", (path,)
+            )
+        )
+
+    def find_symbol_exports(self, name: str) -> tuple[dict[str, object], ...]:
+        """Look up files exporting a symbol name using the indexed exports table."""
+        return tuple(
+            {
+                "file_path": row["file_path"], "line": row["line"],
+                "kind": row["kind"], "name": row["name"],
+                "specifier": row["specifier"], "type_only": bool(row["type_only"]),
+            }
+            for row in self._connection.execute(
+                "SELECT * FROM exports WHERE name = ? ORDER BY file_path, line", (name,)
+            )
+        )
+
+    def find_symbol_importers(self, target: str, name: str | None = None) -> tuple[dict[str, object], ...]:
+        """Look up files importing ``target`` (optionally filtered to one symbol name)."""
+        if name is None:
+            cursor = self._connection.execute(
+                "SELECT * FROM imported_symbols WHERE target = ? ORDER BY file_path, line", (target,)
+            )
+        else:
+            cursor = self._connection.execute(
+                "SELECT * FROM imported_symbols WHERE target = ? AND imported_name = ? "
+                "ORDER BY file_path, line",
+                (target, name),
+            )
+        return tuple(
+            {
+                "file_path": row["file_path"], "line": row["line"],
+                "specifier": row["specifier"], "imported_name": row["imported_name"],
+                "local_name": row["local_name"], "type_only": bool(row["type_only"]),
+                "target": row["target"],
+            }
+            for row in cursor
+        )
 
     def get_file(self, path: str) -> IndexedFile | None:
         """Load one file with its persisted chunks and import occurrences."""
@@ -370,11 +547,19 @@ class SQLiteIndex:
                              row["start_line"], row["end_line"], row["text"])
                        for row in self._connection.execute(
                            "SELECT * FROM chunks WHERE file_path = ? ORDER BY start_line, id", (path,)))
-        imports = tuple(ImportRecord(row["file_path"], row["line"], row["specifier"],
-                                     row["kind"], row["resolution"], row["target"],
-                                     tuple(json.loads(row["candidates_json"])))
-                        for row in self._connection.execute(
-                            "SELECT * FROM imports WHERE file_path = ? ORDER BY ordinal", (path,)))
+        if self._db_schema_version >= 2:
+            imports = tuple(ImportRecord(row["file_path"], row["line"], row["specifier"],
+                                         row["kind"], row["resolution"], row["target"],
+                                         tuple(json.loads(row["candidates_json"])),
+                                         bool(row["type_only"]), bool(row["dynamic"]))
+                            for row in self._connection.execute(
+                                "SELECT * FROM imports WHERE file_path = ? ORDER BY ordinal", (path,)))
+        else:
+            imports = tuple(ImportRecord(row["file_path"], row["line"], row["specifier"],
+                                         row["kind"], row["resolution"], row["target"],
+                                         tuple(json.loads(row["candidates_json"])))
+                            for row in self._connection.execute(
+                                "SELECT * FROM imports WHERE file_path = ? ORDER BY ordinal", (path,)))
         return IndexedFile(file, chunks, imports)
 
     def get_embedding(self, chunk_id: str) -> EmbeddingRecord | None:
@@ -386,9 +571,14 @@ class SQLiteIndex:
         return EmbeddingRecord(row["chunk_id"], vector, row["model"], row["revision"])
 
     def delete_file(self, path: str) -> None:
-        """Delete a file and all dependent chunks, vectors, imports, and FTS entries."""
+        """Delete a file and all dependent chunks, vectors, imports, symbols, and FTS entries."""
         self._require_transaction()
         self._check_key(path)
+        if self._db_schema_version >= 2:
+            self._connection.execute(
+                "DELETE FROM chunks_fts WHERE chunk_id IN (SELECT id FROM chunks WHERE file_path = ?)",
+                (path,),
+            )
         self._connection.execute("DELETE FROM files WHERE path = ?", (path,))
 
     def count_files(self) -> int:
@@ -414,21 +604,31 @@ class SQLiteIndex:
     def list_all_imports(self) -> dict[str, tuple[ImportRecord, ...]]:
         """Load all stored import records grouped by file path in one query."""
         grouped: dict[str, list[ImportRecord]] = {}
-        for row in self._connection.execute(
-            "SELECT file_path, line, specifier, kind, resolution, target, candidates_json "
-            "FROM imports ORDER BY file_path, ordinal"
-        ):
-            grouped.setdefault(row["file_path"], []).append(
-                ImportRecord(
-                    row["file_path"],
-                    row["line"],
-                    row["specifier"],
-                    row["kind"],
-                    row["resolution"],
-                    row["target"],
-                    tuple(json.loads(row["candidates_json"])),
-                )
+        if self._db_schema_version >= 2:
+            cursor = self._connection.execute(
+                "SELECT file_path, line, specifier, kind, resolution, target, candidates_json, "
+                "type_only, dynamic FROM imports ORDER BY file_path, ordinal"
             )
+            for row in cursor:
+                grouped.setdefault(row["file_path"], []).append(
+                    ImportRecord(
+                        row["file_path"], row["line"], row["specifier"], row["kind"],
+                        row["resolution"], row["target"], tuple(json.loads(row["candidates_json"])),
+                        bool(row["type_only"]), bool(row["dynamic"]),
+                    )
+                )
+        else:
+            cursor = self._connection.execute(
+                "SELECT file_path, line, specifier, kind, resolution, target, candidates_json "
+                "FROM imports ORDER BY file_path, ordinal"
+            )
+            for row in cursor:
+                grouped.setdefault(row["file_path"], []).append(
+                    ImportRecord(
+                        row["file_path"], row["line"], row["specifier"], row["kind"],
+                        row["resolution"], row["target"], tuple(json.loads(row["candidates_json"])),
+                    )
+                )
         return {path: tuple(items) for path, items in grouped.items()}
 
     def get_embeddings_map(self, model: str, revision: str) -> dict[str, tuple[float, ...]]:
@@ -461,7 +661,14 @@ class SQLiteIndex:
         return vectors
 
     def lexical_matches(self, match_query: str) -> tuple[tuple[str, float], ...]:
-        """Return FTS5 chunk IDs and BM25 scores for a caller-sanitized query."""
+        """Return weighted FTS5 BM25 scores (path=4.0, symbol=6.0, body=1.0)."""
+        if self._db_schema_version >= 2:
+            return tuple((row["chunk_id"], -float(row["score"])) for row in
+                         self._connection.execute(
+                             """SELECT chunk_id, bm25(chunks_fts, 0.0, 4.0, 6.0, 1.0) AS score
+                                FROM chunks_fts WHERE chunks_fts MATCH ? ORDER BY score, chunk_id""",
+                             (match_query,),
+                         ))
         return tuple((row["chunk_id"], -float(row["score"])) for row in
                      self._connection.execute("""SELECT chunk_id, bm25(chunks_fts) AS score
                          FROM chunks_fts WHERE chunks_fts MATCH ? ORDER BY score, chunk_id""",

@@ -33,6 +33,22 @@ class ImportRecord:
 
 
 @dataclass(frozen=True, slots=True)
+class ImportedSymbol:
+    """One named, default, or namespace symbol imported from a module specifier."""
+
+    source: str
+    line: int
+    specifier: str
+    imported_name: str
+    local_name: str
+    type_only: bool = False
+
+    def to_dict(self) -> dict[str, Any]:
+        """Return a JSON-safe imported symbol binding."""
+        return asdict(self)
+
+
+@dataclass(frozen=True, slots=True)
 class ExportRecord:
     """One export declaration or re-export occurrence."""
 

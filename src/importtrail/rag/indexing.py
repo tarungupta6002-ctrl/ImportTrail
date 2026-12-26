@@ -4,6 +4,7 @@ from collections.abc import Callable, Iterable
 from dataclasses import asdict, dataclass
 from hashlib import sha256
 from importlib.metadata import version
+import json
 from pathlib import Path
 import threading
 from time import perf_counter
@@ -12,12 +13,15 @@ from typing import Any
 from importtrail.ml.chunking import _chunk_bytes
 from importtrail.ml.embeddings import EmbeddingProvider, encode_vectors
 from importtrail.ml.models import Chunk
-from importtrail.models import ImportRecord
-from importtrail.parser import extract_source
+from importtrail.models import ExportRecord, ImportRecord, ImportedSymbol
+from importtrail.parser import extract_source, extract_source_with_symbols
+
+_DEFAULT_EXTRACT_SOURCE = extract_source
 from importtrail.rag.models import EmbeddingRecord, FileMetadata, IndexedFile, IndexMetadata
 from importtrail.rag.storage import LEXICAL_MODEL, LEXICAL_REVISION, SQLiteIndex
 from importtrail.resolver import resolve_asset_import, resolve_import
 from importtrail.scanner import scan_repository
+from importtrail.tsconfig import AliasConfig, load_alias_configs
 
 CHUNKING_VERSION = "ast-chunks-3"
 _INDEX_BATCH_SIZE = 32
@@ -50,14 +54,41 @@ def _parser_version() -> str:
                     ("tree-sitter", "tree-sitter-javascript", "tree-sitter-typescript"))
 
 
-def _metadata(root: Path, exclude: tuple[str, ...], provider: EmbeddingProvider) -> IndexMetadata:
-    return IndexMetadata(str(root), exclude, _parser_version(), CHUNKING_VERSION,
-                         provider.identity.model, provider.identity.revision)
+def _alias_config_hash(aliases: tuple[AliasConfig, ...]) -> str:
+    payload = [
+        {
+            "directory": cfg.directory,
+            "base_url": cfg.base_url,
+            "rules": [
+                {
+                    "pattern": rule.pattern,
+                    "prefix": rule.prefix,
+                    "suffix": rule.suffix,
+                    "wildcard": rule.wildcard,
+                    "targets": list(rule.targets),
+                }
+                for rule in cfg.rules
+            ],
+        }
+        for cfg in aliases
+    ]
+    return sha256(json.dumps(payload, sort_keys=True).encode("utf-8")).hexdigest()
 
 
-def _lexical_metadata(root: Path, exclude: tuple[str, ...]) -> IndexMetadata:
+def _metadata(root: Path, exclude: tuple[str, ...], provider: EmbeddingProvider,
+              alias_hash: str | None = None) -> IndexMetadata:
+    resolved_hash = _alias_config_hash(load_alias_configs(root)) if alias_hash is None else alias_hash
     return IndexMetadata(str(root), exclude, _parser_version(), CHUNKING_VERSION,
-                         LEXICAL_MODEL, LEXICAL_REVISION)
+                         provider.identity.model, provider.identity.revision,
+                         alias_config_hash=resolved_hash)
+
+
+def _lexical_metadata(root: Path, exclude: tuple[str, ...],
+                      alias_hash: str | None = None) -> IndexMetadata:
+    resolved_hash = _alias_config_hash(load_alias_configs(root)) if alias_hash is None else alias_hash
+    return IndexMetadata(str(root), exclude, _parser_version(), CHUNKING_VERSION,
+                         LEXICAL_MODEL, LEXICAL_REVISION,
+                         alias_config_hash=resolved_hash)
 
 
 def open_repository_index(root: Path | str, provider: EmbeddingProvider, *,
@@ -82,14 +113,23 @@ def open_lexical_index(root: Path | str, *,
     return SQLiteIndex(_lexical_metadata(repository, exclusions), database_path)
 
 
-def _resolve(repository: Path, record: ImportRecord, available: frozenset[str]) -> ImportRecord:
-    status, target, candidates = resolve_import(record.source, record.specifier, available)
+def _resolve(
+    repository: Path,
+    record: ImportRecord,
+    available: frozenset[str],
+    aliases: tuple[AliasConfig, ...] = (),
+) -> ImportRecord:
+    status, target, candidates = resolve_import(record.source, record.specifier, available, aliases)
     if status == "unresolved":
-        asset = resolve_asset_import(repository, record.source, record.specifier)
+        asset = resolve_asset_import(repository, record.source, record.specifier, aliases)
         if asset is not None:
             status, target = "asset", asset
-    return ImportRecord(record.source, record.line, record.specifier, record.kind,
-                        status, target, candidates)
+    return ImportRecord(
+        record.source, record.line, record.specifier, record.kind,
+        status, target, candidates,
+        type_only=record.type_only,
+        dynamic=record.dynamic,
+    )
 
 
 def _check_cancelled(cancel_event: threading.Event | None) -> None:
@@ -111,8 +151,10 @@ def _index_repository(root: Path | str, provider: EmbeddingProvider | None, *,
     if not repository.is_dir():
         raise ValueError("Repository root must be a directory")
     exclusions = tuple(sorted(set(exclude)))
-    identity = (_metadata(repository, exclusions, provider)
-                if provider is not None else _lexical_metadata(repository, exclusions))
+    aliases = load_alias_configs(repository)
+    alias_hash = _alias_config_hash(aliases)
+    identity = (_metadata(repository, exclusions, provider, alias_hash)
+                if provider is not None else _lexical_metadata(repository, exclusions, alias_hash))
     with SQLiteIndex(identity, database_path) as index, index.transaction():
         # BEGIN IMMEDIATE serializes this scan, plan, and commit with other
         # writers to the same repository index.
@@ -173,7 +215,13 @@ def _index_repository(root: Path | str, provider: EmbeddingProvider | None, *,
         for batch_start in range(0, total_changed, _INDEX_BATCH_SIZE):
             _check_cancelled(cancel_event)
             batch = changed_paths[batch_start: batch_start + _INDEX_BATCH_SIZE]
-            batch_parsed: list[tuple[str, list[Chunk], tuple[ImportRecord, ...]]] = []
+            batch_parsed: list[tuple[
+                str,
+                list[Chunk],
+                tuple[ImportRecord, ...],
+                tuple[ExportRecord, ...],
+                tuple[ImportedSymbol, ...],
+            ]] = []
             for relative in batch:
                 source = raw_changed_bytes.pop(relative, None)
                 if source is None:
@@ -181,19 +229,28 @@ def _index_repository(root: Path | str, provider: EmbeddingProvider | None, *,
                     source = file_path.read_bytes()
                 if sha256(source).hexdigest() != current[relative].content_hash:
                     raise RuntimeError(f"Source changed during indexing: {relative}")
-                raw_imports, _exports, _diagnostics = extract_source(relative, source)
+                if extract_source is _DEFAULT_EXTRACT_SOURCE:
+                    raw_imports, exports, raw_symbols, _diagnostics = extract_source_with_symbols(relative, source)
+                else:
+                    raw_imports, exports, _diagnostics = extract_source(relative, source)
+                    raw_symbols = ()
                 file_chunks, _chunk_diags = _chunk_bytes(relative, source)
                 if max_chunks is not None:
                     running_chunks += len(file_chunks)
                     if running_chunks > max_chunks:
                         raise IndexBudgetError(f"ML dashboard supports at most {max_chunks} chunks")
-                imports = tuple(ImportRecord(relative, item.line, item.specifier, item.kind,
-                                             "unresolved") for item in raw_imports)
-                batch_parsed.append((relative, file_chunks, imports))
+                imports = tuple(
+                    ImportRecord(
+                        relative, item.line, item.specifier, item.kind, "unresolved",
+                        type_only=item.type_only, dynamic=item.dynamic,
+                    )
+                    for item in raw_imports
+                )
+                batch_parsed.append((relative, file_chunks, imports, exports, raw_symbols))
 
             batch_embeddings: list[EmbeddingRecord] = []
             if provider is not None:
-                batch_chunks = [chunk for _rel, fchunks, _imp in batch_parsed for chunk in fchunks]
+                batch_chunks = [chunk for _rel, fchunks, _imp, _exp, _sym in batch_parsed for chunk in fchunks]
                 if batch_chunks:
                     vectors = encode_vectors(provider, [chunk.text for chunk in batch_chunks])
                     batch_embeddings = [
@@ -202,12 +259,19 @@ def _index_repository(root: Path | str, provider: EmbeddingProvider | None, *,
                         for chunk, vector in zip(batch_chunks, vectors, strict=True)
                     ]
 
-            for relative, file_chunks, raw_imports in batch_parsed:
+            for relative, file_chunks, raw_imports, exports, raw_symbols in batch_parsed:
                 index.put_file(current[relative])
                 for chunk in file_chunks:
                     index.put_chunk(chunk)
-                resolved = tuple(_resolve(repository, item, available) for item in raw_imports)
+                resolved = tuple(_resolve(repository, item, available, aliases) for item in raw_imports)
                 index.put_imports(relative, resolved)
+                target_by_key = {(rec.line, rec.specifier): rec.target for rec in resolved}
+                resolved_symbols = tuple(
+                    (sym, target_by_key.get((sym.line, sym.specifier)))
+                    for sym in raw_symbols
+                )
+                index.put_imported_symbols(relative, resolved_symbols)
+                index.put_exports(relative, exports)
                 reresolved += len(resolved)
             for embedding in batch_embeddings:
                 index.put_embedding(embedding)
@@ -218,16 +282,31 @@ def _index_repository(root: Path | str, provider: EmbeddingProvider | None, *,
 
         for relative, records in cached_imports.items():
             if inventory_changed:
-                resolved = tuple(_resolve(repository, item, available) for item in records)
+                resolved = tuple(_resolve(repository, item, available, aliases) for item in records)
                 reresolved += len(resolved)
             else:
-                resolved = tuple(_resolve(repository, item, available)
+                resolved = tuple(_resolve(repository, item, available, aliases)
                                  if item.resolution in ("asset", "unresolved") else item
                                  for item in records)
                 reresolved += sum(item.resolution in ("asset", "unresolved")
                                   for item in records)
             if resolved != records:
                 index.put_imports(relative, resolved)
+                target_by_key = {(rec.line, rec.specifier): rec.target for rec in resolved}
+                existing_syms = index.get_imported_symbols(relative)
+                if existing_syms:
+                    updated_syms = tuple(
+                        (
+                            ImportedSymbol(
+                                relative, int(sym["line"]), str(sym["specifier"]),
+                                str(sym["imported_name"]), str(sym["local_name"]),
+                                bool(sym["type_only"]),
+                            ),
+                            target_by_key.get((int(sym["line"]), str(sym["specifier"]))),
+                        )
+                        for sym in existing_syms
+                    )
+                    index.put_imported_symbols(relative, updated_syms)
         # Re-verify changed files via sha256 and unchanged files via stat (falling back to sha256 on change).
         changed_set = set(changed_paths)
         for relative, file in current.items():

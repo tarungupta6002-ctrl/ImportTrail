@@ -10,9 +10,13 @@ from datetime import datetime, timezone
 import ipaddress
 import json
 import os
+from pathlib import Path
+import sqlite3
 import threading
+import time
 
 from importtrail.rag.config import KEY_VARIABLES, load_local_env
+from importtrail.rag.storage import _cache_root
 
 REMOTE_PROVIDERS = ("gemini", "groq", "openai", "openrouter")
 _DEFAULT_MAX_TRACKED_KEYS = 4096
@@ -268,9 +272,21 @@ def validate_hosted_chat_choice(provider: str, model: str) -> None:
 
 
 class HostedChatGuard:
-    """Bounded in-memory daily quota and concurrency guard for hosted AI chat."""
+    """Bounded daily quota and concurrency guard with optional SQLite persistence.
 
-    def __init__(self, max_keys: int = _DEFAULT_MAX_TRACKED_KEYS) -> None:
+    When ``persist=True`` or ``db_path`` is supplied, daily counters survive
+    process restarts on writable disks (note: on Render free tier, container
+    rebuilds still reset ephemeral disk). If storage is read-only or unavailable,
+    enforcement degrades gracefully to bounded in-memory tracking.
+    """
+
+    def __init__(
+        self,
+        max_keys: int = _DEFAULT_MAX_TRACKED_KEYS,
+        *,
+        db_path: Path | str | None = None,
+        persist: bool = False,
+    ) -> None:
         self._lock = threading.Lock()
         self._day = ""
         self._session_counts: OrderedDict[str, int] = OrderedDict()
@@ -278,6 +294,98 @@ class HostedChatGuard:
         self._global_count = 0
         self._in_flight = 0
         self._max_keys = max_keys
+        self._explicit_db_path = Path(db_path) if db_path is not None else None
+        self._persist = persist or db_path is not None
+        self._last_persistent = False
+
+    @property
+    def is_persistent(self) -> bool:
+        return self._last_persistent
+
+    def _resolved_db_path(self) -> Path | None:
+        if self._explicit_db_path is not None:
+            return self._explicit_db_path
+        if not self._persist:
+            return None
+        configured = os.environ.get("IMPORTTRAIL_CHAT_QUOTA_DB", "").strip()
+        if configured:
+            return Path(configured)
+        if os.environ.get("IMPORTTRAIL_HOSTED") == "1":
+            return _cache_root() / "quotas" / "chat_quota.sqlite3"
+        return None
+
+    def _open_db(self, path: Path) -> sqlite3.Connection:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        conn = sqlite3.connect(path, isolation_level=None, timeout=5.0)
+        conn.execute("PRAGMA busy_timeout = 5000")
+        conn.execute("PRAGMA journal_mode = WAL")
+        conn.execute(
+            """CREATE TABLE IF NOT EXISTS daily_quotas (
+                day TEXT NOT NULL,
+                scope TEXT NOT NULL,
+                key TEXT NOT NULL,
+                count INTEGER NOT NULL,
+                updated_at REAL NOT NULL,
+                PRIMARY KEY (day, scope, key)
+            )"""
+        )
+        return conn
+
+    def _consume_sqlite(
+        self, path: Path, *, today: str, session_key: str, ip_key: str, limits: ChatLimits
+    ) -> None:
+        conn = self._open_db(path)
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            try:
+                conn.execute("DELETE FROM daily_quotas WHERE day <> ?", (today,))
+
+                def _count(scope: str, key: str) -> int:
+                    row = conn.execute(
+                        "SELECT count FROM daily_quotas WHERE day = ? AND scope = ? AND key = ?",
+                        (today, scope, key),
+                    ).fetchone()
+                    return int(row[0]) if row is not None else 0
+
+                if limits.global_daily > 0 and _count("global", "*") >= limits.global_daily:
+                    raise ChatQuotaError("Daily hosted AI chat budget reached; keyword search remains available.")
+                if limits.ip_daily > 0 and _count("ip", ip_key) >= limits.ip_daily:
+                    raise ChatQuotaError("Daily AI chat limit reached for this network; keyword search remains available.")
+                if limits.session_daily > 0 and _count("session", session_key) >= limits.session_daily:
+                    raise ChatQuotaError("Daily AI chat limit reached for this session; keyword search remains available.")
+
+                now = time.time()
+
+                def _inc(scope: str, key: str) -> None:
+                    conn.execute(
+                        """INSERT INTO daily_quotas (day, scope, key, count, updated_at)
+                           VALUES (?, ?, ?, 1, ?)
+                           ON CONFLICT(day, scope, key)
+                           DO UPDATE SET count = count + 1, updated_at = excluded.updated_at""",
+                        (today, scope, key, now),
+                    )
+                    if scope != "global":
+                        conn.execute(
+                            """DELETE FROM daily_quotas WHERE day = ? AND scope = ? AND key NOT IN (
+                                SELECT key FROM daily_quotas WHERE day = ? AND scope = ?
+                                ORDER BY updated_at DESC LIMIT ?
+                            )""",
+                            (today, scope, today, scope, self._max_keys),
+                        )
+
+                if limits.global_daily > 0:
+                    _inc("global", "*")
+                if limits.ip_daily > 0:
+                    _inc("ip", ip_key)
+                if limits.session_daily > 0:
+                    _inc("session", session_key)
+                conn.execute("COMMIT")
+            except BaseException:
+                if conn.in_transaction:
+                    conn.execute("ROLLBACK")
+                raise
+        finally:
+            conn.close()
 
     def reset(self) -> None:
         with self._lock:
@@ -286,14 +394,25 @@ class HostedChatGuard:
             self._ip_counts.clear()
             self._global_count = 0
             self._in_flight = 0
+            db_path = self._resolved_db_path()
+            if db_path is not None and db_path.is_file():
+                try:
+                    conn = self._open_db(db_path)
+                    try:
+                        conn.execute("DELETE FROM daily_quotas")
+                    finally:
+                        conn.close()
+                except (OSError, sqlite3.Error):
+                    pass
 
-    def _roll_day(self) -> None:
+    def _roll_day(self) -> str:
         today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
         if self._day != today:
             self._day = today
             self._session_counts.clear()
             self._ip_counts.clear()
             self._global_count = 0
+        return today
 
     def _bump(self, store: OrderedDict[str, int], key: str) -> None:
         if key in store:
@@ -307,7 +426,21 @@ class HostedChatGuard:
     def check_and_consume(self, *, session_key: str, ip_key: str, limits: ChatLimits) -> None:
         """Atomically verify and increment session, IP, and global daily budgets."""
         with self._lock:
-            self._roll_day()
+            today = self._roll_day()
+            db_path = self._resolved_db_path()
+            if db_path is not None:
+                try:
+                    self._consume_sqlite(
+                        db_path, today=today, session_key=session_key, ip_key=ip_key, limits=limits
+                    )
+                    self._last_persistent = True
+                    return
+                except ChatQuotaError:
+                    self._last_persistent = True
+                    raise
+                except (OSError, sqlite3.Error):
+                    # Read-only or unavailable storage: fall back safely to in-memory caps.
+                    self._last_persistent = False
             if limits.global_daily > 0 and self._global_count >= limits.global_daily:
                 raise ChatQuotaError("Daily hosted AI chat budget reached; keyword search remains available.")
             if limits.ip_daily > 0 and self._ip_counts.get(ip_key, 0) >= limits.ip_daily:
