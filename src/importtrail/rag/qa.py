@@ -264,7 +264,8 @@ def ask_codebase(
     if before_generate is not None:
         before_generate()
     messages = (LLMMessage("system", _SYSTEM),
-                *(LLMMessage(turn.role, _HISTORY_FRAME + turn.content) for turn in history),
+                *(LLMMessage(turn.role, _HISTORY_FRAME + _sanitize_prompt_text(turn.content))
+                  for turn in history),
                 LLMMessage("user", json.dumps({"question": question, "evidence": evidence},
                                               ensure_ascii=False)))
     try:

@@ -9,17 +9,16 @@ from pathlib import Path
 import threading
 from typing import Iterator
 
-from importtrail.ml.chunking import chunk_repository
 from importtrail.ml.clustering import cluster_code
 from importtrail.ml.embeddings import EmbeddingProvider
 from importtrail.ml.lexical import cluster_lexical, find_similar_lexical
 from importtrail.ml.metrics import analyze_repository_anomalies
 from importtrail.ml.models import Chunk, ModelIdentity
 from importtrail.ml.search import find_similar_code
-from importtrail.rag.indexing import IndexReport, open_lexical_index, open_repository_index
+from importtrail.rag.indexing import IndexBudgetError, IndexReport, open_lexical_index, open_repository_index
 from importtrail.rag.retrieval import _fresh_paths, retrieve
 from importtrail.rag.service import (index_codebase, index_codebase_lexical, index_status,
-                                     lexical_index_status, search_codebase_lexical)
+                                     lexical_index_status)
 from importtrail.scanner import scan_repository
 
 # Defaults sized for Render 512 MiB; override via bounded env vars (never exceeding ceilings).
@@ -79,10 +78,9 @@ class MLBusyError(RuntimeError):
 
 
 def _budget(root: Path) -> None:
-    """Bound work before parsing or model inference."""
+    """Cheap pre-flight file/byte budget check (chunk budget runs inside single parse pass)."""
     max_files = _max_files()
     max_bytes = _max_bytes()
-    max_chunks = _max_chunks()
     paths = scan_repository(root)
     if len(paths) > max_files:
         raise MLLimitError(f"ML dashboard supports at most {max_files} source files")
@@ -94,8 +92,6 @@ def _budget(root: Path) -> None:
         total += size
         if total > max_bytes:
             raise MLLimitError(f"Repository source exceeds the {max_bytes // 1_000_000} MB ML limit")
-    if len(chunk_repository(root).chunks) > max_chunks:
-        raise MLLimitError(f"ML dashboard supports at most {max_chunks} chunks")
 
 
 def _stratify_chunks(chunks: list[Chunk], limit: int) -> tuple[list[Chunk], bool]:
@@ -153,18 +149,33 @@ def dashboard_index(root: Path, provider: EmbeddingProvider, *,
 
 
 def index_codebase_once(root: Path, provider: EmbeddingProvider, *, bounded: bool = False) -> IndexReport:
-    """Serialize API indexing across ML and RAG without changing SDK behavior."""
+    """Serialize API indexing across ML and RAG without duplicate parsing."""
     with _index_lock(root, provider):
         if bounded:
             _budget(root)
+            try:
+                return index_codebase(
+                    root, provider,
+                    max_files=_max_files(), max_bytes=_max_bytes(),
+                    max_file_bytes=256_000, max_chunks=_max_chunks(),
+                )
+            except IndexBudgetError as error:
+                raise MLLimitError(str(error)) from error
         return index_codebase(root, provider)
 
 
 def lexical_dashboard_index(root: Path) -> dict[str, object]:
-    """Incrementally build the separate lexical FTS5 index under the API budget."""
+    """Incrementally build the separate lexical FTS5 index in a single parse pass."""
     with _index_lock(root, None):
         _budget(root)
-        report = index_codebase_lexical(root)
+        try:
+            report = index_codebase_lexical(
+                root,
+                max_files=_max_files(), max_bytes=_max_bytes(),
+                max_file_bytes=256_000, max_chunks=_max_chunks(),
+            )
+        except IndexBudgetError as error:
+            raise MLLimitError(str(error)) from error
     return {**report.to_dict(), **lexical_index_status(root)}
 
 
@@ -177,7 +188,7 @@ def lexical_dashboard_search(root: Path, query: str, limit: int = 10) -> dict[st
     max_chunks = _max_chunks()
     with open_lexical_index(root) as index:
         with index.snapshot():
-            if len(index.list_chunks()) > max_chunks:
+            if index.count_chunks() > max_chunks:
                 raise MLLimitError(f"Lexical index exceeds {max_chunks} chunks")
         return retrieve(
             index, query, mode="lexical", provider=None, limit=limit,
@@ -277,13 +288,17 @@ def _stored_chunks(root: Path, provider: EmbeddingProvider, limit: int
             raise MLLimitError(f"ML index exceeds {max_chunks} chunks")
         eligible = _select_eligible_chunks(all_chunks)
         selected, _truncated = _stratify_chunks(eligible, limit)
+        vectors_map = index.get_embeddings_for_ids(
+            [chunk.id for chunk in selected],
+            provider.identity.model,
+            provider.identity.revision,
+        )
         pairs: list[tuple[Chunk, tuple[float, ...]]] = []
         for chunk in selected:
-            embedding = index.get_embedding(chunk.id)
-            if embedding is None or (embedding.model, embedding.revision) != (
-                    provider.identity.model, provider.identity.revision):
+            vector = vectors_map.get(chunk.id)
+            if vector is None:
                 raise ValueError("ML index has missing or outdated embeddings; refresh it first")
-            pairs.append((chunk, embedding.vector))
+            pairs.append((chunk, vector))
     return tuple(chunk for chunk, _ in pairs), tuple(vector for _, vector in pairs), tuple(sorted(stale))
 
 
@@ -296,7 +311,7 @@ def dashboard_search(root: Path, query: str, provider: EmbeddingProvider,
     max_chunks = _max_chunks()
     with open_repository_index(root, provider) as index:
         with index.snapshot():
-            if len(index.list_chunks()) > max_chunks:
+            if index.count_chunks() > max_chunks:
                 raise MLLimitError(f"ML index exceeds {max_chunks} chunks")
         report = retrieve(index, query, mode="semantic", provider=provider, limit=limit)
         if report.configuration_stale:
@@ -306,21 +321,21 @@ def dashboard_search(root: Path, query: str, provider: EmbeddingProvider,
         hits = []
         with index.snapshot():
             valid, _ = _fresh_paths(root, index.list_files())
+            all_imports = index.list_all_imports()
             dependents: dict[str, set[str]] = {}
-            for file in index.list_files():
-                if file.path not in valid:
+            for src_path, occurrences in all_imports.items():
+                if src_path not in valid:
                     continue
-                item = index.get_file(file.path)
-                if item is None:
-                    continue
-                for occurrence in item.imports:
+                for occurrence in occurrences:
                     if occurrence.resolution == "local" and occurrence.target in valid:
-                        dependents.setdefault(occurrence.target, set()).add(file.path)
+                        dependents.setdefault(occurrence.target, set()).add(src_path)
             for hit in report.hits:
-                item = index.get_file(hit.chunk.path)
-                imports = sorted({occurrence.target for occurrence in item.imports
-                                  if occurrence.target and occurrence.resolution in ("local", "external")
-                                  and (occurrence.resolution == "external" or occurrence.target in valid)}) if item else []
+                occurrences = all_imports.get(hit.chunk.path, ())
+                imports = sorted({
+                    occurrence.target for occurrence in occurrences
+                    if occurrence.target and occurrence.resolution in ("local", "external")
+                    and (occurrence.resolution == "external" or occurrence.target in valid)
+                })
                 hits.append({"chunk": hit.chunk.to_dict(), "score": hit.semantic_score,
                              "graph_context": {"imports": imports,
                                                "dependents": sorted(dependents.get(hit.chunk.path, ()))}})

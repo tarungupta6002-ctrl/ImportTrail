@@ -23,6 +23,10 @@ CHUNKING_VERSION = "ast-chunks-3"
 _INDEX_BATCH_SIZE = 32
 
 
+class IndexBudgetError(ValueError):
+    """Raised inside indexing when file, byte, or chunk budgets are exceeded."""
+
+
 @dataclass(frozen=True, slots=True)
 class IndexReport:
     """Deterministic counts plus elapsed wall time for one indexing pass."""
@@ -97,7 +101,11 @@ def _index_repository(root: Path | str, provider: EmbeddingProvider | None, *,
                       exclude: Iterable[str] = (),
                       database_path: Path | str | None = None,
                       on_progress: Callable[[int, int], None] | None = None,
-                      cancel_event: threading.Event | None = None) -> IndexReport:
+                      cancel_event: threading.Event | None = None,
+                      max_files: int | None = None,
+                      max_bytes: int | None = None,
+                      max_file_bytes: int | None = None,
+                      max_chunks: int | None = None) -> IndexReport:
     started = perf_counter()
     repository = Path(root).resolve(strict=True)
     if not repository.is_dir():
@@ -110,17 +118,30 @@ def _index_repository(root: Path | str, provider: EmbeddingProvider | None, *,
         # writers to the same repository index.
         _check_cancelled(cancel_event)
         paths = scan_repository(repository, exclusions)
+        if max_files is not None and len(paths) > max_files:
+            raise IndexBudgetError(f"ML dashboard supports at most {max_files} source files")
         available = frozenset(path.as_posix() for path in paths)
         previous = {} if index.needs_rebuild else {item.path: item for item in index.list_files()}
         current: dict[str, FileMetadata] = {}
+        total_bytes = 0
+        # Retain file bytes only when small enough? Keep bounded cache for changed files only.
+        raw_changed_bytes: dict[str, bytes] = {}
         for path in paths:
             _check_cancelled(cancel_event)
             absolute = repository / path
-            contents = absolute.read_bytes()
             stat = absolute.stat()
+            if max_file_bytes is not None and stat.st_size > max_file_bytes:
+                raise IndexBudgetError(f"A source file exceeds the {max_file_bytes // 1000} KB ML limit")
+            total_bytes += stat.st_size
+            if max_bytes is not None and total_bytes > max_bytes:
+                raise IndexBudgetError(f"Repository source exceeds the {max_bytes // 1_000_000} MB ML limit")
             relative = path.as_posix()
-            current[relative] = FileMetadata(relative, sha256(contents).hexdigest(),
-                                             len(contents), stat.st_mtime_ns)
+            prev = previous.get(relative)
+            contents = absolute.read_bytes()
+            digest = sha256(contents).hexdigest()
+            current[relative] = FileMetadata(relative, digest, len(contents), stat.st_mtime_ns)
+            if prev is None or prev.content_hash != digest:
+                raw_changed_bytes[relative] = contents
         old_paths = set(previous)
         new_paths = set(current)
         added_paths = sorted(new_paths - old_paths)
@@ -142,6 +163,10 @@ def _index_repository(root: Path | str, provider: EmbeddingProvider | None, *,
         for relative in deleted_paths + modified_paths:
             index.delete_file(relative)
 
+        running_chunks = index.count_chunks() if max_chunks is not None else 0
+        if max_chunks is not None and running_chunks > max_chunks:
+            raise IndexBudgetError(f"ML dashboard supports at most {max_chunks} chunks")
+
         total_changed = len(changed_paths)
         chunks_embedded = 0
         reresolved = 0
@@ -150,12 +175,18 @@ def _index_repository(root: Path | str, provider: EmbeddingProvider | None, *,
             batch = changed_paths[batch_start: batch_start + _INDEX_BATCH_SIZE]
             batch_parsed: list[tuple[str, list[Chunk], tuple[ImportRecord, ...]]] = []
             for relative in batch:
-                file_path = repository / Path(relative)
-                source = file_path.read_bytes()
+                source = raw_changed_bytes.pop(relative, None)
+                if source is None:
+                    file_path = repository / Path(relative)
+                    source = file_path.read_bytes()
                 if sha256(source).hexdigest() != current[relative].content_hash:
                     raise RuntimeError(f"Source changed during indexing: {relative}")
                 raw_imports, _exports, _diagnostics = extract_source(relative, source)
                 file_chunks, _chunk_diags = _chunk_bytes(relative, source)
+                if max_chunks is not None:
+                    running_chunks += len(file_chunks)
+                    if running_chunks > max_chunks:
+                        raise IndexBudgetError(f"ML dashboard supports at most {max_chunks} chunks")
                 imports = tuple(ImportRecord(relative, item.line, item.specifier, item.kind,
                                              "unresolved") for item in raw_imports)
                 batch_parsed.append((relative, file_chunks, imports))
@@ -197,16 +228,24 @@ def _index_repository(root: Path | str, provider: EmbeddingProvider | None, *,
                                   for item in records)
             if resolved != records:
                 index.put_imports(relative, resolved)
+        # Re-verify changed files via sha256 and unchanged files via stat (falling back to sha256 on change).
+        changed_set = set(changed_paths)
         for relative, file in current.items():
-            if sha256((repository / relative).read_bytes()).hexdigest() != file.content_hash:
-                raise RuntimeError(f"Source changed during indexing: {relative}")
+            abs_path = repository / relative
+            if relative in changed_set:
+                if sha256(abs_path.read_bytes()).hexdigest() != file.content_hash:
+                    raise RuntimeError(f"Source changed during indexing: {relative}")
+            else:
+                st = abs_path.stat()
+                if st.st_size != file.size_bytes or st.st_mtime_ns != file.modified_ns:
+                    if sha256(abs_path.read_bytes()).hexdigest() != file.content_hash:
+                        raise RuntimeError(f"Source changed during indexing: {relative}")
         if frozenset(path.as_posix() for path in scan_repository(repository, exclusions)) != available:
             raise RuntimeError("Repository source inventory changed during indexing")
-        reused = (
-            sum(index.get_embedding(chunk.id) is not None
-                for item in cached.values() if item is not None for chunk in item.chunks)
-            if provider is not None else 0
-        )
+        reused = 0
+        if provider is not None and cached:
+            stored_ids = set(index.get_embeddings_map(identity.embedding_model, identity.embedding_revision))
+            reused = sum(chunk.id in stored_ids for item in cached.values() if item is not None for chunk in item.chunks)
     return IndexReport(len(added_paths), len(modified_paths), len(deleted_paths),
                        len(unchanged_paths), chunks_embedded, reused, reresolved,
                        perf_counter() - started)
@@ -215,7 +254,9 @@ def _index_repository(root: Path | str, provider: EmbeddingProvider | None, *,
 def index_repository(root: Path | str, provider: EmbeddingProvider, *,
                      exclude: Iterable[str] = (), database_path: Path | str | None = None,
                      on_progress: Callable[[int, int], None] | None = None,
-                     cancel_event: threading.Event | None = None) -> IndexReport:
+                     cancel_event: threading.Event | None = None,
+                     max_files: int | None = None, max_bytes: int | None = None,
+                     max_file_bytes: int | None = None, max_chunks: int | None = None) -> IndexReport:
     """Update a local index, encoding only chunks in added or changed files.
 
     The provider is supplied by the caller; this function never downloads a
@@ -226,14 +267,20 @@ def index_repository(root: Path | str, provider: EmbeddingProvider, *,
     inference succeed.
     """
     return _index_repository(root, provider, exclude=exclude, database_path=database_path,
-                             on_progress=on_progress, cancel_event=cancel_event)
+                             on_progress=on_progress, cancel_event=cancel_event,
+                             max_files=max_files, max_bytes=max_bytes,
+                             max_file_bytes=max_file_bytes, max_chunks=max_chunks)
 
 
 def index_repository_lexical(root: Path | str, *,
                              exclude: Iterable[str] = (),
                              database_path: Path | str | None = None,
                              on_progress: Callable[[int, int], None] | None = None,
-                             cancel_event: threading.Event | None = None) -> IndexReport:
+                             cancel_event: threading.Event | None = None,
+                             max_files: int | None = None, max_bytes: int | None = None,
+                             max_file_bytes: int | None = None, max_chunks: int | None = None) -> IndexReport:
     """Incrementally index AST chunks for FTS5/BM25 search without any ML model."""
     return _index_repository(root, None, exclude=exclude, database_path=database_path,
-                             on_progress=on_progress, cancel_event=cancel_event)
+                             on_progress=on_progress, cancel_event=cancel_event,
+                             max_files=max_files, max_bytes=max_bytes,
+                             max_file_bytes=max_file_bytes, max_chunks=max_chunks)

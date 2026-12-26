@@ -622,16 +622,16 @@ def retrieve(index: SQLiteIndex, query: str, *, mode: RetrievalMode = "hybrid",
         missing = 0
         vectors: dict[str, tuple[float, ...]] = {}
         if mode in ("semantic", "hybrid") and chunks:
+            loaded = index.get_embeddings_map(
+                index.metadata.embedding_model,
+                index.metadata.embedding_revision,
+            )
             for chunk_id in chunks:
-                stored = index.get_embedding(chunk_id)
-                if stored is None:
+                vector = loaded.get(chunk_id)
+                if vector is None:
                     missing += 1
                     continue
-                if (stored.model, stored.revision) != (index.metadata.embedding_model,
-                                                         index.metadata.embedding_revision):
-                    missing += 1
-                    continue
-                vectors[chunk_id] = stored.vector
+                vectors[chunk_id] = vector
 
     if mode in ("semantic", "hybrid") and chunks:
         assert provider is not None

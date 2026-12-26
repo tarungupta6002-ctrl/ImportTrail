@@ -208,3 +208,39 @@ def test_producer_version_change_rebuilds(tmp_path: Path, monkeypatch: pytest.Mo
     report = index_repository(root, provider, database_path=database)
     assert report.added == 1 and report.embeddings_reused == 0
     assert report.chunks_embedded > 0
+
+
+def test_dashboard_lexical_budget_runs_single_parse_pass_and_rolls_back(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from importtrail.ml.dashboard import MLLimitError, lexical_dashboard_index
+
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "cache"))
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+    root = tmp_path / "repo"
+    root.mkdir()
+    (root / "a.ts").write_text("export function alpha() { return 1; }\n", encoding="utf-8")
+    parse_calls = 0
+    import importtrail.rag.indexing as indexing_mod
+
+    orig_chunk = indexing_mod._chunk_bytes
+
+    def counting_chunk(path: str, source: bytes):
+        nonlocal parse_calls
+        parse_calls += 1
+        return orig_chunk(path, source)
+
+    monkeypatch.setattr(indexing_mod, "_chunk_bytes", counting_chunk)
+    res = lexical_dashboard_index(root)
+    assert res["indexed"] is True
+    assert parse_calls == 1  # Zero duplicate pre-scan chunk_repository() pass!
+
+    # Overflowing max_chunks must roll back and preserve prior valid index!
+    (root / "b.ts").write_text("export function beta() { return 2; }\n", encoding="utf-8")
+    monkeypatch.setenv("IMPORTTRAIL_ML_MAX_CHUNKS", "1")
+    with pytest.raises(MLLimitError, match="chunks"):
+        lexical_dashboard_index(root)
+    monkeypatch.delenv("IMPORTTRAIL_ML_MAX_CHUNKS", raising=False)
+    from importtrail.rag.service import lexical_index_status
+    st = lexical_index_status(root)
+    assert st["indexed"] is True and st["file_count"] == 1

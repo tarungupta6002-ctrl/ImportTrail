@@ -391,6 +391,14 @@ class SQLiteIndex:
         self._check_key(path)
         self._connection.execute("DELETE FROM files WHERE path = ?", (path,))
 
+    def count_files(self) -> int:
+        """Return the number of indexed files without loading rows into Python."""
+        return int(self._connection.execute("SELECT COUNT(*) FROM files").fetchone()[0])
+
+    def count_chunks(self) -> int:
+        """Return the number of indexed chunks without loading chunk text."""
+        return int(self._connection.execute("SELECT COUNT(*) FROM chunks").fetchone()[0])
+
     def list_files(self) -> tuple[FileMetadata, ...]:
         """Return stored file metadata in stable path order."""
         return tuple(FileMetadata(row["path"], row["content_hash"], row["size_bytes"],
@@ -402,6 +410,55 @@ class SQLiteIndex:
         return tuple(Chunk(row["id"], row["file_path"], row["kind"], row["name"],
                            row["start_line"], row["end_line"], row["text"])
                      for row in self._connection.execute("SELECT * FROM chunks ORDER BY id"))
+
+    def list_all_imports(self) -> dict[str, tuple[ImportRecord, ...]]:
+        """Load all stored import records grouped by file path in one query."""
+        grouped: dict[str, list[ImportRecord]] = {}
+        for row in self._connection.execute(
+            "SELECT file_path, line, specifier, kind, resolution, target, candidates_json "
+            "FROM imports ORDER BY file_path, ordinal"
+        ):
+            grouped.setdefault(row["file_path"], []).append(
+                ImportRecord(
+                    row["file_path"],
+                    row["line"],
+                    row["specifier"],
+                    row["kind"],
+                    row["resolution"],
+                    row["target"],
+                    tuple(json.loads(row["candidates_json"])),
+                )
+            )
+        return {path: tuple(items) for path, items in grouped.items()}
+
+    def get_embeddings_map(self, model: str, revision: str) -> dict[str, tuple[float, ...]]:
+        """Load all matching vectors for ``(model, revision)`` in one query (no N+1)."""
+        vectors: dict[str, tuple[float, ...]] = {}
+        for row in self._connection.execute(
+            "SELECT chunk_id, dimensions, vector FROM embeddings WHERE model = ? AND revision = ?",
+            (model, revision),
+        ):
+            vectors[row["chunk_id"]] = struct.unpack(f"<{row['dimensions']}d", row["vector"])
+        return vectors
+
+    def get_embeddings_for_ids(
+        self, chunk_ids: list[str] | tuple[str, ...], model: str, revision: str
+    ) -> dict[str, tuple[float, ...]]:
+        """Load matching vectors for a subset of chunk IDs using batched IN queries."""
+        if not chunk_ids:
+            return {}
+        vectors: dict[str, tuple[float, ...]] = {}
+        batch_size = 500
+        for start in range(0, len(chunk_ids), batch_size):
+            batch = chunk_ids[start: start + batch_size]
+            placeholders = ",".join("?" for _ in batch)
+            for row in self._connection.execute(
+                f"SELECT chunk_id, dimensions, vector FROM embeddings "
+                f"WHERE model = ? AND revision = ? AND chunk_id IN ({placeholders})",
+                (model, revision, *batch),
+            ):
+                vectors[row["chunk_id"]] = struct.unpack(f"<{row['dimensions']}d", row["vector"])
+        return vectors
 
     def lexical_matches(self, match_query: str) -> tuple[tuple[str, float], ...]:
         """Return FTS5 chunk IDs and BM25 scores for a caller-sanitized query."""

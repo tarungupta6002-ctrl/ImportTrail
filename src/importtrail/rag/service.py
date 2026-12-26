@@ -108,8 +108,8 @@ def _inspect_index_status(repository: Path, path: Path, opener, base: dict[str, 
                 "configuration_stale": False, **base}
     try:
         with opener(path) as index, index.snapshot():
-            file_count = len(index.list_files())
-            chunk_count = len(index.list_chunks())
+            file_count = index.count_files()
+            chunk_count = index.count_chunks()
             stale = index.needs_rebuild
     except (sqlite3.Error, ValueError, OSError):
         return {"indexed": False, "state": "failed", "file_count": 0, "chunk_count": 0,
@@ -165,16 +165,25 @@ def lexical_index_status(root: Path | str, *,
 
 
 def index_codebase(root: Path | str, provider: EmbeddingProvider, *,
-                   exclude: Iterable[str] = (), database_path: Path | str | None = None) -> IndexReport:
+                   exclude: Iterable[str] = (), database_path: Path | str | None = None,
+                   max_files: int | None = None, max_bytes: int | None = None,
+                   max_file_bytes: int | None = None, max_chunks: int | None = None) -> IndexReport:
     """Incrementally index a local repository using the existing core engine."""
-    return index_repository(root, provider, exclude=exclude, database_path=database_path)
+    return index_repository(root, provider, exclude=exclude, database_path=database_path,
+                            max_files=max_files, max_bytes=max_bytes,
+                            max_file_bytes=max_file_bytes, max_chunks=max_chunks)
 
 
 def index_codebase_lexical(root: Path | str, *,
                            exclude: Iterable[str] = (),
-                           database_path: Path | str | None = None) -> IndexReport:
+                           database_path: Path | str | None = None,
+                           max_files: int | None = None, max_bytes: int | None = None,
+                           max_file_bytes: int | None = None,
+                           max_chunks: int | None = None) -> IndexReport:
     """Incrementally index AST chunks for FTS5/BM25 keyword search only."""
-    return index_repository_lexical(root, exclude=exclude, database_path=database_path)
+    return index_repository_lexical(root, exclude=exclude, database_path=database_path,
+                                    max_files=max_files, max_bytes=max_bytes,
+                                    max_file_bytes=max_file_bytes, max_chunks=max_chunks)
 
 
 def search_codebase(root: Path | str, query: str, provider: EmbeddingProvider, *,

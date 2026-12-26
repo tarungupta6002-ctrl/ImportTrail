@@ -72,7 +72,7 @@ def test_duplicate_index_is_rejected(tmp_path: Path, monkeypatch: pytest.MonkeyP
     release = threading.Event()
     from importtrail.ml import dashboard as module
     original = module.index_codebase
-    def blocked(root: Path, provider: FakeProvider):
+    def blocked(root: Path, provider: FakeProvider, **_kwargs: object):
         entered.set()
         release.wait(5)
         return original(root, provider)

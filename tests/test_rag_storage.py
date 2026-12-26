@@ -169,3 +169,24 @@ def test_change_token_detects_wal_commit_before_checkpoint(tmp_path: Path) -> No
                 writer.put_file(FileMetadata("source.ts", "a" * 64, 1, 1))
             assert Path(str(database) + "-wal").exists()
             assert reader.change_token() != before
+
+
+def test_counts_bulk_imports_and_bulk_embeddings_match_rows(tmp_path: Path) -> None:
+    path = tmp_path / "index.sqlite3"
+    file, chunk, imported, embedding = records()
+    with SQLiteIndex(metadata(tmp_path), path) as index:
+        with index.transaction():
+            index.put_file(file)
+            index.put_chunk(chunk)
+            index.put_imports(file.path, (imported,))
+            index.put_embedding(embedding)
+        assert index.count_files() == 1
+        assert index.count_chunks() == 1
+        assert index.list_all_imports() == {file.path: (imported,)}
+        assert index.get_embeddings_map("mock-code-model", "revision-1") == {
+            chunk.id: embedding.vector
+        }
+        assert index.get_embeddings_for_ids([chunk.id, "missing"], "mock-code-model", "revision-1") == {
+            chunk.id: embedding.vector
+        }
+        assert index.get_embeddings_map("other", "revision-1") == {}

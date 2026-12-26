@@ -105,6 +105,7 @@ export function CodebaseChat({
   const [provider, setProvider] = useState<ChatProvider>('ollama');
   const [model, setModel] = useState('');
   const [consent, setConsent] = useState(false);
+  const [needsConsentRetry, setNeedsConsentRetry] = useState(false);
   const [question, setQuestion] = useState('');
   const [lastFailedQuestion, setLastFailedQuestion] = useState<string | null>(null);
   const [history, setHistory] = useState<ChatTurn[]>([]);
@@ -119,6 +120,7 @@ export function CodebaseChat({
   const statusRequest = useRef(0);
   const lexStatusRequest = useRef(0);
   const requestSeq = useRef(0);
+  const consentInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -131,7 +133,7 @@ export function CodebaseChat({
     setStatus(null); if (!usesSharedLexical) setLocalLexStatus(null); setProviders(null); setError(null);
     setSearch(null); setLexSearch(null); setAnswers([]); setHistory([]);
     setExpandedLexIds({}); setShowAllLexHits(false);
-    setLastFailedQuestion(null); setConsent(false);
+    setLastFailedQuestion(null); setConsent(false); setNeedsConsentRetry(false);
     if (!usesSharedLexical) {
       void lexicalStatus(root).then((nextLex) => {
         if (active && lexRequest === lexStatusRequest.current) setLocalLexStatus(nextLex);
@@ -215,6 +217,7 @@ export function CodebaseChat({
   const lexicalIndexUsable = Boolean(lexStatus?.indexed && lexicalReady);
   const isKeyword = searchMode === 'keyword';
   const useLexicalForChat = !semanticIndexUsable && lexicalIndexUsable;
+  const targetsLexical = isKeyword || useLexicalForChat || (!modelReady && lexicalReady);
   const indexUsable = isKeyword ? lexicalIndexUsable : (semanticIndexUsable || lexicalIndexUsable);
   const canIndex = isKeyword ? lexicalReady : Boolean((status && modelReady) || lexicalReady);
   const selectedDetail = providers?.[provider];
@@ -230,7 +233,7 @@ export function CodebaseChat({
   const maxQuestionChars = chatConfig?.limits.max_question_chars ?? 4096;
 
   const indexSummary = (() => {
-    if (isKeyword || useLexicalForChat) {
+    if (targetsLexical) {
       if (!lexStatus) return '';
       if (lexStatus.state === 'empty') return 'Search index is empty (0 usable chunks).';
       if (lexStatus.state === 'failed') return 'Existing search index could not be read.';
@@ -245,17 +248,17 @@ export function CodebaseChat({
   })();
 
   async function refreshIndex() {
-    if (busy || (isKeyword && usesSharedLexical && sharedLexicalBusy)) return;
+    if (busy || (targetsLexical && usesSharedLexical && sharedLexicalBusy)) return;
     const seq = ++requestSeq.current;
     setBusy(true); setBusyAction('index'); setError(null);
-    if (isKeyword) {
+    if (targetsLexical) {
       const request = ++lexStatusRequest.current;
       try {
         const nextLex = onRunLexicalIndex ? await onRunLexicalIndex(root) : await lexicalIndex(root);
         if (seq !== requestSeq.current) return;
         if (!usesSharedLexical && request === lexStatusRequest.current) setLocalLexStatus(nextLex);
         else onLexicalStatusChange?.(root, nextLex);
-        setLexSearch(null); setAnswers([]); setHistory([]); setLastFailedQuestion(null);
+        setLexSearch(null); setAnswers([]); setHistory([]); setLastFailedQuestion(null); setNeedsConsentRetry(false);
       } catch (cause) {
         if (seq !== requestSeq.current) return;
         setError(cause instanceof Error ? cause.message : 'Keyword indexing failed.');
@@ -325,6 +328,12 @@ export function CodebaseChat({
         setError(`${provider} is not available (${stateLabel}).`); return;
       }
       if (REMOTE.includes(provider) && !consent) {
+        if (overrideQuery !== undefined) {
+          setNeedsConsentRetry(true);
+          setError('Please re-confirm source sharing above, then click Retry question.');
+          consentInputRef.current?.focus();
+          return;
+        }
         setError('Confirm source sharing before using a remote provider.'); return;
       }
       const chosenModel = mustPickAllowlisted ? (allowlistedModels.includes(model) ? model : allowlistedModels[0] ?? '') : model.trim();
@@ -332,7 +341,7 @@ export function CodebaseChat({
         setError(mustPickAllowlisted ? 'No allowlisted model is configured for this provider.' : 'Enter a chat model name.'); return;
       }
       const seq = ++requestSeq.current;
-      setBusy(true); setBusyAction('ask'); setError(null); setLastFailedQuestion(null);
+      setBusy(true); setBusyAction('ask'); setError(null); setLastFailedQuestion(null); setNeedsConsentRetry(false);
       try {
         const boundedHistory = history.slice(-Math.max(0, maxHistoryTurns));
         const result = await lexicalAsk(root, query, provider, chosenModel, boundedHistory, consent);
@@ -346,6 +355,7 @@ export function CodebaseChat({
       } catch (cause) {
         if (seq !== requestSeq.current) return;
         setLastFailedQuestion(query);
+        if (REMOTE.includes(provider)) setNeedsConsentRetry(true);
         setError(cause instanceof Error ? cause.message : 'AI chat request failed.');
       } finally {
         if (REMOTE.includes(provider)) setConsent(false);
@@ -360,6 +370,12 @@ export function CodebaseChat({
       setError(`${provider} is not available (${selectedDetail ? STATE_LABEL[selectedDetail.state] : 'Unavailable'}).`); return;
     }
     if (action === 'ask' && REMOTE.includes(provider) && !consent) {
+      if (overrideQuery !== undefined) {
+        setNeedsConsentRetry(true);
+        setError('Please re-confirm source sharing above, then click Retry question.');
+        consentInputRef.current?.focus();
+        return;
+      }
       setError('Confirm source sharing before using a remote provider.'); return;
     }
     if (action === 'ask' && !model.trim()) {
@@ -367,7 +383,7 @@ export function CodebaseChat({
     }
     const seq = ++requestSeq.current;
     if (action === 'search') setSearch(null);
-    setBusy(true); setBusyAction(action); setError(null); setLastFailedQuestion(null);
+    setBusy(true); setBusyAction(action); setError(null); setLastFailedQuestion(null); setNeedsConsentRetry(false);
     try {
       if (action === 'search') {
         const result = await ragSearch(root, query);
@@ -385,7 +401,10 @@ export function CodebaseChat({
       setQuestion('');
     } catch (cause) {
       if (seq !== requestSeq.current) return;
-      if (action === 'ask') setLastFailedQuestion(query);
+      if (action === 'ask') {
+        setLastFailedQuestion(query);
+        if (REMOTE.includes(provider)) setNeedsConsentRetry(true);
+      }
       setError(cause instanceof Error ? cause.message : 'Request failed.');
     } finally {
       if (action === 'ask' && REMOTE.includes(provider)) setConsent(false);
@@ -416,9 +435,9 @@ export function CodebaseChat({
           : 'Ask questions and inspect source citations grounded in retrieved repository code.'}</p>
       </div>
       {(indexUsable || !canIndex) && (
-        <button type="button" onClick={() => void refreshIndex()} disabled={busy || ((isKeyword || useLexicalForChat) && sharedLexicalBusy) || !canIndex}
+        <button type="button" onClick={() => void refreshIndex()} disabled={busy || (targetsLexical && sharedLexicalBusy) || !canIndex}
           className="button button-secondary">
-          {((isKeyword || useLexicalForChat) ? lexStatus?.indexed : status?.indexed) ? 'Refresh index' : 'Index repository'}</button>
+          {(targetsLexical ? lexStatus?.indexed : status?.indexed) ? 'Refresh index' : 'Index repository'}</button>
       )}
     </div>
     <div className="ml-tabs" role="tablist" aria-label="Workspace mode">
@@ -444,9 +463,9 @@ export function CodebaseChat({
             : 'Ask AI stays disabled until ImportTrail builds an index of this repository’s code.'}</p>
         </div>
         <button type="button" className="button button-primary"
-          disabled={busy || ((isKeyword || useLexicalForChat) && sharedLexicalBusy)}
+          disabled={busy || (targetsLexical && sharedLexicalBusy)}
           onClick={() => void refreshIndex()}>
-          {busy || ((isKeyword || useLexicalForChat) && sharedLexicalBusy) ? 'Indexing…' : 'Index repository'}
+          {busy || (targetsLexical && sharedLexicalBusy) ? 'Indexing…' : 'Index repository'}
         </button>
       </div>
     )}
@@ -476,9 +495,9 @@ export function CodebaseChat({
             <label className="text-sm">Provider
               <select aria-label="Provider" value={provider} onChange={(event) => {
                 const next = event.target.value as ChatProvider;
-                setProvider(next); setConsent(false);
+                setProvider(next); setConsent(false); setNeedsConsentRetry(false);
                 const nextCfg = chatConfig?.providers.find((item) => item.id === next);
-                if (nextCfg && nextCfg.models.length > 0) setModel(nextCfg.models[0]);
+                setModel(nextCfg && nextCfg.models.length > 0 ? nextCfg.models[0] : '');
               }} className="input mt-1 w-full">
                 {ALL_PROVIDERS.map((item) => {
                   const cfgItem = useLexicalForChat ? chatConfig?.providers.find((entry) => entry.id === item) : undefined;
@@ -509,9 +528,16 @@ export function CodebaseChat({
               ? 'No hosted AI chat provider and model allowlist are currently configured. Keyword search works without API keys.'
               : 'Selected provider is unavailable. Start Ollama locally or configure a provider API key.'}
           </p>}
-          {REMOTE.includes(provider) && <label className="flex gap-2 text-sm">
-            <input type="checkbox" checked={consent} onChange={(event) => setConsent(event.target.checked)} />
-            I consent to send up to 6 retrieved code excerpts (up to {maxContextChars} chars) from this repository to {provider} for this question.
+          {REMOTE.includes(provider) && <label className={`flex gap-2 text-sm${needsConsentRetry && !consent ? ' text-amber-700 font-medium' : ''}`}>
+            <input ref={consentInputRef} type="checkbox" checked={consent}
+              onChange={(event) => {
+                setConsent(event.target.checked);
+                if (event.target.checked) setNeedsConsentRetry(false);
+              }} />
+            <span>
+              I consent to send up to 6 retrieved code excerpts (up to {maxContextChars} chars) from this repository to {provider} for this question.
+              {needsConsentRetry && !consent && ' (Re-confirm consent to retry your last question.)'}
+            </span>
           </label>}
         </div>
         <form onSubmit={(event) => { event.preventDefault(); void submit('ask'); }} className="chat-search-form">

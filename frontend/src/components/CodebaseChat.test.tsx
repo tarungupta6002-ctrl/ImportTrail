@@ -497,3 +497,94 @@ it('clears previous keyword results immediately, shows skeleton, and ignores sta
   expect(screen.queryByText(/staleResult/)).not.toBeInTheDocument();
   expect(screen.queryByText(/score 9\.99/)).not.toBeInTheDocument();
 });
+
+it('indexes and refreshes via lexical API on the AI chat tab in hosted mode (never ragIndex)', async () => {
+  api.ragStatus.mockResolvedValue({
+    indexed: false, state: 'missing', file_count: 0, chunk_count: 0,
+    configuration_stale: false, model: 'fixture', revision: 'r1',
+    ml_extra_installed: false, model_cached: false, model_ready: false,
+    availability_reason: 'Hosted server disables ML.',
+  });
+  api.lexicalStatus.mockResolvedValue({
+    indexed: false, state: 'missing', mode: 'lexical', lexical_ready: true,
+    file_count: 0, chunk_count: 0, configuration_stale: false,
+  });
+  api.lexicalIndex.mockResolvedValue({
+    indexed: true, state: 'ready', mode: 'lexical', lexical_ready: true,
+    file_count: 2, chunk_count: 6, configuration_stale: false,
+  });
+
+  const user = userEvent.setup();
+  render(<CodebaseChat root="gh:hosted" sourceFiles={['a.ts']} onSelectFile={vi.fn()} serverMode="hosted" />);
+  await user.click(screen.getByRole('tab', { name: 'AI chat' }));
+  await user.click(await screen.findByRole('button', { name: 'Index repository' }));
+  expect(api.lexicalIndex).toHaveBeenCalledWith('gh:hosted');
+  expect(api.ragIndex).not.toHaveBeenCalled();
+
+  await user.click(await screen.findByRole('button', { name: 'Refresh index' }));
+  expect(api.lexicalIndex).toHaveBeenCalledTimes(2);
+  expect(api.ragIndex).not.toHaveBeenCalled();
+});
+
+it('guides re-consent before retrying a failed remote ask and clears stale model on provider switch', async () => {
+  api.ragStatus.mockResolvedValue({
+    indexed: false, state: 'missing', file_count: 0, chunk_count: 0,
+    configuration_stale: false, model: 'fixture', revision: 'r1',
+    ml_extra_installed: false, model_cached: false, model_ready: false,
+    availability_reason: 'Hosted server disables ML.',
+  });
+  api.lexicalStatus.mockResolvedValue({
+    indexed: true, state: 'ready', mode: 'lexical', lexical_ready: true,
+    file_count: 2, chunk_count: 6, configuration_stale: false,
+  });
+  api.lexicalChatConfig.mockResolvedValue({
+    hosted: true, enabled: true,
+    providers: [
+      { id: 'ollama', state: 'local_only', models: [], remote: false, requires_allowlist: true },
+      { id: 'gemini', state: 'configured', models: ['gemini-2.0-flash'], remote: true, requires_allowlist: true },
+      { id: 'groq', state: 'configured', models: [], remote: true, requires_allowlist: true },
+    ],
+    limits: { max_context_chars: 8000, max_history_turns: 6, max_question_chars: 1000 },
+  });
+  api.lexicalAsk
+    .mockRejectedValueOnce(new Error('Upstream timeout'))
+    .mockResolvedValueOnce({
+      question: 'Where is health?', status: 'answered', answer: 'In client.ts [src/api/client.ts:L6-L10]',
+      citations: [{ id: 'E1', path: 'src/api/client.ts', start_line: 6, end_line: 10,
+        chunk_id: 'lex-1', reason: 'lexical_match', graph_evidence: [] }],
+      provider: 'gemini', model: 'gemini-2.0-flash', retrieval: 'lexical',
+      evidence_count: 1, stale_files: [], message: null,
+    });
+
+  const user = userEvent.setup();
+  render(<CodebaseChat root="gh:hosted" sourceFiles={['src/api/client.ts']} onSelectFile={vi.fn()} serverMode="hosted" />);
+  await user.click(screen.getByRole('tab', { name: 'AI chat' }));
+  await screen.findByText(/2 indexed files/);
+  expect(screen.getByLabelText('Chat model')).toHaveValue('gemini-2.0-flash');
+
+  // Switch provider to groq (no models configured) -> stale gemini model must be cleared!
+  await user.selectOptions(screen.getByLabelText('Provider'), 'groq');
+  expect(screen.getByLabelText('Chat model')).toHaveValue('');
+  await user.selectOptions(screen.getByLabelText('Provider'), 'gemini');
+  expect(screen.getByLabelText('Chat model')).toHaveValue('gemini-2.0-flash');
+
+  // Fail remote ask -> consent auto-resets and Retry asks user to re-confirm consent first!
+  const consentBox = screen.getByRole('checkbox');
+  await user.click(consentBox);
+  await user.type(screen.getByLabelText('Codebase question'), 'Where is health?');
+  await user.click(screen.getByRole('button', { name: 'Ask AI' }));
+  expect(await screen.findByRole('alert')).toHaveTextContent('Upstream timeout');
+  expect(consentBox).not.toBeChecked();
+
+  await user.click(screen.getByRole('button', { name: 'Retry question' }));
+  expect(api.lexicalAsk).toHaveBeenCalledTimes(1);
+  expect(consentBox).toHaveFocus();
+  expect(screen.getByRole('alert')).toHaveTextContent('Please re-confirm source sharing');
+
+  // Re-check consent -> Retry succeeds with explicit per-question consent!
+  await user.click(consentBox);
+  await user.click(screen.getByRole('button', { name: 'Retry question' }));
+  expect(await screen.findByText(/In client\.ts/)).toBeInTheDocument();
+  expect(api.lexicalAsk).toHaveBeenCalledTimes(2);
+  expect(api.lexicalAsk.mock.calls[1][5]).toBe(true);
+});
