@@ -66,7 +66,7 @@ def _stem_token(word: str) -> str:
         return word[:-2]
     if word.endswith("s") and not word.endswith("ss") and len(word) > 3:
         word = word[:-1]
-    if word.endswith("e") and len(word) > 5:
+    if word.endswith("e") and len(word) > 4:
         return word[:-1]
     return word
 
@@ -427,21 +427,30 @@ def retrieve(index: SQLiteIndex, query: str, *, mode: RetrievalMode = "hybrid",
             terms = extract_query_terms(query) if (filter_stop_words or mode == "lexical") else None
             match = _fts_query(query, terms=terms)
             fts_scores: dict[str, float] = {}
+            fts_recall_scores: dict[str, float] = {}
             if match:
-                fts_scores = {
-                    chunk_id: score for chunk_id, score in index.lexical_matches(match)
-                    if chunk_id in chunks
-                }
+                if mode == "lexical" and filter_stop_words and hasattr(index, "lexical_matches_with_body_scores"):
+                    for chunk_id, body_score, recall_score in index.lexical_matches_with_body_scores(match):
+                        if chunk_id in chunks:
+                            fts_scores[chunk_id] = body_score
+                            fts_recall_scores[chunk_id] = recall_score
+                else:
+                    fts_scores = {
+                        chunk_id: score for chunk_id, score in index.lexical_matches(match)
+                        if chunk_id in chunks
+                    }
+                    fts_recall_scores = fts_scores
             if mode == "lexical" and filter_stop_words:
                 concept_groups, concept_labels = _concept_groups(query)
                 if concept_groups:
                     query_words = {tok.lower() for tok in _QUERY_TERMS.findall(query)}
                     min_needed = _min_lexical_matches(len(concept_groups)) if require_coverage else 1
 
-                    # Candidate selection: top FTS5 matches plus any chunks whose path or symbol matches.
+                    # Candidate selection: top weighted FTS5 recall matches plus path/symbol matches.
+                    # Scoring uses body-only BM25 (fts_scores) so path/symbol bonuses are never double-counted.
                     concept_union = set().union(*concept_groups)
                     candidate_ids: set[str] = {
-                        cid for cid, _ in sorted(fts_scores.items(), key=lambda kv: (-kv[1], kv[0]))[:180]
+                        cid for cid, _ in sorted(fts_recall_scores.items(), key=lambda kv: (-kv[1], kv[0]))[:180]
                     }
                     # Cheap lowercase substring pre-filter avoids tokenizing thousands of unrelated chunks.
                     for cid, chunk in chunks.items():

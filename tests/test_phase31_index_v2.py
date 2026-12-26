@@ -277,3 +277,45 @@ def test_persistent_quota_survives_restart_and_falls_back_when_unwritable(tmp_pa
     g_mem.check_and_consume(session_key="s1", ip_key="1.2.3.4", limits=strict)
     with pytest.raises(ChatQuotaError, match="session"):
         g_mem.check_and_consume(session_key="s1", ip_key="1.2.3.4", limits=strict)
+
+
+def test_body_only_bm25_and_split_recall_column_and_silent_e_stemming(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from importtrail.rag.retrieval import _stem_token
+
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "cache"))
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+    root = tmp_path / "repo"
+    (root / "src").mkdir(parents=True)
+    # Short wrapper with compound identifiers containing "store"/"state" must NOT inflate raw body BM25.
+    (root / "src" / "wrapper.ts").write_text(
+        "export function useStoreWrapper(api: ReadonlyStoreApi, s: StateSlice) {\n"
+        "  return api.getState() + s;\n"
+        "}\n",
+        encoding="utf-8",
+    )
+    (root / "src" / "core.ts").write_text(
+        "export function notify(store: unknown, state: unknown) {\n"
+        "  return [store, state];\n"
+        "}\n",
+        encoding="utf-8",
+    )
+    index_repository_lexical(root)
+    with open_lexical_index(root) as index:
+        # Sub-words remain searchable via body_split_tokens.
+        rows = {
+            cid: (body_s, recall_s)
+            for cid, body_s, recall_s in index.lexical_matches_with_body_scores('"store" OR "state"')
+        }
+        core_id = next(cid for cid in rows if cid.startswith("src/core.ts"))
+        wrap_id = next(cid for cid in rows if cid.startswith("src/wrapper.ts"))
+        # Raw body BM25 scores literal store/state hits in core.ts above compound-only wrapper.ts.
+        assert rows[core_id][0] > rows[wrap_id][0] == 0.0
+        # Recall BM25 still retrieves wrapper.ts via body_split_tokens.
+        assert rows[wrap_id][1] > 0.0
+
+    # 5-letter silent-e verbs must stem consistently with their -ed/-ing forms.
+    for base, inflected in (("cache", "cached"), ("parse", "parsed"), ("store", "stored"), ("merge", "merged")):
+        assert _stem_token(base) == _stem_token(inflected)
+

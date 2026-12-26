@@ -19,7 +19,7 @@ from importtrail.rag.models import EmbeddingRecord, FileMetadata, IndexedFile, I
 
 SCHEMA_VERSION = 2
 LEXICAL_MODEL = "lexical-fts5"
-LEXICAL_REVISION = "bm25-3"
+LEXICAL_REVISION = "bm25-4"
 _FTS_TOKEN_RE = re.compile(r"[A-Za-z0-9_]+")
 _CAMEL_SPLIT_RE = re.compile(r"([a-z0-9])([A-Z])|([A-Z]+)([A-Z][a-z])")
 
@@ -43,12 +43,36 @@ def expand_fts_tokens(text: str, *, max_chars: int = 8000) -> str:
     return " ".join(parts)
 
 
-def _fts_columns_for_chunk(chunk: Chunk) -> tuple[str, str, str]:
+def _split_only_fts_tokens(text: str, *, max_chars: int = 8000) -> str:
+    """Return deduplicated split sub-words from compound identifiers for FTS recall only."""
+    sample = text[:max_chars]
+    seen: set[str] = set()
+    parts: list[str] = []
+    for raw in _FTS_TOKEN_RE.findall(sample):
+        if "_" not in raw and not any(ch.isupper() for ch in raw[1:]):
+            continue
+        low = raw.lower()
+        spaced = _CAMEL_SPLIT_RE.sub(
+            lambda m: f"{m.group(1) or m.group(3)} {m.group(2) or m.group(4)}",
+            raw,
+        )
+        for piece in spaced.replace("_", " ").split():
+            piece_low = piece.lower()
+            if piece_low and piece_low != low and piece_low not in seen:
+                seen.add(piece_low)
+                parts.append(piece_low)
+    return " ".join(parts)
+
+
+def _fts_columns_for_chunk(chunk: Chunk) -> tuple[str, str, str, str]:
     path_text = chunk.path.replace("/", " ").replace(".", " ").replace("-", " ")
     path_tokens = expand_fts_tokens(path_text, max_chars=512)
     symbol_tokens = expand_fts_tokens(chunk.name or "", max_chars=256)
-    body_tokens = expand_fts_tokens(chunk.text, max_chars=8000)
-    return path_tokens, symbol_tokens, body_tokens
+    # Keep raw body text separate from split sub-words so compound identifiers
+    # (e.g. useStore, getState, setState) stay searchable without inflating BM25 TF.
+    body_tokens = chunk.text[:8000]
+    body_split_tokens = _split_only_fts_tokens(chunk.text, max_chars=8000)
+    return path_tokens, symbol_tokens, body_tokens, body_split_tokens
 
 
 def _cache_root() -> Path:
@@ -160,6 +184,7 @@ class SQLiteIndex:
         self.needs_rebuild = False
         self.schema_outdated = False
         self._db_schema_version = SCHEMA_VERSION
+        self._fts_col_count = 5
         try:
             self._connection.execute("PRAGMA foreign_keys = ON")
             self._connection.execute("PRAGMA busy_timeout = 5000")
@@ -275,7 +300,8 @@ class SQLiteIndex:
                 chunk_id UNINDEXED,
                 path_tokens,
                 symbol_tokens,
-                body_tokens
+                body_tokens,
+                body_split_tokens
             )""",
         )
         for statement in statements:
@@ -290,6 +316,7 @@ class SQLiteIndex:
         self._create_v2_tables()
         self._connection.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
         self._db_schema_version = SCHEMA_VERSION
+        self._fts_col_count = 5
         self.schema_outdated = False
 
     def _initialize(self) -> None:
@@ -326,11 +353,12 @@ class SQLiteIndex:
         if any(previous.get(key) != current[key] for key in ("repository_root", "exclusions")):
             raise ValueError("Index belongs to another repository or exclusion configuration")
         self._db_schema_version = version
+        self._fts_col_count = len(self._connection.execute("PRAGMA table_info(chunks_fts)").fetchall()) if version >= 2 else 2
         if version == 1:
             # Leave v1 untouched on read-only opens; rebuild atomically in reset_for_configuration().
             self.schema_outdated = True
             self.needs_rebuild = True
-        elif previous != current:
+        elif previous != current or self._fts_col_count < 5:
             self.needs_rebuild = True
 
     def _require_transaction(self) -> None:
@@ -350,7 +378,20 @@ class SQLiteIndex:
             self.needs_rebuild = False
             return
         if self.needs_rebuild:
-            self._connection.execute("DELETE FROM chunks_fts")
+            if self._fts_col_count < 5:
+                self._connection.execute("DROP TABLE IF EXISTS chunks_fts")
+                self._connection.execute(
+                    """CREATE VIRTUAL TABLE chunks_fts USING fts5(
+                        chunk_id UNINDEXED,
+                        path_tokens,
+                        symbol_tokens,
+                        body_tokens,
+                        body_split_tokens
+                    )"""
+                )
+                self._fts_col_count = 5
+            else:
+                self._connection.execute("DELETE FROM chunks_fts")
             self._connection.execute("DELETE FROM files")
             self._connection.execute("UPDATE metadata SET value = ? WHERE key = 'identity'",
                                      (json.dumps(self.metadata.to_dict(), sort_keys=True),))
@@ -371,8 +412,9 @@ class SQLiteIndex:
         if any(previous.get(key) != current[key] for key in ("repository_root", "exclusions")):
             raise ValueError("Index belongs to another repository or exclusion configuration")
         self._db_schema_version = version
+        self._fts_col_count = len(self._connection.execute("PRAGMA table_info(chunks_fts)").fetchall()) if version >= 2 else 2
         self.schema_outdated = version == 1
-        self.needs_rebuild = self.schema_outdated or previous != current
+        self.needs_rebuild = self.schema_outdated or previous != current or self._fts_col_count < 5
 
     def _check_key(self, relative: str) -> None:
         """Validate a root-relative database key without following the filesystem."""
@@ -411,11 +453,11 @@ class SQLiteIndex:
             name=excluded.name, start_line=excluded.start_line, end_line=excluded.end_line,
             text=excluded.text""", (chunk.id, chunk.path, chunk.kind, chunk.name,
                                      chunk.start_line, chunk.end_line, chunk.text))
-        path_tokens, symbol_tokens, body_tokens = _fts_columns_for_chunk(chunk)
+        path_tokens, symbol_tokens, body_tokens, body_split_tokens = _fts_columns_for_chunk(chunk)
         self._connection.execute("DELETE FROM chunks_fts WHERE chunk_id = ?", (chunk.id,))
         self._connection.execute(
-            "INSERT INTO chunks_fts(chunk_id, path_tokens, symbol_tokens, body_tokens) VALUES (?, ?, ?, ?)",
-            (chunk.id, path_tokens, symbol_tokens, body_tokens),
+            "INSERT INTO chunks_fts(chunk_id, path_tokens, symbol_tokens, body_tokens, body_split_tokens) VALUES (?, ?, ?, ?, ?)",
+            (chunk.id, path_tokens, symbol_tokens, body_tokens, body_split_tokens),
         )
 
     def put_embedding(self, embedding: EmbeddingRecord) -> None:
@@ -660,19 +702,68 @@ class SQLiteIndex:
                 vectors[row["chunk_id"]] = struct.unpack(f"<{row['dimensions']}d", row["vector"])
         return vectors
 
-    def lexical_matches(self, match_query: str) -> tuple[tuple[str, float], ...]:
-        """Return weighted FTS5 BM25 scores (path=4.0, symbol=6.0, body=1.0)."""
+    def lexical_matches(
+        self,
+        match_query: str,
+        *,
+        column_weights: tuple[float, ...] | None = None,
+    ) -> tuple[tuple[str, float], ...]:
+        """Return weighted FTS5 BM25 scores (default: path=4.0, symbol=6.0, body=1.0, body_split=0.5).
+
+        Pass ``column_weights=(0.0, 0.0, 0.0, 1.0, 0.0)`` when an outer reranker
+        already scores path and symbol matches to avoid double-counting.
+        """
         if self._db_schema_version >= 2:
+            if getattr(self, "_fts_col_count", 5) >= 5:
+                default_weights: tuple[float, ...] = (0.0, 4.0, 6.0, 1.0, 0.5)
+            else:
+                default_weights = (0.0, 4.0, 6.0, 1.0)
+            weights = default_weights if column_weights is None else column_weights
+            if len(weights) != len(default_weights) or not all(
+                isinstance(w, (int, float)) and math.isfinite(w) and w >= 0.0 for w in weights
+            ):
+                raise ValueError(f"column_weights must be {len(default_weights)} finite non-negative numbers")
+            w_sql = ", ".join(f"{float(w):.4f}" for w in weights)
             return tuple((row["chunk_id"], -float(row["score"])) for row in
                          self._connection.execute(
-                             """SELECT chunk_id, bm25(chunks_fts, 0.0, 4.0, 6.0, 1.0) AS score
-                                FROM chunks_fts WHERE chunks_fts MATCH ? ORDER BY score, chunk_id""",
+                             f"""SELECT chunk_id, bm25(chunks_fts, {w_sql}) AS score
+                                 FROM chunks_fts WHERE chunks_fts MATCH ? ORDER BY score, chunk_id""",
                              (match_query,),
                          ))
         return tuple((row["chunk_id"], -float(row["score"])) for row in
                      self._connection.execute("""SELECT chunk_id, bm25(chunks_fts) AS score
                          FROM chunks_fts WHERE chunks_fts MATCH ? ORDER BY score, chunk_id""",
                          (match_query,)))
+
+    def lexical_matches_with_body_scores(self, match_query: str) -> tuple[tuple[str, float, float], ...]:
+        """Return ``(chunk_id, body_bm25, recall_bm25)`` in one FTS5 query.
+
+        ``recall_bm25`` weights path/symbol/body/split tokens for candidate recall
+        while ``body_bm25`` scores raw body tokens only so outer rerankers never
+        double-count path or symbol matches or inflate compound-identifier TF.
+        """
+        if self._db_schema_version >= 2:
+            if getattr(self, "_fts_col_count", 5) >= 5:
+                body_w = "0.0, 0.0, 0.0, 1.0, 0.0"
+                recall_w = "0.0, 4.0, 6.0, 1.0, 0.5"
+            else:
+                body_w = "0.0, 0.0, 0.0, 1.0"
+                recall_w = "0.0, 4.0, 6.0, 1.0"
+            return tuple(
+                (row["chunk_id"], -float(row["body_score"]), -float(row["recall_score"]))
+                for row in self._connection.execute(
+                    f"""SELECT chunk_id,
+                               bm25(chunks_fts, {body_w}) AS body_score,
+                               bm25(chunks_fts, {recall_w}) AS recall_score
+                        FROM chunks_fts WHERE chunks_fts MATCH ?
+                        ORDER BY recall_score, chunk_id""",
+                    (match_query,),
+                )
+            )
+        return tuple(
+            (chunk_id, score, score)
+            for chunk_id, score in self.lexical_matches(match_query)
+        )
 
     def change_token(self) -> tuple[int, int]:
         """Identify commits from other connections and writes on this connection."""
