@@ -23,15 +23,87 @@ _WINDOW_STRIDE = 75
 _MAX_SLICES_PER_NODE = 12
 
 
-def _chunk(path: str, kind: str, name: str | None, node: Node, source: bytes) -> Chunk:
+def _chunk(path: str, kind: str, name: str | None, node: Node, source: bytes,
+           *, start_byte: int | None = None, start_row: int | None = None) -> Chunk:
     """Build a stable source span from Tree-sitter byte positions."""
-    first = node.start_point.row + 1
+    s_byte = node.start_byte if start_byte is None else start_byte
+    first = (node.start_point.row if start_row is None else start_row) + 1
     last = node.end_point.row + (1 if node.end_point.column else 0)
     return Chunk(
-        id=f"{path}:{node.start_byte}-{node.end_byte}:{kind}", path=path,
+        id=f"{path}:{s_byte}-{node.end_byte}:{kind}", path=path,
         kind=kind, name=name, start_line=first, end_line=max(first, last),
-        text=source[node.start_byte:node.end_byte].decode("utf-8", errors="replace"),
+        text=source[s_byte:node.end_byte].decode("utf-8", errors="replace"),
     )
+
+
+def _leading_jsdoc_start(node: Node, source: bytes) -> tuple[int, int] | None:
+    """Return ``(start_byte, start_row)`` of an immediately preceding JSDoc comment."""
+    anchor = node
+    # Climb export/declaration wrappers so JSDoc placed above `export const x = ...` attaches.
+    for _ in range(3):
+        parent = anchor.parent
+        if parent is None:
+            break
+        if parent.type in ("variable_declarator", "lexical_declaration", "variable_declaration", "export_statement"):
+            if parent.type == "variable_declarator" and parent.prev_named_sibling is not None:
+                break
+            if parent.type in ("lexical_declaration", "variable_declaration", "export_statement"):
+                # Only climb when the declaration holds a single declarator or export.
+                anchor = parent
+                continue
+            anchor = parent
+            continue
+        if parent.type == "expression_statement":
+            anchor = parent
+            continue
+        break
+    prev = anchor.prev_named_sibling
+    if prev is None or prev.type != "comment":
+        return None
+    between = source[prev.end_byte:anchor.start_byte]
+    if between.strip():
+        return None
+    # Allow at most one blank line between the JSDoc block and the declaration.
+    if between.count(b"\n") > 2:
+        return None
+    comment_bytes = source[prev.start_byte:prev.end_byte].lstrip()
+    if not comment_bytes.startswith(b"/**"):
+        return None
+    # Bound attached JSDoc size so huge license headers never inflate chunks.
+    if (prev.end_byte - prev.start_byte) > 1_200:
+        return None
+    return prev.start_byte, prev.start_point.row
+
+
+def _member_assignment_decl(node: Node) -> tuple[str | None, str | None]:
+    """Detect prototype methods and object-assigned functions/arrows.
+
+    Handles patterns such as ``c.prototype.isBetween = function (...) {}``,
+    ``proto.isLeapYear = function () {}``, ``exports.parse = () => {}``, and
+    ``module.exports.run = function () {}``.
+    """
+    if node.type != "assignment_expression":
+        return None, None
+    left = node.child_by_field_name("left")
+    right = node.child_by_field_name("right")
+    if left is None or right is None or left.type != "member_expression":
+        return None, None
+    if right.type not in ("function_expression", "arrow_function", "generator_function"):
+        return None, None
+    prop = left.child_by_field_name("property")
+    obj = left.child_by_field_name("object")
+    if prop is None or not prop.text or prop.type not in ("property_identifier", "identifier"):
+        return None, None
+    name = prop.text.decode("utf-8", errors="replace")
+    if len(name) < 2:
+        return None, None
+    obj_text = obj.text.decode("utf-8", errors="replace") if (obj and obj.text) else ""
+    is_proto = (
+        obj_text == "proto"
+        or obj_text.endswith(".prototype")
+        or obj_text == "prototype"
+    )
+    return ("method" if is_proto else "function"), name
 
 
 def _split_oversized(chunk: Chunk) -> list[Chunk]:
@@ -109,21 +181,30 @@ def _chunk_bytes(path: str, source: bytes) -> tuple[list[Chunk], list[MLDiagnost
         diagnostics.append(MLDiagnostic(path, "syntax_error", "AST contains syntax errors"))
 
     decl_chunks: list[Chunk] = []
+    seen_spans: set[tuple[str, str | None, int, int]] = set()
     stack: list[Node] = [root_node]
     while stack:
         node = stack.pop()
         kind = _KINDS.get(node.type)
+        name: str | None = None
         if kind is not None and not node.has_error and not node.is_missing:
             name_node = node.child_by_field_name("name")
             name = name_node.text.decode("utf-8", errors="replace") if name_node and name_node.text else None
-            decl_chunks.append(_chunk(path, kind, name, node, source))
         elif node.type == "variable_declarator" and not node.has_error and not node.is_missing:
             v_kind, v_name = _arrow_decl_name(node)
-            if v_kind is not None and v_name is not None:
-                # Ignore trivial single-expression arrow constants inside huge JSX props.
-                if (node.end_byte - node.start_byte) >= 24:
-                    candidate = _chunk(path, v_kind, v_name, node, source)
-                    decl_chunks.append(candidate)
+            if v_kind is not None and v_name is not None and (node.end_byte - node.start_byte) >= 24:
+                kind, name = v_kind, v_name
+        elif node.type == "assignment_expression" and not node.has_error and not node.is_missing:
+            m_kind, m_name = _member_assignment_decl(node)
+            if m_kind is not None and m_name is not None and (node.end_byte - node.start_byte) >= 24:
+                kind, name = m_kind, m_name
+        if kind is not None:
+            jsdoc = _leading_jsdoc_start(node, source) if kind in ("function", "method", "class") else None
+            s_byte, s_row = jsdoc if jsdoc is not None else (node.start_byte, node.start_point.row)
+            span_key = (kind, name, s_byte, node.end_byte)
+            if span_key not in seen_spans:
+                seen_spans.add(span_key)
+                decl_chunks.append(_chunk(path, kind, name, node, source, start_byte=s_byte, start_row=s_row))
         stack.extend(reversed(node.named_children))
 
     # Avoid emitting a duplicate declaration chunk for a tiny 1-declaration arrow module.

@@ -587,4 +587,67 @@ describe('hybridRank', () => {
     );
     expect(typeRes.hits[0].chunk.path).toBe('lib/merge-configs.ts');
   });
+
+  it('blocks Best Match badges on damped test/type files while allowing explicit test/type queries', () => {
+    const testChunk = {
+      ...healthChunk,
+      id: 'task/index.test.ts:1:function',
+      path: 'task/index.test.ts',
+      name: 'taskA',
+      text: 'function taskA() { /* async tasks tracked so callers await all pending */ }',
+    };
+    const implChunk = {
+      ...healthChunk,
+      id: 'task/index.js:1:function',
+      path: 'task/index.js',
+      name: 'allTasks',
+      text: 'export function allTasks() { return Promise.all(tasks); }',
+    };
+    const blockedTest = rankHybridResults(
+      'How are async tasks tracked so callers can await all pending work?',
+      [
+        { chunk: testChunk, score: 0.4799, graph_context: { imports: [], dependents: [] } },
+        { chunk: implChunk, score: 0.3945, graph_context: { imports: [], dependents: [] } },
+      ],
+      [
+        { chunk: testChunk, rank: 1, score: 0.016, lexical_rank: 1, lexical_score: 12.1, semantic_rank: null, semantic_score: null, confidence: 'moderate' as const },
+        { chunk: implChunk, rank: 2, score: 0.015, lexical_rank: 2, lexical_score: 10.3, semantic_rank: null, semantic_score: null, confidence: 'weak' as const },
+      ],
+    );
+    expect(blockedTest.bestMatch).toBeNull();
+
+    const dtsChunk = {
+      ...healthChunk,
+      id: 'deep-map/path.d.ts:1:module',
+      path: 'deep-map/path.d.ts',
+      name: null,
+      text: '/** Read and update nested dot-separated object paths immutably */ export function getPath(o, p);',
+    };
+    const blockedDts = rankHybridResults(
+      'Where are nested dot-separated object paths read and updated immutably?',
+      [{ chunk: dtsChunk, score: 0.4094, graph_context: { imports: [], dependents: [] } }],
+      [{ chunk: dtsChunk, rank: 1, score: 0.016, lexical_rank: 1, lexical_score: 7.0, semantic_rank: null, semantic_score: null, confidence: 'moderate' as const }],
+    );
+    expect(blockedDts.bestMatch).toBeNull();
+
+    const explicitType = rankHybridResults(
+      'Where are the path.d.ts types declared?',
+      [{ chunk: dtsChunk, score: 0.56, graph_context: { imports: [], dependents: [] } }],
+      [{ chunk: dtsChunk, rank: 1, score: 0.016, lexical_rank: 1, lexical_score: 22.0, semantic_rank: null, semantic_score: null, confidence: 'strong' as const }],
+    );
+    expect(explicitType.bestMatch?.chunk.path).toBe('deep-map/path.d.ts');
+
+    // Stop-word consistency: "between" is preserved for matching identifier lines.
+    const betweenChunk = {
+      ...healthChunk,
+      id: 'plugin/isBetween/index.js:1:method',
+      path: 'plugin/isBetween/index.js',
+      name: 'isBetween',
+      start_line: 1,
+      end_line: 3,
+      text: 'c.prototype.isBetween = function (a, b) {\n  return this.isAfter(a) && this.isBefore(b);\n};',
+    };
+    const lines = findMatchingLines(betweenChunk, 'Determine if a date falls between bounds');
+    expect(lines).toEqual([1]);
+  });
 });

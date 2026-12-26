@@ -23,7 +23,7 @@ from importtrail.resolver import resolve_asset_import, resolve_import
 from importtrail.scanner import scan_repository
 from importtrail.tsconfig import AliasConfig, load_alias_configs
 
-CHUNKING_VERSION = "ast-chunks-3"
+CHUNKING_VERSION = "ast-chunks-4"
 _INDEX_BATCH_SIZE = 32
 
 

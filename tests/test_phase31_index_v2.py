@@ -350,3 +350,79 @@ def test_role_damping_for_type_only_files_and_verb_test_intent(
         assert rep.hits[0].chunk.path == "lib/big.ts"
 
 
+def test_chunking_member_assignments_jsdoc_stop_words_and_version_migration(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from importtrail.ml.chunking import chunk_repository
+    from importtrail.rag.indexing import CHUNKING_VERSION, _lexical_metadata
+    from importtrail.rag.retrieval import extract_query_terms
+    from importtrail.rag.storage import default_index_path
+
+    assert CHUNKING_VERSION == "ast-chunks-4"
+
+    # Context-aware stop words: keep "between" (meaningful identifier token), drop "if"/"so"/"up".
+    terms = {t.lower() for t in extract_query_terms("Determine if a date falls between bounds so callers clean up")}
+    assert "between" in terms
+    assert {"if", "so", "up"}.isdisjoint(terms)
+
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "cache"))
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+    root = tmp_path / "repo"
+    root.mkdir()
+    (root / "plugin.js").write_text(
+        "export default (o, c, d) => {\n"
+        "  /** Check whether a date falls between two bounds. */\n"
+        "  c.prototype.isBetween = function (a, b) {\n"
+        "    return this.isAfter(d(a)) && this.isBefore(d(b));\n"
+        "  };\n"
+        "};\n"
+        "/** Convert input using arrow assignment. */\n"
+        "exports.normalizeValue = (input) => {\n"
+        "  return String(input).trim();\n"
+        "};\n",
+        encoding="utf-8",
+    )
+
+    report = chunk_repository(root)
+    by_name = {(c.kind, c.name): c for c in report.chunks if c.name is not None}
+    assert ("method", "isBetween") in by_name
+    assert ("function", "normalizeValue") in by_name
+
+    # Exact source line citations: line 1 of chunk.text matches start_line.
+    is_between = by_name[("method", "isBetween")]
+    assert is_between.start_line == 2
+    assert is_between.text.splitlines()[0].startswith("/** Check whether")
+    norm = by_name[("function", "normalizeValue")]
+    assert norm.start_line == 7
+    assert norm.text.splitlines()[0].startswith("/** Convert input")
+
+    # No duplicate chunk IDs.
+    ids = [c.id for c in report.chunks]
+    assert len(ids) == len(set(ids))
+
+    # Retrieval finds isBetween #1 using "between".
+    index_repository_lexical(root)
+    with open_lexical_index(root) as idx:
+        res = retrieve_helper(idx, "How does the plugin check if a date falls between bounds?")
+        assert res.hits and res.hits[0].chunk.name == "isBetween"
+
+    # Simulated older ast-chunks-3 DB must be flagged stale and rebuild cleanly to ast-chunks-4.
+    db_path = default_index_path(_lexical_metadata(root.resolve(), ()))
+    with sqlite3.connect(db_path) as conn:
+        ident = json.loads(conn.execute("SELECT value FROM metadata WHERE key='identity'").fetchone()[0])
+        ident["chunking_version"] = "ast-chunks-3"
+        conn.execute("UPDATE metadata SET value = ? WHERE key='identity'", (json.dumps(ident, sort_keys=True),))
+        conn.commit()
+    stale = lexical_index_status(root)
+    assert stale["state"] == "stale" and stale["configuration_stale"] is True
+    index_repository_lexical(root)
+    fresh = lexical_index_status(root)
+    assert fresh["indexed"] is True and fresh["state"] == "ready" and fresh["configuration_stale"] is False
+
+
+def retrieve_helper(idx: SQLiteIndex, query: str):
+    from importtrail.rag.retrieval import retrieve
+    return retrieve(idx, query, mode="lexical", limit=5, filter_stop_words=True)
+
+
+

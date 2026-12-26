@@ -29,12 +29,12 @@ const TOKEN_RE = /\w+/g;
 const CAMEL_RE = /([a-z0-9])([A-Z])|([A-Z]+)([A-Z][a-z])/g;
 const STOP_WORDS = new Set([
   'a', 'about', 'an', 'and', 'app', 'application', 'are', 'as', 'at', 'be',
-  'been', 'being', 'between', 'by', 'can', 'code', 'codebase', 'could', 'did', 'do',
+  'been', 'being', 'by', 'can', 'code', 'codebase', 'could', 'did', 'do',
   'does', 'done', 'file', 'files', 'find', 'for', 'from', 'get', 'got',
-  'had', 'has', 'have', 'how', 'implemented', 'in', 'into', 'is', 'it',
+  'had', 'has', 'have', 'how', 'if', 'implemented', 'in', 'into', 'is', 'it',
   'its', 'make', 'makes', 'me', 'not', 'of', 'on', 'or', 'our', 'repo',
-  'repository', 'should', 'show', 'tell', 'that', 'the', 'these', 'this',
-  'those', 'to', 'us', 'used', 'using', 'was', 'we', 'were', 'what',
+  'repository', 'should', 'show', 'so', 'tell', 'that', 'the', 'these', 'this',
+  'those', 'to', 'up', 'us', 'used', 'using', 'was', 'we', 'were', 'what',
   'when', 'where', 'which', 'who', 'why', 'will', 'with', 'work', 'works',
   'would', 'you', 'your',
 ]);
@@ -442,7 +442,7 @@ function promoteCalleesOverCallers(list: RankedMeta[], usageIntent: boolean): Ra
   return order;
 }
 
-type RankedMeta = HybridHit & { nameHits: number; exactHits: number; coverage: number };
+type RankedMeta = HybridHit & { nameHits: number; exactHits: number; coverage: number; roleMult: number };
 
 function isParentClassOf(parent: MLChunk, child: MLChunk): boolean {
   return (
@@ -560,7 +560,7 @@ export function rankHybridResults(
     }
   });
 
-  const ranked: Array<HybridHit & { nameHits: number; exactHits: number; coverage: number }> = [];
+  const ranked: RankedMeta[] = [];
   // Adaptive, distribution-based source weighting (no query-specific rules):
   // amplify a ranker when its top hit is decisive (sharp score & margin), and
   // preserve sharp keyword hits when semantic evidence is flat or weak.
@@ -651,15 +651,26 @@ export function rankHybridResults(
       redundantModulePenalty +
       containerClassPenalty;
 
-    const score = Math.max(0, (rrf + bonus) * roleMultiplier(query, chunk.path, rawWords, chunk.text, chunk.name, usageIntent));
+    const roleMult = roleMultiplier(query, chunk.path, rawWords, chunk.text, chunk.name, usageIntent);
+    const score = Math.max(0, (rrf + bonus) * roleMult);
 
-    // Calibrated confidence: only mark strong when evidence is decisive (avoids noisy Best Match badges).
+    // Calibrated confidence: only mark strong when evidence is decisive and role-appropriate
+    // (damped tests/types/scripts never claim Best Match unless explicitly requested).
     let confidence: MatchConfidence = 'weak';
+    const roleEligible = roleMult >= 0.85;
+    const lexFloorMet =
+      entry.lexScore === null ||
+      entry.lexScore >= 14 ||
+      (entry.semScore !== null && entry.semScore >= 0.48);
     const semStrongSingle =
+      roleEligible &&
       entry.semRank === 1 && entry.semScore !== null &&
       ((entry.semScore >= 0.48 && coverage >= 0.50) || (entry.semScore >= 0.45 && semMargin >= 0.06 && coverage >= 0.40));
     const semMod = entry.semScore !== null && entry.semScore >= 0.32;
     const strongConsensus =
+      roleEligible &&
+      score >= 0.38 &&
+      lexFloorMet &&
       entry.semRank !== null && entry.lexRank !== null &&
       entry.semRank <= 3 && entry.lexRank <= 3 &&
       coverage >= 0.50 &&
@@ -669,6 +680,7 @@ export function rankHybridResults(
         (entry.lexRank === 1 && lexRelMargin >= 0.12)
       );
     const strongKeyword =
+      roleEligible &&
       entry.lexRank === 1 && entry.lexConfidence === 'strong' &&
       (nameHits >= 1 || exactHits >= 1 || pathHits >= 1) &&
       coverage >= 0.55 &&
@@ -721,6 +733,7 @@ export function rankHybridResults(
       nameHits,
       exactHits,
       coverage,
+      roleMult,
     });
   }
 
@@ -754,7 +767,8 @@ export function rankHybridResults(
   // Require a meaningful margin over #2 unless top-1 itself has dual-list top-3 consensus.
   const clearLead = !comparisonMeta || topMeta === null || topMeta.score >= comparisonMeta.score * 1.035;
   const consensusLead = Boolean(
-    topMeta && topMeta.semanticRank !== null && topMeta.lexicalRank !== null &&
+    topMeta && topMeta.roleMult >= 0.85 && topMeta.score >= 0.38 &&
+    topMeta.semanticRank !== null && topMeta.lexicalRank !== null &&
     topMeta.semanticRank <= 3 && topMeta.lexicalRank <= 3,
   );
   // Do not crown a generic-named handler (e.g. POST/GET) as the definitive Best Match
@@ -768,7 +782,7 @@ export function rankHybridResults(
       cand.coverage >= topMeta.coverage - 0.15,
     ),
   );
-  const hits: HybridHit[] = deduped.map(({ nameHits: _n, exactHits: _e, coverage: _c, ...hit }) => hit);
+  const hits: HybridHit[] = deduped.map(({ nameHits: _n, exactHits: _e, coverage: _c, roleMult: _r, ...hit }) => hit);
   const top = hits[0] ?? null;
   const hasStrongMatch = Boolean(
     top && top.confidence === 'strong' && (clearLead || consensusLead) && !contestedByDedicatedSymbol,

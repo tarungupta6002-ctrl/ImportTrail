@@ -19,12 +19,12 @@ _QUERY_TERMS = re.compile(r"\w+", re.UNICODE)
 _CAMEL_BOUNDARY = re.compile(r"([a-z0-9])([A-Z])|([A-Z]+)([A-Z][a-z])")
 _STOP_WORDS = frozenset({
     "a", "about", "an", "and", "app", "application", "are", "as", "at", "be",
-    "been", "being", "between", "by", "can", "code", "codebase", "could", "did", "do",
+    "been", "being", "by", "can", "code", "codebase", "could", "did", "do",
     "does", "done", "file", "files", "find", "for", "from", "get", "got",
-    "had", "has", "have", "how", "implemented", "in", "into", "is", "it",
+    "had", "has", "have", "how", "if", "implemented", "in", "into", "is", "it",
     "its", "make", "makes", "me", "not", "of", "on", "or", "our", "repo",
-    "repository", "should", "show", "tell", "that", "the", "these", "this",
-    "those", "to", "us", "used", "using", "was", "we", "were", "what",
+    "repository", "should", "show", "so", "tell", "that", "the", "these", "this",
+    "those", "to", "up", "us", "used", "using", "was", "we", "were", "what",
     "when", "where", "which", "who", "why", "will", "with", "work", "works",
     "would", "you", "your",
 })
