@@ -837,6 +837,95 @@ class SQLiteIndex:
                 )
         return {path: tuple(items) for path, items in grouped.items()}
 
+    def list_all_imported_symbols(self) -> dict[str, tuple[dict[str, object], ...]]:
+        """Load all persisted imported symbol bindings grouped by file path."""
+        if self._db_schema_version < 2:
+            return {}
+        grouped: dict[str, list[dict[str, object]]] = {}
+        for row in self._connection.execute(
+            "SELECT * FROM imported_symbols ORDER BY file_path, ordinal"
+        ):
+            grouped.setdefault(row["file_path"], []).append({
+                "file_path": row["file_path"], "line": row["line"],
+                "specifier": row["specifier"], "imported_name": row["imported_name"],
+                "local_name": row["local_name"], "type_only": bool(row["type_only"]),
+                "target": row["target"],
+            })
+        return {path: tuple(items) for path, items in grouped.items()}
+
+    def list_all_exports(self) -> dict[str, tuple[ExportRecord, ...]]:
+        """Load all persisted export records grouped by file path."""
+        if self._db_schema_version < 2:
+            return {}
+        grouped: dict[str, list[ExportRecord]] = {}
+        for row in self._connection.execute(
+            "SELECT * FROM exports ORDER BY file_path, ordinal"
+        ):
+            grouped.setdefault(row["file_path"], []).append(
+                ExportRecord(
+                    row["file_path"], row["line"], row["kind"],
+                    (row["name"],) if row["name"] else (),
+                    row["specifier"], bool(row["type_only"]),
+                )
+            )
+        return {path: tuple(items) for path, items in grouped.items()}
+
+    def list_all_file_links(self) -> tuple[dict[str, object], ...]:
+        """Load all schema v3 file links deterministically."""
+        if self._db_schema_version < 3:
+            return ()
+        return tuple(dict(row) for row in self._connection.execute(
+            "SELECT * FROM file_links ORDER BY source_path, target_path, kind"
+        ))
+
+    def list_all_symbol_docs(self) -> tuple[dict[str, object], ...]:
+        """Load all schema v3 symbol docs deterministically."""
+        if self._db_schema_version < 3:
+            return ()
+        return tuple(dict(row) for row in self._connection.execute(
+            "SELECT * FROM symbol_docs ORDER BY runtime_path, symbol_name, doc_source_path, doc_line"
+        ))
+
+    def list_all_chunk_calls(self) -> tuple[dict[str, object], ...]:
+        """Load all schema v3 function-level call edges deterministically."""
+        if self._db_schema_version < 3:
+            return ()
+        return tuple(dict(row) for row in self._connection.execute(
+            "SELECT * FROM chunk_calls ORDER BY caller_chunk_id, line, callee_chunk_id"
+        ))
+
+    def replace_graph_edges(
+        self,
+        file_links: list[tuple[str, str, str, int, int]],
+        symbol_docs: list[tuple[str, str, str, int, str]],
+        chunk_calls: list[tuple[str, str, int, str, str]],
+    ) -> None:
+        """Atomically replace all schema v3 derived graph tables inside a transaction."""
+        self._require_transaction()
+        if self._db_schema_version < 3:
+            return
+        self._connection.execute("DELETE FROM chunk_calls")
+        self._connection.execute("DELETE FROM symbol_docs")
+        self._connection.execute("DELETE FROM file_links")
+        if file_links:
+            self._connection.executemany(
+                "INSERT OR REPLACE INTO file_links(source_path, target_path, kind, depth, line) "
+                "VALUES (?, ?, ?, ?, ?)",
+                file_links,
+            )
+        if symbol_docs:
+            self._connection.executemany(
+                "INSERT OR REPLACE INTO symbol_docs(runtime_path, symbol_name, doc_source_path, doc_line, doc_text) "
+                "VALUES (?, ?, ?, ?, ?)",
+                symbol_docs,
+            )
+        if chunk_calls:
+            self._connection.executemany(
+                "INSERT OR REPLACE INTO chunk_calls(caller_chunk_id, callee_chunk_id, line, via_symbol, resolution) "
+                "VALUES (?, ?, ?, ?, ?)",
+                chunk_calls,
+            )
+
     def get_embeddings_map(self, model: str, revision: str) -> dict[str, tuple[float, ...]]:
         """Load all matching vectors for ``(model, revision)`` in one query (no N+1)."""
         vectors: dict[str, tuple[float, ...]] = {}

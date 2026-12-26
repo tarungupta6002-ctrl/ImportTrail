@@ -239,7 +239,8 @@ def test_schema_v3_graph_tables_enforce_source_and_target_cascades(
             idx.put_symbol_docs("impl.js", (("compute", "impl.d.ts", 1, "Computes value."),))
             idx.delete_file("impl.d.ts")
         assert idx.get_symbol_docs("impl.js") == ()
-        assert idx.get_file_links("impl.js", direction="incoming") == ()
+        assert idx.get_file_links("impl.js", direction="incoming", kind="dts_doc_of") == ()
+        assert idx.get_file_links("impl.d.ts", direction="outgoing") == ()
 
 
 def test_v2_to_v3_readonly_status_rollback_concurrent_reader_and_isolation(

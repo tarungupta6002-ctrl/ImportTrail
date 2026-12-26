@@ -86,11 +86,10 @@ def test_dependency_paths_and_bounded_cycle_traversal(tmp_path: Path) -> None:
         assert len({hit.chunk.id for hit in overlapping.hits}) == len(overlapping.hits)
 
 
-def test_dependents_direction_and_graph_is_unchanged(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_dependents_direction_and_graph_is_unchanged(tmp_path: Path) -> None:
     root, database, provider, _data = fixture_index(tmp_path)
     analysis = analyze_repository(root)
     before = json.dumps(nx.node_link_data(analysis.graph), sort_keys=True)
-    monkeypatch.setattr("importtrail.rag.graph_retrieval.analyze_repository", lambda *_args: analysis)
     with open_repository_index(root, provider, database_path=database) as index:
         report = retrieve_graph(index, "authOnly", provider, direction="dependents",
                                 seed_limit=1, max_hops=1, limit=10)

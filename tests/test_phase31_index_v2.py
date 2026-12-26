@@ -358,7 +358,7 @@ def test_chunking_member_assignments_jsdoc_stop_words_and_version_migration(
     from importtrail.rag.retrieval import extract_query_terms
     from importtrail.rag.storage import default_index_path
 
-    assert CHUNKING_VERSION == "ast-chunks-4"
+    assert CHUNKING_VERSION == "ast-chunks-5"
 
     # Context-aware stop words: keep "between" (meaningful identifier token), drop "if"/"so"/"up".
     terms = {t.lower() for t in extract_query_terms("Determine if a date falls between bounds so callers clean up")}

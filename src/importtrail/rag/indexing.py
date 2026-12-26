@@ -18,13 +18,14 @@ from importtrail.parser import extract_source, extract_source_with_symbols, pars
 
 _DEFAULT_EXTRACT_SOURCE = extract_source
 _DEFAULT_CHUNK_BYTES = _chunk_bytes
+from importtrail.rag.graph_index import materialize_graph_index
 from importtrail.rag.models import EmbeddingRecord, FileMetadata, IndexedFile, IndexMetadata
 from importtrail.rag.storage import LEXICAL_MODEL, LEXICAL_REVISION, SQLiteIndex
 from importtrail.resolver import resolve_asset_import, resolve_import
 from importtrail.scanner import scan_repository
 from importtrail.tsconfig import AliasConfig, load_alias_configs
 
-CHUNKING_VERSION = "ast-chunks-4"
+CHUNKING_VERSION = "ast-chunks-5"
 _INDEX_BATCH_SIZE = 32
 
 
@@ -333,6 +334,10 @@ def _index_repository(root: Path | str, provider: EmbeddingProvider | None, *,
                         raise RuntimeError(f"Source changed during indexing: {relative}")
         if frozenset(path.as_posix() for path in scan_repository(repository, exclusions)) != available:
             raise RuntimeError("Repository source inventory changed during indexing")
+        # Rebuild derived schema v3 graph tables whenever any file changed, moved, was deleted,
+        # or on configuration rebuild — skipped on warm no-op passes to preserve fast warm speed.
+        if inventory_changed or changed_paths or deleted_paths:
+            materialize_graph_index(index, repository)
         reused = 0
         if provider is not None and unchanged_paths:
             total_emb = index.count_embeddings(identity.embedding_model, identity.embedding_revision)
