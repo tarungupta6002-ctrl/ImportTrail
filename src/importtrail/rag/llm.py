@@ -4,6 +4,9 @@ from dataclasses import dataclass
 from importlib.metadata import PackageNotFoundError, version as package_version
 import json
 import os
+import random
+import socket
+import time
 from typing import Any, Literal, Protocol
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urlparse
@@ -40,8 +43,89 @@ class LLMProvider(Protocol):
     def generate(self, messages: tuple[LLMMessage, ...]) -> str: ...
 
 
+LLMErrorCode = Literal[
+    "rate_limited",
+    "provider_unavailable",
+    "auth_failed",
+    "bad_request",
+    "timeout",
+    "invalid_response",
+    "provider_error",
+]
+_TRANSIENT_HTTP_STATUSES = frozenset({429, 502, 503, 504})
+_MAX_RETRY_AFTER_SECONDS = 5.0
+
+
 class LLMProviderError(RuntimeError):
     """A sanitized transport or response failure from a chat provider."""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        code: LLMErrorCode = "provider_error",
+        retryable: bool = False,
+        retry_after: float | None = None,
+        status_code: int | None = None,
+    ) -> None:
+        super().__init__(message)
+        self.code: LLMErrorCode = code
+        self.retryable = retryable
+        self.retry_after = retry_after
+        self.status_code = status_code
+
+
+def _parse_retry_after(header_value: str | None) -> float | None:
+    if not header_value:
+        return None
+    try:
+        seconds = float(header_value.strip())
+    except ValueError:
+        return None
+    if seconds <= 0:
+        return None
+    return min(seconds, _MAX_RETRY_AFTER_SECONDS)
+
+
+def _classify_http_error(error: HTTPError) -> LLMProviderError:
+    status = int(error.code)
+    retry_after = _parse_retry_after(error.headers.get("Retry-After") if error.headers else None)
+    if status == 429:
+        return LLMProviderError(
+            "LLM provider rate limit reached (HTTP 429)",
+            code="rate_limited",
+            retryable=True,
+            retry_after=retry_after,
+            status_code=status,
+        )
+    if status in (502, 503, 504):
+        return LLMProviderError(
+            f"LLM provider temporarily unavailable (HTTP {status})",
+            code="provider_unavailable",
+            retryable=True,
+            retry_after=retry_after,
+            status_code=status,
+        )
+    if status in (401, 403):
+        return LLMProviderError(
+            f"LLM provider rejected credentials or access (HTTP {status})",
+            code="auth_failed",
+            retryable=False,
+            status_code=status,
+        )
+    if status in (400, 404, 422):
+        return LLMProviderError(
+            f"LLM request rejected (HTTP {status})",
+            code="bad_request",
+            retryable=False,
+            status_code=status,
+        )
+    return LLMProviderError(
+        f"LLM request failed (HTTP {status})",
+        code="provider_error",
+        retryable=False,
+        status_code=status,
+    )
 
 
 class JSONTransport(Protocol):
@@ -52,33 +136,85 @@ class JSONTransport(Protocol):
 
 
 class UrllibTransport:
-    """Standard-library JSON POST transport with bounded responses."""
+    """Standard-library JSON POST transport with bounded responses and safe transient retries.
+
+    Retries ONLY definitive pre-execution transient HTTP statuses (429, 502, 503, 504)
+    within the caller's remaining wall-clock timeout budget. Never retries socket
+    timeouts or ambiguous dropped connections, avoiding duplicate requests/billing.
+    """
+
+    def __init__(self, *, max_retries: int = 1, sleeper: Any = time.sleep) -> None:
+        self.max_retries = max(0, min(max_retries, 2))
+        self._sleeper = sleeper
 
     def post_json(self, url: str, headers: dict[str, str],
                   payload: dict[str, Any], timeout: float) -> dict[str, Any]:
-        request = Request(url, data=json.dumps(payload).encode("utf-8"),
-                          headers={"Content-Type": "application/json",
-                                   "Accept": "application/json",
-                                   "User-Agent": _USER_AGENT, **headers}, method="POST")
-        try:
-            # A redirect could silently send source text or an API key elsewhere.
-            handlers = [_NoRedirect()]
-            if urlparse(url).hostname in {"localhost", "127.0.0.1", "::1"}:
-                handlers.append(ProxyHandler({}))
-            with build_opener(*handlers).open(request, timeout=timeout) as response:
-                body = response.read(2_000_001)
-        except HTTPError as error:
-            raise LLMProviderError(f"LLM request failed (HTTP {error.code})") from None
-        except (OSError, URLError):
-            raise LLMProviderError("LLM service is unavailable") from None
+        deadline = time.monotonic() + timeout
+        encoded = json.dumps(payload).encode("utf-8")
+        req_headers = {
+            "Content-Type": "application/json",
+            "Accept": "application/json",
+            "User-Agent": _USER_AGENT,
+            **headers,
+        }
+        attempt = 0
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0.05:
+                raise LLMProviderError(
+                    "LLM request timed out", code="timeout", retryable=False
+                ) from None
+            request = Request(url, data=encoded, headers=req_headers, method="POST")
+            try:
+                # A redirect could silently send source text or an API key elsewhere.
+                handlers = [_NoRedirect()]
+                if urlparse(url).hostname in {"localhost", "127.0.0.1", "::1"}:
+                    handlers.append(ProxyHandler({}))
+                with build_opener(*handlers).open(request, timeout=remaining) as response:
+                    body = response.read(2_000_001)
+                break
+            except HTTPError as error:
+                classified = _classify_http_error(error)
+                if classified.retryable and attempt < self.max_retries:
+                    delay = classified.retry_after if classified.retry_after is not None else min(
+                        1.0, (0.35 * (2 ** attempt)) + random.uniform(0.05, 0.2)
+                    )
+                    if deadline - time.monotonic() > delay + 0.5:
+                        self._sleeper(delay)
+                        attempt += 1
+                        continue
+                raise classified from None
+            except (TimeoutError, socket.timeout):
+                # Ambiguous: remote provider may have already processed and billed the request.
+                raise LLMProviderError(
+                    "LLM request timed out", code="timeout", retryable=False
+                ) from None
+            except URLError as error:
+                if isinstance(error.reason, (TimeoutError, socket.timeout)):
+                    raise LLMProviderError(
+                        "LLM request timed out", code="timeout", retryable=False
+                    ) from None
+                raise LLMProviderError(
+                    "LLM service is unavailable", code="provider_unavailable", retryable=False
+                ) from None
+            except OSError:
+                raise LLMProviderError(
+                    "LLM service is unavailable", code="provider_unavailable", retryable=False
+                ) from None
         if len(body) > 2_000_000:
-            raise LLMProviderError("LLM response exceeded the size limit")
+            raise LLMProviderError(
+                "LLM response exceeded the size limit", code="invalid_response", retryable=False
+            )
         try:
             result = json.loads(body)
         except (UnicodeDecodeError, ValueError, RecursionError):
-            raise LLMProviderError("LLM returned invalid JSON") from None
+            raise LLMProviderError(
+                "LLM returned invalid JSON", code="invalid_response", retryable=False
+            ) from None
         if not isinstance(result, dict):
-            raise LLMProviderError("LLM returned an unexpected response")
+            raise LLMProviderError(
+                "LLM returned an unexpected response", code="invalid_response", retryable=False
+            )
         return result
 
 

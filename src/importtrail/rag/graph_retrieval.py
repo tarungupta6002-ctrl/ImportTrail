@@ -250,7 +250,10 @@ def retrieve_graph(index: SQLiteIndex, query: str, provider: EmbeddingProvider |
                    direction: TraversalDirection = "both", max_hops: int = 2,
                    seed_limit: int = 5, context_limit: int = 20,
                    file_limit: int = 50, limit: int = 10,
-                   max_chunks_per_neighbor: int = 2) -> GraphRetrievalReport:
+                   max_chunks_per_neighbor: int = 2,
+                   seed_chunk_ids: tuple[str, ...] = (),
+                   filter_stop_words: bool = True,
+                   require_coverage: bool = False) -> GraphRetrievalReport:
     """Expand hybrid or lexical seeds through SQLite-persisted local dependencies and dependents.
 
     Preserves relevant original seed results ahead of expansion context, ranks
@@ -265,12 +268,18 @@ def retrieve_graph(index: SQLiteIndex, query: str, provider: EmbeddingProvider |
         raise ValueError("Graph retrieval limits are invalid")
     token = index.change_token()
     if provider is None:
-        base = retrieve(index, query, mode="lexical", provider=None, limit=seed_limit, filter_stop_words=True)
+        base = retrieve(
+            index, query, mode="lexical", provider=None, limit=seed_limit,
+            filter_stop_words=filter_stop_words, require_coverage=require_coverage,
+        )
     else:
         base = retrieve(index, query, mode="hybrid", provider=provider, limit=seed_limit)
-    if base.configuration_stale or not base.hits:
+    if base.configuration_stale:
         return GraphRetrievalReport(query, direction, max_hops, (), base.stale_files,
-                                    base.configuration_stale, 0, 0)
+                                    True, 0, 0)
+    if not base.hits and not seed_chunk_ids:
+        return GraphRetrievalReport(query, direction, max_hops, (), base.stale_files,
+                                    False, 0, 0)
     root = Path(index.metadata.repository_root)
     with index.snapshot():
         if index.needs_rebuild:
@@ -413,9 +422,28 @@ def retrieve_graph(index: SQLiteIndex, query: str, provider: EmbeddingProvider |
     seed_ids = {hit.chunk.id for hit in seeds}
     seed_hits = [GraphRetrievalHit(hit.chunk, 0, hit.score, "hybrid_seed", hit.chunk.id,
                                    hit.rank, hit.score, (hit.chunk.path,), ()) for hit in seeds]
+    # Merge validated client-supplied hint chunk IDs strictly against fresh repo chunks.
+    if seed_chunk_ids:
+        base_top_score = seed_hits[0].score if seed_hits else 0.05
+        hint_rank = len(seed_hits) + 1
+        for raw_id in dict.fromkeys(seed_chunk_ids[:20]):
+            if raw_id in seed_ids:
+                continue
+            chunk = chunks_by_id.get(raw_id)
+            if chunk is None or chunk.path not in valid_paths:
+                continue
+            score = max(0.01, base_top_score * 0.92)
+            seed_hits.append(GraphRetrievalHit(
+                chunk, 0, score, "hybrid_seed", chunk.id, hint_rank, score, (chunk.path,), ()
+            ))
+            seed_ids.add(chunk.id)
+            hint_rank += 1
+        if not seed_hits:
+            return GraphRetrievalReport(query, direction, max_hops, (), tuple(sorted(stale)),
+                                        False, 0, 0)
     context: dict[str, GraphRetrievalHit] = {}
     if max_hops and context_limit and file_limit:
-        for seed in seeds:
+        for seed in seed_hits:
             seed_direct_ids = _direct_called_ids(seed.chunk.id)
             seed_direct_paths = {chunks_by_id[cid].path for cid in seed_direct_ids if cid in chunks_by_id}
             queue = deque([(seed.chunk.path, (seed.chunk.path,), ())])
@@ -445,7 +473,7 @@ def retrieve_graph(index: SQLiteIndex, query: str, provider: EmbeddingProvider |
                         ctx_score = (seed.score / (len(next_steps) + 1)) * rel_mult * (0.65 + 0.35 * damp)
                         candidate = GraphRetrievalHit(
                             chunk, 0, ctx_score,
-                            "graph_context", seed.chunk.id, seed.rank, seed.score,
+                            "graph_context", seed.chunk.id, seed.seed_rank, seed.score,
                             next_route, next_steps)
                         old = context.get(chunk.id)
                         if old is None or _candidate_key(candidate) < _candidate_key(old):

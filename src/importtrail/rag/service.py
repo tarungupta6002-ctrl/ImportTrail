@@ -210,22 +210,31 @@ def search_codebase_lexical(root: Path | str, query: str, *,
 
 
 def answer_codebase_lexical(root: Path | str, question: str, llm: LLMProvider, *,
+                            retrieval: Literal["lexical", "lexical_graph"] = "lexical",
+                            direction: TraversalDirection | None = None,
+                            max_hops: int = 2,
+                            hint_chunk_ids: tuple[str, ...] = (),
                             history: tuple[ConversationTurn, ...] = (),
                             consent_remote_source: bool = False,
                             limit: int = 6, max_context_chars: int = 8_000,
+                            max_input_tokens: int | None = None,
                             max_output_chars: int | None = 4_000,
                             before_generate: Callable[[], None] | None = None,
                             exclude: Iterable[str] = (),
                             database_path: Path | str | None = None) -> AnswerReport:
-    """Ask over lexical FTS5/BM25 evidence without any embedding model."""
+    """Ask over lexical FTS5/BM25 or GraphRAG evidence without any embedding model."""
     with open_lexical_index(root, exclude=exclude, database_path=database_path) as index:
         return ask_codebase(
             index, question, None, llm,
-            retrieval="lexical",
+            retrieval=retrieval,
+            direction=direction,
+            max_hops=max_hops,
+            hint_chunk_ids=hint_chunk_ids,
             history=history,
             consent_remote_source=consent_remote_source,
             limit=limit,
             max_context_chars=max_context_chars,
+            max_input_tokens=max_input_tokens,
             max_output_chars=max_output_chars,
             before_generate=before_generate,
         )
