@@ -155,9 +155,36 @@ export function selectCompactWindow(
   };
 }
 
+export function buildExcerptLineNumbers(
+  code: string,
+  baseStartLine: number,
+  excerptRanges?: [number, number][],
+): (number | null)[] {
+  const lines = code.split(/\r?\n/);
+  if (!excerptRanges || excerptRanges.length <= 1) {
+    return lines.map((_, idx) => baseStartLine + idx);
+  }
+  const numbers: (number | null)[] = [];
+  const omittedMarker = /^\.\.\. \(L\d+-L\d+ omitted\) \.\.\.$/;
+  let rangeIdx = 0;
+  let cursor = excerptRanges[0][0];
+  for (const line of lines) {
+    if (omittedMarker.test(line.trim())) {
+      numbers.push(null);
+      rangeIdx = Math.min(rangeIdx + 1, excerptRanges.length - 1);
+      cursor = excerptRanges[rangeIdx][0];
+    } else {
+      numbers.push(cursor);
+      cursor += 1;
+    }
+  }
+  return numbers;
+}
+
 export function CodeSnippet({
   code,
   startLine,
+  excerptRanges,
   highlightLines,
   compact = false,
   maxCompactLines = 14,
@@ -167,6 +194,7 @@ export function CodeSnippet({
 }: {
   code: string;
   startLine?: number;
+  excerptRanges?: [number, number][];
   highlightLines?: number[];
   compact?: boolean;
   maxCompactLines?: number;
@@ -186,6 +214,9 @@ export function CodeSnippet({
   const displayBase = win ? win.startLine : base;
   const highlighted = new Set(highlightLines ?? []);
   const lines = displayCode.split(/\r?\n/);
+  const lineNumbers = win
+    ? lines.map((_, idx) => displayBase + idx)
+    : buildExcerptLineNumbers(displayCode, displayBase, excerptRanges);
 
   useEffect(() => {
     if (!copyFeedback) return;
@@ -217,8 +248,11 @@ export function CodeSnippet({
   }
 
   const endLine = base + code.split(/\r?\n/).length - 1;
+  const rangeLabel = excerptRanges && excerptRanges.length > 1
+    ? excerptRanges.map(([s, e]) => (s === e ? `L${s}` : `L${s}-L${e}`)).join(', ')
+    : `L${base}${endLine > base ? `-L${endLine}` : ''}`;
   const pathCopyValue = filePath
-    ? `${filePath}${startLine !== undefined ? `:L${base}${endLine > base ? `-L${endLine}` : ''}` : ''}`
+    ? `${filePath}${startLine !== undefined ? `:${rangeLabel}` : ''}`
     : '';
   const hasLineGutter = startLine !== undefined;
   const preClass = ['code-snippet-lines', wrapped ? 'code-wrap' : ''].filter(Boolean).join(' ');
@@ -290,13 +324,13 @@ export function CodeSnippet({
         {hasLineGutter && (
           <span className="code-line-gutter" aria-hidden="true">
             {lines.map((_, idx) => {
-              const lineNumber = displayBase + idx;
+              const lineNumber = lineNumbers[idx];
               return (
                 <span
                   key={idx}
-                  className={highlighted.has(lineNumber) ? 'code-line-no code-line-no-match' : 'code-line-no'}
+                  className={lineNumber !== null && highlighted.has(lineNumber) ? 'code-line-no code-line-no-match' : 'code-line-no'}
                 >
-                  {lineNumber}
+                  {lineNumber === null ? '⋯' : lineNumber}
                 </span>
               );
             })}
@@ -304,13 +338,13 @@ export function CodeSnippet({
         )}
         <code>
           {lines.map((line, idx) => {
-            const lineNumber = displayBase + idx;
-            const active = highlighted.has(lineNumber);
+            const lineNumber = lineNumbers[idx];
+            const active = lineNumber !== null && highlighted.has(lineNumber);
             return (
               <span
                 key={idx}
                 className={active ? 'code-line code-line-match' : 'code-line'}
-                data-line={lineNumber}
+                data-line={lineNumber ?? undefined}
               >
                 {highlightTokens(line)}
                 {idx < lines.length - 1 ? '\n' : ''}

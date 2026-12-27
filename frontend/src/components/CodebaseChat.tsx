@@ -903,7 +903,7 @@ export function CodebaseChat({
           {browserFallbackNotice && (
             <p className="chat-fallback-note" role="status">{browserFallbackNotice}</p>
           )}
-          <div className="grid gap-3 sm:grid-cols-3">
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
             <label className="text-sm">Provider
               <select aria-label="Provider" value={provider} onChange={(event) => {
                 const next = event.target.value as ChatProvider;
@@ -923,7 +923,7 @@ export function CodebaseChat({
                   return <option key={item} value={item} disabled={disabled}>{item} · {label}</option>;
                 })}</select>
             </label>
-            <label className="text-sm sm:col-span-2">Chat model
+            <label className="text-sm sm:col-span-1 lg:col-span-2">Chat model
               {mustPickAllowlisted && allowlistedModels.length > 0 ? (
                 <select aria-label="Chat model" value={allowlistedModels.includes(model) ? model : allowlistedModels[0]}
                   disabled={!providerUsable} onChange={(event) => { setModel(event.target.value); setConsent(false); }}
@@ -1143,6 +1143,7 @@ export function CodebaseChat({
                             code={item.code}
                             filePath={item.path}
                             startLine={item.start_line}
+                            excerptRanges={item.excerpt_ranges}
                             compact={false}
                           />
                         )}
@@ -1384,6 +1385,7 @@ export function CodebaseChat({
                               code={excerpt.code}
                               filePath={excerpt.path}
                               startLine={excerpt.start_line}
+                              excerptRanges={excerpt.excerpt_ranges}
                               compact={false}
                             />
                           )}

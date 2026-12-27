@@ -182,10 +182,20 @@ needed. Each index is scoped to the canonical repository root and exclusions.
 ```
 
 The `rag ask` command supports `--provider gemini|openai|groq|openrouter` and
-`--share-source` for explicit remote consent. All three commands produce JSON.
-The index and search commands do not call an LLM. Missing cached embedding
-models, missing keys, unavailable providers, and stale indexes are reported
-without silently downloading anything.
+`--share-source` (or `--consent-remote-source`) for explicit remote consent.
+All commands produce JSON. Add `--lexical` to `rag index`, `rag search`, and
+`rag ask` to run lightweight SQLite FTS5/BM25 GraphRAG without PyTorch or
+`sentence-transformers`. Use `rag preview` (or `rag ask --preview`) to inspect
+exact redacted excerpts, token estimates, and `snapshot_id` /
+`evidence_digest` / `consent_digest` with zero LLM calls, then pass
+`--expected-snapshot-id`, `--expected-evidence-digest`, and
+`--expected-consent-digest` to lock remote consent to the previewed payload.
+In the Python SDK, `index_codebase_lexical`, `lexical_index_status`,
+`search_codebase_lexical(..., graph=True, direction=..., max_hops=...)`,
+`preview_codebase_lexical`, and `answer_codebase_lexical(..., retrieval="lexical_graph")`
+provide full parity. Missing cached embedding models, missing keys, unavailable
+providers, stale indexes, and consent mismatches are reported without silently
+downloading models or calling remote providers.
 
 The loopback FastAPI backend provides `GET /api/rag/providers` (booleans only),
 and `POST /api/rag/status`, `/api/rag/index`, `/api/rag/search`, and

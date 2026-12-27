@@ -124,4 +124,28 @@ describe('CodeSnippet smart compact preview', () => {
       Object.defineProperty(window, 'innerWidth', { writable: true, configurable: true, value: prevWidth });
     }
   });
+
+  it('preserves exact non-contiguous source line numbers for packed excerpts', async () => {
+    const user = userEvent.setup();
+    const packed = [
+      'export function checkout(a: number) {',
+      '  const x = a;',
+      '... (L12-L39 omitted) ...',
+      '  const total = x + 5;',
+      '  return total;',
+      '}',
+    ].join('\n');
+    const ranges: [number, number][] = [[10, 11], [40, 42]];
+    const { container } = render(
+      <CodeSnippet code={packed} filePath="src/checkout.ts" startLine={10} excerptRanges={ranges} />,
+    );
+    expect(container.querySelector('[data-line="10"]')).toBeInTheDocument();
+    expect(container.querySelector('[data-line="11"]')).toBeInTheDocument();
+    expect(container.querySelector('[data-line="40"]')).toBeInTheDocument();
+    expect(container.querySelector('[data-line="42"]')).toBeInTheDocument();
+    expect(container.querySelector('[data-line="12"]')).not.toBeInTheDocument();
+    const copyPathBtn = screen.getByRole('button', { name: 'Copy path src/checkout.ts:L10-L11, L40-L42' });
+    await user.click(copyPathBtn);
+    expect(await navigator.clipboard.readText()).toBe('src/checkout.ts:L10-L11, L40-L42');
+  });
 });

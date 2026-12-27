@@ -36,3 +36,68 @@ export_graph(result, "graph.graphml", "graphml", overwrite=True)
 JSON export contains sorted nodes and edges with import occurrences. GraphML
 preserves direction and stores occurrences in an `occurrences_json` edge
 attribute. Existing outputs are protected unless `overwrite=True`.
+
+## Lexical GraphRAG SDK (no ML extras required)
+
+You can index, search with bounded GraphRAG traversal, preview exact redacted
+evidence, and ask cited questions without installing PyTorch or
+`sentence-transformers`:
+
+```python
+from pathlib import Path
+from importtrail import (
+    answer_codebase_lexical,
+    index_codebase_lexical,
+    lexical_index_status,
+    preview_codebase_lexical,
+    search_codebase_lexical,
+)
+from importtrail.rag import GeminiProvider
+
+root = Path(r"D:\ImportTrail")
+index_codebase_lexical(root)
+assert lexical_index_status(root)["indexed"]
+
+# Bounded GraphRAG search over SQLite FTS5 + call/dependency edges
+hits = search_codebase_lexical(
+    root,
+    "finalizeOrder",
+    graph=True,
+    direction="dependencies",  # "dependencies" | "dependents" | "both"
+    max_hops=2,                # 1..4
+    limit=8,
+)
+print(hits.to_dict())
+
+# Read-only preview (zero LLM calls): inspect exact redacted excerpts & digests
+preview = preview_codebase_lexical(
+    root,
+    "How does finalizeOrder work?",
+    retrieval="lexical_graph",
+    direction="dependencies",
+    max_hops=2,
+    provider="gemini",
+    model="gemini-2.0-flash",
+)
+print(preview.to_dict())
+
+# Opt-in remote generation locked to the exact previewed digests
+llm = GeminiProvider(model="gemini-2.0-flash")
+report = answer_codebase_lexical(
+    root,
+    "How does finalizeOrder work?",
+    llm,
+    retrieval="lexical_graph",
+    direction="dependencies",
+    max_hops=2,
+    consent_remote_source=True,
+    expected_snapshot_id=preview.snapshot_id,
+    expected_evidence_digest=preview.evidence_digest,
+    expected_consent_digest=preview.consent_digest,
+)
+print(report.to_dict())
+```
+
+Pass `database_path` to isolate an index per test or job. Any mismatch between
+the live index, evidence, history, provider/model, or supplied `expected_*`
+digests raises `ConsentMismatchError` before invoking the provider.

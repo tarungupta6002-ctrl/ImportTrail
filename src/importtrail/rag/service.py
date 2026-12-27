@@ -203,10 +203,38 @@ def search_codebase(root: Path | str, query: str, provider: EmbeddingProvider, *
 
 
 def search_codebase_lexical(root: Path | str, query: str, *,
+                            graph: bool = False,
+                            direction: TraversalDirection = "both",
+                            max_hops: int = 2,
+                            seed_limit: int = 5,
+                            context_limit: int = 20,
+                            file_limit: int = 50,
+                            hint_chunk_ids: Iterable[str] = (),
                             limit: int = 10, exclude: Iterable[str] = (),
-                            database_path: Path | str | None = None) -> RetrievalReport:
-    """Search the separate lexical FTS5/BM25 index without any ML model."""
+                            database_path: Path | str | None = None
+                            ) -> RetrievalReport | GraphRetrievalReport:
+    """Search the separate lexical FTS5/BM25 index, optionally with SQLite GraphRAG."""
+    if direction not in ("dependencies", "dependents", "both"):
+        raise ValueError("direction must be 'dependencies', 'dependents', or 'both'")
+    if max_hops < 1 or max_hops > 4:
+        raise ValueError("max_hops must be between 1 and 4")
+    if limit < 1:
+        raise ValueError("limit must be positive")
     with open_lexical_index(root, exclude=exclude, database_path=database_path) as index:
+        if graph:
+            hints = tuple(item.strip() for item in hint_chunk_ids if isinstance(item, str) and item.strip())
+            return retrieve_graph(
+                index, query, None,
+                direction=direction,
+                max_hops=max_hops,
+                seed_limit=seed_limit,
+                context_limit=context_limit,
+                file_limit=file_limit,
+                limit=limit,
+                seed_chunk_ids=hints,
+                filter_stop_words=True,
+                require_coverage=not bool(hints),
+            )
         return retrieve(index, query, mode="lexical", provider=None, limit=limit)
 
 
@@ -214,6 +242,9 @@ def preview_codebase_lexical(root: Path | str, question: str, *,
                              retrieval: Literal["lexical", "lexical_graph"] = "lexical_graph",
                              direction: TraversalDirection | None = None,
                              max_hops: int = 2,
+                             seed_limit: int = 5,
+                             context_limit: int = 20,
+                             file_limit: int = 50,
                              hint_chunk_ids: Iterable[str] = (),
                              history: tuple[ConversationTurn, ...] = (),
                              provider: str | None = None,
@@ -225,12 +256,19 @@ def preview_codebase_lexical(root: Path | str, question: str, *,
                              exclude: Iterable[str] = (),
                              database_path: Path | str | None = None) -> EvidencePreview:
     """Preview the exact redacted lexical/GraphRAG evidence without calling any LLM."""
+    if max_hops < 1 or max_hops > 4:
+        raise ValueError("max_hops must be between 1 and 4")
+    if direction is not None and direction not in ("dependencies", "dependents", "both"):
+        raise ValueError("direction must be 'dependencies', 'dependents', or 'both'")
     with open_lexical_index(root, exclude=exclude, database_path=database_path) as index:
         return preview_codebase_evidence(
             index, question, None,
             retrieval=retrieval,
             direction=direction,
             max_hops=max_hops,
+            seed_limit=seed_limit,
+            context_limit=context_limit,
+            file_limit=file_limit,
             hint_chunk_ids=hint_chunk_ids,
             history=history,
             provider=provider,
@@ -246,6 +284,9 @@ def answer_codebase_lexical(root: Path | str, question: str, llm: LLMProvider, *
                             retrieval: Literal["lexical", "lexical_graph"] = "lexical",
                             direction: TraversalDirection | None = None,
                             max_hops: int = 2,
+                            seed_limit: int = 5,
+                            context_limit: int = 20,
+                            file_limit: int = 50,
                             hint_chunk_ids: Iterable[str] = (),
                             history: tuple[ConversationTurn, ...] = (),
                             consent_remote_source: bool = False,
@@ -261,12 +302,19 @@ def answer_codebase_lexical(root: Path | str, question: str, llm: LLMProvider, *
                             exclude: Iterable[str] = (),
                             database_path: Path | str | None = None) -> AnswerReport:
     """Ask over lexical FTS5/BM25 or GraphRAG evidence without any embedding model."""
+    if max_hops < 1 or max_hops > 4:
+        raise ValueError("max_hops must be between 1 and 4")
+    if direction is not None and direction not in ("dependencies", "dependents", "both"):
+        raise ValueError("direction must be 'dependencies', 'dependents', or 'both'")
     with open_lexical_index(root, exclude=exclude, database_path=database_path) as index:
         return ask_codebase(
             index, question, None, llm,
             retrieval=retrieval,
             direction=direction,
             max_hops=max_hops,
+            seed_limit=seed_limit,
+            context_limit=context_limit,
+            file_limit=file_limit,
             hint_chunk_ids=hint_chunk_ids,
             history=history,
             consent_remote_source=consent_remote_source,

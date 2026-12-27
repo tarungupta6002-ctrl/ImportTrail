@@ -16,8 +16,12 @@ from importtrail.ml import (Anomaly, AnomalyReport, Chunk, ChunkReport, Cluster,
                             evaluate_retrieval, evaluate_similarity,
                             find_similar_code, semantic_search)
 from importtrail.scanner import DEFAULT_EXCLUDED_DIRS, SOURCE_EXTENSIONS, scan_repository
-from importtrail.rag.service import answer_codebase, index_codebase, index_status, search_codebase
-from importtrail.rag.qa import AnswerReport, ConversationTurn
+from importtrail.rag.service import (answer_codebase, answer_codebase_lexical,
+                                     index_codebase, index_codebase_lexical,
+                                     index_status, lexical_index_status,
+                                     preview_codebase_lexical, search_codebase,
+                                     search_codebase_lexical)
+from importtrail.rag.qa import AnswerReport, ConsentMismatchError, ConversationTurn, EvidencePreview
 from importtrail.rag.retrieval import RetrievalReport
 from importtrail.rag.graph_retrieval import GraphRetrievalReport
 
@@ -37,6 +41,9 @@ __all__ = [
     "Anomaly", "AnomalyReport", "Cluster", "ClusterReport", "MLDiagnostic",
     "MetricThresholds", "ModelIdentity", "SearchHit", "SearchReport", "SimilarPair",
     "SimilarityReport", "evaluate_retrieval", "evaluate_similarity",
-    "AnswerReport", "ConversationTurn", "RetrievalReport", "GraphRetrievalReport",
-    "answer_codebase", "index_codebase", "index_status", "search_codebase",
+    "AnswerReport", "ConsentMismatchError", "ConversationTurn", "EvidencePreview",
+    "RetrievalReport", "GraphRetrievalReport",
+    "answer_codebase", "answer_codebase_lexical", "index_codebase", "index_codebase_lexical",
+    "index_status", "lexical_index_status", "preview_codebase_lexical",
+    "search_codebase", "search_codebase_lexical",
 ]
