@@ -1,0 +1,23 @@
+{
+  "note": "Illustrative estimates only; verify live provider pricing before running --live.",
+  "billable_cases": 53,
+  "total_input_tokens_estimate": 57382,
+  "total_output_tokens_estimate": 9540,
+  "estimates_usd": {
+    "gemini:gemini-2.0-flash": {
+      "input_usd": 0.00574,
+      "output_usd": 0.00382,
+      "total_usd": 0.00955
+    },
+    "openai:gpt-4o-mini": {
+      "input_usd": 0.00861,
+      "output_usd": 0.00572,
+      "total_usd": 0.01433
+    },
+    "groq:llama-3.3-70b-versatile": {
+      "input_usd": 0.03386,
+      "output_usd": 0.00754,
+      "total_usd": 0.04139
+    }
+  }
+}

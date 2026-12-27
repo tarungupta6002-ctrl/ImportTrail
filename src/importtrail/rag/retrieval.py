@@ -533,7 +533,13 @@ def retrieve(index: SQLiteIndex, query: str, *, mode: RetrievalMode = "hybrid",
                         p_toks = cand_path_toks[cid]
                         matched_idxs = [idx for idx, g in enumerate(concept_groups) if g & all_toks]
                         matched_concepts = len(matched_idxs)
-                        if matched_concepts < min_needed:
+                        # Never discard a chunk whose exact AST symbol name was explicitly named
+                        # in the query (e.g. "What breaks if computeSalesTax changes its signature?").
+                        exact_name_hit = any(
+                            chunk.name is not None and chunk.name.lower() == ident
+                            for ident in exact_idents
+                        )
+                        if matched_concepts < min_needed and not exact_name_hit:
                             continue
                         name_hits = sum(1 for idx in matched_idxs if concept_groups[idx] & n_toks)
                         path_hits = sum(1 for idx in matched_idxs if concept_groups[idx] & p_toks)
