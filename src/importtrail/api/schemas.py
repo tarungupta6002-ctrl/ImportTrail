@@ -197,15 +197,51 @@ class ChatTurnData(BaseModel):
     content: str = Field(min_length=1, max_length=4096)
 
 
+def _validate_hint_chunk_ids(ids: list[str]) -> list[str]:
+    cleaned: list[str] = []
+    seen: set[str] = set()
+    for raw in ids:
+        item = raw.strip()
+        if not item or len(item) > 256 or any(ord(ch) < 32 or ord(ch) == 127 for ch in item):
+            continue
+        if item not in seen:
+            seen.add(item)
+            cleaned.append(item)
+    return cleaned
+
+
+class LexicalChatPreviewRequest(LexicalRepositoryRequest):
+    """Read-only preview of the exact evidence that would be sent to an LLM."""
+
+    question: str = Field(min_length=1, max_length=4096)
+    provider: Literal["ollama", "gemini", "openai", "groq", "openrouter"] | None = None
+    model: str | None = Field(default=None, max_length=200)
+    limit: int = Field(default=6, ge=1, le=12)
+    graph: bool = True
+    direction: Literal["dependencies", "dependents", "both"] | None = None
+    hint_chunk_ids: list[str] = Field(default_factory=list, max_length=20)
+    history: list[ChatTurnData] = Field(default_factory=list, max_length=20)
+
+    _check_hints = field_validator("hint_chunk_ids")(_validate_hint_chunk_ids)
+
+
 class LexicalChatRequest(LexicalRepositoryRequest):
-    """Ask an evidence-grounded question over the lexical FTS5/BM25 index."""
+    """Ask an evidence-grounded question over the lexical/GraphRAG index."""
 
     question: str = Field(min_length=1, max_length=4096)
     provider: Literal["ollama", "gemini", "openai", "groq", "openrouter"]
     model: str = Field(min_length=1, max_length=200)
     consent_remote_source: bool = False
     limit: int = Field(default=6, ge=1, le=12)
+    graph: bool = True
+    direction: Literal["dependencies", "dependents", "both"] | None = None
+    hint_chunk_ids: list[str] = Field(default_factory=list, max_length=20)
+    expected_snapshot_id: str | None = Field(default=None, min_length=8, max_length=64)
+    expected_evidence_digest: str | None = Field(default=None, min_length=8, max_length=64)
+    expected_consent_digest: str | None = Field(default=None, min_length=8, max_length=64)
     history: list[ChatTurnData] = Field(default_factory=list, max_length=20)
+
+    _check_hints = field_validator("hint_chunk_ids")(_validate_hint_chunk_ids)
 
 
 class RAGSearchRequest(RAGRepositoryRequest):

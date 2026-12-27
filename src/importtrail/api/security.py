@@ -16,8 +16,13 @@ DEFAULT_MAX_REQUEST_BYTES = 1_048_576  # 1 MiB
 DEFAULT_RATE_LIMIT_RPM = 120
 DEFAULT_IMPORT_RATE_LIMIT_RPM = 20
 DEFAULT_HEAVY_RATE_LIMIT_RPM = 30
+DEFAULT_PREVIEW_RATE_LIMIT_RPM = 30
 _MAX_TRACKED_KEYS = 4096
 _WINDOW_SECONDS = 60.0
+
+_PREVIEW_PATHS = frozenset({
+    "/api/lexical/chat/preview",
+})
 
 _HEAVY_PATHS = frozenset({
     "/api/lexical/index",
@@ -81,6 +86,8 @@ def _limit_for_path(path: str) -> int:
             pass
     if path == "/api/github/import":
         return DEFAULT_IMPORT_RATE_LIMIT_RPM
+    if path in _PREVIEW_PATHS:
+        return DEFAULT_PREVIEW_RATE_LIMIT_RPM
     if path in _HEAVY_PATHS:
         return DEFAULT_HEAVY_RATE_LIMIT_RPM
     return DEFAULT_RATE_LIMIT_RPM
@@ -164,7 +171,8 @@ class RequestLimitMiddleware(BaseHTTPMiddleware):
             session = request.cookies.get("it_session", "")
             scope = session[:16] if len(session) == 64 else client_host
             group = "import" if path == "/api/github/import" else (
-                "heavy" if path in _HEAVY_PATHS else "api")
+                "preview" if path in _PREVIEW_PATHS else (
+                    "heavy" if path in _HEAVY_PATHS else "api"))
             allowed, retry_after = self.limiter.allow(f"{group}:{scope}", _limit_for_path(path))
             if not allowed:
                 return JSONResponse(

@@ -7,7 +7,7 @@ quality and factual answer correctness strictly separate.
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from hashlib import sha256
 import json
@@ -24,8 +24,13 @@ from importtrail.rag.retrieval import extract_query_terms, retrieve
 from importtrail.rag.storage import SQLiteIndex
 
 AnswerStatus = Literal["answered", "insufficient_evidence", "provider_error", "retrieval_error"]
-RetrievalKind = Literal["hybrid", "graph", "lexical", "lexical_graph"]
+RetrievalKind = Literal["hybrid", "graph", "lexical", "lexical_graph", "browser_hybrid_graph"]
 AbstentionReason = Literal["no_evidence", "low_relevance", "model_abstained", "invalid_citations"]
+MAX_HINT_CHUNK_IDS = 20
+
+
+class ConsentMismatchError(ValueError):
+    """Raised when live evidence, snapshot, or request parameters differ from previewed consent."""
 
 _CITATION = re.compile(r"\[E[1-9][0-9]*\]")
 _GROUPED_CITATION = re.compile(r"\[(E[0-9]+(?:\s*,\s*E[0-9]+)+)\]")
@@ -444,7 +449,110 @@ def _dedupe_overlapping(
     return kept
 
 
-def _compute_evidence_digest(repo_root: str, evidence: list[dict[str, Any]]) -> str:
+@dataclass(frozen=True, slots=True)
+class EvidencePreview:
+    """Read-only preview of the exact redacted evidence that would be sent to an LLM."""
+
+    question: str
+    status: Literal["ready", "insufficient_evidence", "retrieval_error"]
+    retrieval: RetrievalKind
+    direction: str | None
+    effective_query: str
+    snapshot_id: str | None
+    evidence_digest: str | None
+    consent_digest: str | None
+    evidence: tuple[dict[str, Any], ...]
+    evidence_count: int
+    hints_accepted: int
+    hints_rejected: int
+    stale_files: tuple[str, ...]
+    input_tokens_estimate: int
+    abstention_reason: AbstentionReason | None = None
+    message: str | None = None
+
+    def to_dict(self) -> dict[str, Any]:
+        """Return a JSON-native preview payload containing no secrets or server paths."""
+        return {
+            "question": self.question,
+            "status": self.status,
+            "retrieval": self.retrieval,
+            "direction": self.direction,
+            "effective_query": self.effective_query,
+            "snapshot_id": self.snapshot_id,
+            "evidence_digest": self.evidence_digest,
+            "consent_digest": self.consent_digest,
+            "evidence": [dict(item) for item in self.evidence],
+            "evidence_count": self.evidence_count,
+            "hints_accepted": self.hints_accepted,
+            "hints_rejected": self.hints_rejected,
+            "stale_files": list(self.stale_files),
+            "input_tokens_estimate": self.input_tokens_estimate,
+            "abstention_reason": self.abstention_reason,
+            "message": self.message,
+        }
+
+
+def normalize_hint_chunk_ids(raw_ids: Iterable[str]) -> tuple[str, ...]:
+    """Deduplicate, strip, sanitize, and bound opaque client chunk-ID hints."""
+    cleaned: list[str] = []
+    seen: set[str] = set()
+    for raw in raw_ids:
+        if not isinstance(raw, str):
+            continue
+        item = raw.strip()
+        if not item or len(item) > 256 or _INLINE_CONTROL_CHARS.search(item):
+            continue
+        if item not in seen:
+            seen.add(item)
+            cleaned.append(item)
+            if len(cleaned) >= MAX_HINT_CHUNK_IDS:
+                break
+    return tuple(cleaned)
+
+
+def compute_snapshot_id(index: SQLiteIndex) -> str:
+    """Compute a deterministic snapshot identity matching paginated chunk responses."""
+    with index.snapshot():
+        files = sorted(index.list_files(), key=lambda item: item.path)
+        chunk_count = index.count_chunks()
+    rev_payload = json.dumps(
+        {
+            "files": [(f.path, f.content_hash) for f in files],
+            "chunk_count": chunk_count,
+        },
+        separators=(",", ":"),
+    )
+    return sha256(rev_payload.encode("utf-8")).hexdigest()[:16]
+
+
+def compute_consent_digest(
+    *,
+    repo_scope: str,
+    snapshot_id: str,
+    evidence_digest: str,
+    question: str,
+    history: tuple[ConversationTurn, ...],
+    provider: str,
+    model: str,
+) -> str:
+    """Bind remote source-sharing consent to every material request parameter."""
+    payload = {
+        "repo_scope": _clean_for_llm(repo_scope),
+        "snapshot_id": snapshot_id,
+        "evidence_digest": evidence_digest,
+        "question": _clean_for_llm(question),
+        "history": [
+            {"role": turn.role, "content": _clean_for_llm(turn.content)}
+            for turn in history
+        ],
+        "provider": provider.strip().lower(),
+        "model": model.strip(),
+    }
+    raw = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    return sha256(raw.encode("utf-8")).hexdigest()[:32]
+
+
+def _compute_evidence_digest(repo_scope: str, evidence: list[dict[str, Any]]) -> str:
     payload = [
         {
             "id": item["id"],
@@ -454,7 +562,7 @@ def _compute_evidence_digest(repo_root: str, evidence: list[dict[str, Any]]) -> 
         }
         for item in evidence
     ]
-    raw = json.dumps({"root": repo_root, "evidence": payload}, sort_keys=True, separators=(",", ":"))
+    raw = json.dumps({"root": repo_scope, "evidence": payload}, sort_keys=True, separators=(",", ":"))
     return sha256(raw.encode("utf-8")).hexdigest()[:24]
 
 
@@ -475,69 +583,70 @@ def _order_multifile_candidates(
     return reordered
 
 
-def ask_codebase(
-        index: SQLiteIndex, question: str, embedding_provider: EmbeddingProvider | None,
-        llm_provider: LLMProvider, *, retrieval: RetrievalKind = "graph",
-        history: tuple[ConversationTurn, ...] = (), consent_remote_source: bool = False,
-        limit: int = 6, max_context_chars: int = 12_000,
-        max_input_tokens: int | None = None,
-        max_output_chars: int | None = None,
-        before_generate: Callable[[], None] | None = None,
-        direction: TraversalDirection | None = None, max_hops: int = 2,
-        seed_limit: int = 5, context_limit: int = 20, file_limit: int = 50,
-        hint_chunk_ids: tuple[str, ...] = ()) -> AnswerReport:
-    """Retrieve local or GraphRAG evidence and request a cited answer from an explicit LLM.
+@dataclass(frozen=True, slots=True)
+class _EvidenceBundle:
+    status: Literal["ready", "insufficient_evidence", "retrieval_error"]
+    effective_retrieval: RetrievalKind
+    direction: TraversalDirection | None
+    effective_query: str
+    snapshot_id: str | None
+    evidence: list[dict[str, Any]]
+    citations: dict[str, AnswerCitation]
+    evidence_digest: str | None
+    stale_files: tuple[str, ...]
+    hints_accepted: int
+    hints_rejected: int
+    input_tokens_estimate: int
+    abstention_reason: AbstentionReason | None = None
+    message: str | None = None
 
-    Remote providers receive source only when ``consent_remote_source=True``.
-    Secrets are redacted and control/bidi characters stripped before egress.
-    No answer is returned unless every model citation maps to selected evidence.
-    """
-    if not question.strip() or len(question) > 4096:
-        raise ValueError("Question must be nonempty and at most 4096 characters")
-    if retrieval not in ("hybrid", "graph", "lexical", "lexical_graph") or limit < 1 or max_context_chars < 1:
-        raise ValueError("Invalid retrieval mode or context limit")
-    if max_input_tokens is not None and max_input_tokens < 1:
-        raise ValueError("max_input_tokens must be positive")
-    if retrieval in ("hybrid", "graph") and embedding_provider is None:
-        raise ValueError("Semantic retrieval requires an embedding provider")
-    if len(history) > 20 or any(turn.role not in ("user", "assistant") or
-                                not turn.content.strip() or len(turn.content) > 4096
-                                for turn in history):
-        raise ValueError("Conversation history is invalid or too long")
 
+def _build_evidence_bundle(
+    index: SQLiteIndex,
+    question: str,
+    embedding_provider: EmbeddingProvider | None,
+    *,
+    retrieval: RetrievalKind,
+    history: tuple[ConversationTurn, ...],
+    limit: int,
+    max_context_chars: int,
+    max_input_tokens: int | None,
+    direction: TraversalDirection | None,
+    max_hops: int,
+    seed_limit: int,
+    context_limit: int,
+    file_limit: int,
+    hint_chunk_ids: Iterable[str],
+    repo_scope: str,
+) -> _EvidenceBundle:
+    """Single shared retrieval + packing + redaction path for preview and generation."""
+    clean_hints = normalize_hint_chunk_ids(hint_chunk_ids)
     resolved_direction: TraversalDirection = (
         direction if direction is not None else _infer_direction(question)
     )
     effective_query = _condense_followup_query(question, history)
     qterms = _query_terms_set(effective_query)
-
-    def report(
-        status: AnswerStatus,
-        answer: str,
-        *,
-        citations: tuple[AnswerCitation, ...] = (),
-        evidence_count: int = 0,
-        stale_files: tuple[str, ...] = (),
-        message: str | None = None,
-        evidence_digest: str | None = None,
-        error_code: str | None = None,
-        abstention_reason: AbstentionReason | None = None,
-        input_tokens_estimate: int = 0,
-    ) -> AnswerReport:
-        safe_answer = _redact_secrets(answer)
-        safe_message = _redact_secrets(message) if message is not None else None
-        return AnswerReport(
-            question, status, safe_answer, citations, llm_provider.name,
-            llm_provider.model, retrieval, evidence_count, stale_files, safe_message,
-            evidence_digest=evidence_digest,
-            error_code=error_code,
-            abstention_reason=abstention_reason,
-            effective_query=effective_query,
-            direction=resolved_direction if retrieval in ("graph", "lexical_graph") else None,
-            input_tokens_estimate=input_tokens_estimate,
-        )
-
+    out_dir = resolved_direction if retrieval in ("graph", "lexical_graph", "browser_hybrid_graph") else None
     try:
+        snapshot_id = compute_snapshot_id(index)
+        valid_hint_ids: tuple[str, ...] = ()
+        valid_hint_paths: dict[str, str] = {}
+        hints_rejected = 0
+        if clean_hints:
+            with index.snapshot():
+                id_to_path = {chunk.id: chunk.path for chunk in index.list_chunks()}
+            valid_hint_ids = tuple(cid for cid in clean_hints if cid in id_to_path)
+            valid_hint_paths = {cid: id_to_path[cid] for cid in valid_hint_ids}
+            hints_rejected = len(clean_hints) - len(valid_hint_ids)
+        # Note: if retrieval=='lexical', hints are not used for graph expansion.
+        if retrieval == "lexical":
+            hints_accepted = 0
+            hints_rejected = len(clean_hints)
+            valid_hint_ids = ()
+        else:
+            hints_accepted = len(valid_hint_ids)
+
+        effective_retrieval: RetrievalKind = retrieval
         if retrieval == "lexical":
             result = retrieve(index, effective_query, mode="lexical", provider=None,
                               limit=max(limit * 3, 12), filter_stop_words=True,
@@ -545,20 +654,23 @@ def ask_codebase(
             raw_candidates = tuple((hit.chunk, "lexical_match", (), (hit.chunk.path,), (), ())
                                    for hit in result.hits)
             candidates = _order_multifile_candidates(_dedupe_overlapping(raw_candidates))[:limit]
-        elif retrieval == "lexical_graph":
-            # Use validated hint_chunk_ids when supplied; strip traversal meta-words
-            # so "Who calls X?" retrieves X and expands its dependents cleanly.
-            require_cov = not bool(hint_chunk_ids)
+        elif retrieval in ("lexical_graph", "browser_hybrid_graph"):
+            # Require keyword concept coverage only when no validated browser hybrid hints exist.
+            require_cov = not bool(valid_hint_ids)
             graph_query = _retrieval_query_for_graph(effective_query)
             result = retrieve_graph(
                 index, graph_query, None, direction=resolved_direction,
                 max_hops=max_hops, seed_limit=seed_limit,
                 context_limit=context_limit, file_limit=file_limit,
                 limit=max(limit * 2, limit),
-                seed_chunk_ids=hint_chunk_ids,
+                seed_chunk_ids=valid_hint_ids,
                 filter_stop_words=True,
                 require_coverage=require_cov,
             )
+            if valid_hint_ids:
+                effective_retrieval = "browser_hybrid_graph"
+            else:
+                effective_retrieval = "lexical_graph"
             raw_candidates = tuple(
                 (hit.chunk, hit.reason, hit.evidence, hit.dependency_path,
                  hit.symbol_docs, hit.call_edges)
@@ -571,7 +683,7 @@ def ask_codebase(
                                     direction=resolved_direction,
                                     max_hops=max_hops, seed_limit=seed_limit,
                                     context_limit=context_limit, file_limit=file_limit,
-                                    limit=limit, seed_chunk_ids=hint_chunk_ids)
+                                    limit=limit, seed_chunk_ids=valid_hint_ids)
             raw_candidates = tuple(
                 (hit.chunk, hit.reason, hit.evidence, hit.dependency_path,
                  hit.symbol_docs, hit.call_edges)
@@ -585,19 +697,32 @@ def ask_codebase(
                                    for hit in result.hits)
             candidates = _order_multifile_candidates(_dedupe_overlapping(raw_candidates))[:limit]
     except (RuntimeError, OSError, ValueError):
-        return report("retrieval_error", "", message="Retrieval failed; check the index and embedding model",
-                      error_code="retrieval_error")
-    if result.configuration_stale:
-        return report("insufficient_evidence", _INSUFFICIENT,
-                      stale_files=result.stale_files,
-                      message="Index configuration is stale",
-                      abstention_reason="no_evidence")
-    if not candidates:
-        return report("insufficient_evidence", _INSUFFICIENT,
-                      stale_files=result.stale_files,
-                      abstention_reason="no_evidence")
+        return _EvidenceBundle(
+            "retrieval_error", retrieval, out_dir, effective_query, None, [], {}, None, (),
+            0, len(clean_hints), 0, None,
+            "Retrieval failed; check the index and embedding model",
+        )
 
-    # Enforce both character and token input budgets deterministically.
+    if result.configuration_stale:
+        return _EvidenceBundle(
+            "insufficient_evidence", effective_retrieval, out_dir, effective_query, snapshot_id,
+            [], {}, None, result.stale_files, hints_accepted, hints_rejected, 0,
+            "no_evidence", "Index configuration is stale",
+        )
+    if not candidates:
+        return _EvidenceBundle(
+            "insufficient_evidence", effective_retrieval, out_dir, effective_query, snapshot_id,
+            [], {}, None, result.stale_files, hints_accepted, hints_rejected, 0,
+            "no_evidence", None,
+        )
+
+    # Also drop stale hints whose files were excluded during freshness checks.
+    stale_set = set(result.stale_files)
+    if stale_set and valid_hint_ids:
+        hints_stale = sum(1 for cid in valid_hint_ids if valid_hint_paths.get(cid) in stale_set)
+        hints_accepted = max(0, hints_accepted - hints_stale)
+        hints_rejected += hints_stale
+
     evidence: list[dict[str, Any]] = []
     citations: dict[str, AnswerCitation] = {}
     remaining = max_context_chars
@@ -611,7 +736,6 @@ def ask_codebase(
     for slot_idx, (chunk, reason, steps, path, sym_docs, call_edges) in enumerate(candidates):
         if remaining < 180:
             break
-        # Reserve headroom so a single huge chunk doesn't starve the second distinct file.
         if slot_idx == 0 and len(candidates) >= 2:
             per_chunk_budget = min(remaining, max(600, int(max_context_chars * 0.60)))
         else:
@@ -664,21 +788,213 @@ def ask_codebase(
         remaining -= len(safe_code)
 
     if not evidence:
-        return report("insufficient_evidence", _INSUFFICIENT,
-                      stale_files=result.stale_files,
-                      message="Context limit excluded all code chunks",
-                      abstention_reason="no_evidence")
+        return _EvidenceBundle(
+            "insufficient_evidence", effective_retrieval, out_dir, effective_query, snapshot_id,
+            [], {}, None, result.stale_files, hints_accepted, hints_rejected, 0,
+            "no_evidence", "Context limit excluded all code chunks",
+        )
 
-    digest = _compute_evidence_digest(index.metadata.repository_root, evidence)
+    digest = _compute_evidence_digest(repo_scope, evidence)
+    safe_question = _clean_for_llm(question)
+    user_payload = json.dumps({"question": safe_question, "evidence": evidence}, ensure_ascii=False)
+    input_tokens = (
+        _estimate_tokens(_SYSTEM)
+        + sum(_estimate_tokens(_HISTORY_FRAME + _clean_for_llm(turn.content)) for turn in history)
+        + _estimate_tokens(user_payload)
+    )
+    return _EvidenceBundle(
+        "ready", effective_retrieval, out_dir, effective_query, snapshot_id,
+        evidence, citations, digest, result.stale_files, hints_accepted, hints_rejected,
+        input_tokens,
+    )
+
+
+def preview_codebase_evidence(
+    index: SQLiteIndex,
+    question: str,
+    embedding_provider: EmbeddingProvider | None = None,
+    *,
+    retrieval: RetrievalKind = "lexical_graph",
+    history: tuple[ConversationTurn, ...] = (),
+    provider: str | None = None,
+    model: str | None = None,
+    limit: int = 6,
+    max_context_chars: int = 12_000,
+    max_input_tokens: int | None = None,
+    direction: TraversalDirection | None = None,
+    max_hops: int = 2,
+    seed_limit: int = 5,
+    context_limit: int = 20,
+    file_limit: int = 50,
+    hint_chunk_ids: Iterable[str] = (),
+    repo_scope: str | None = None,
+) -> EvidencePreview:
+    """Build a read-only preview matching ask_codebase()'s exact payload without calling any LLM."""
+    if not question.strip() or len(question) > 4096:
+        raise ValueError("Question must be nonempty and at most 4096 characters")
+    if retrieval not in ("hybrid", "graph", "lexical", "lexical_graph", "browser_hybrid_graph") or limit < 1 or max_context_chars < 1:
+        raise ValueError("Invalid retrieval mode or context limit")
+    if max_input_tokens is not None and max_input_tokens < 1:
+        raise ValueError("max_input_tokens must be positive")
+    if retrieval in ("hybrid", "graph") and embedding_provider is None:
+        raise ValueError("Semantic retrieval requires an embedding provider")
+    if len(history) > 20 or any(turn.role not in ("user", "assistant") or
+                                not turn.content.strip() or len(turn.content) > 4096
+                                for turn in history):
+        raise ValueError("Conversation history is invalid or too long")
+
+    scope = repo_scope or index.metadata.repository_root
+    bundle = _build_evidence_bundle(
+        index, question, embedding_provider,
+        retrieval=retrieval, history=history, limit=limit,
+        max_context_chars=max_context_chars, max_input_tokens=max_input_tokens,
+        direction=direction, max_hops=max_hops, seed_limit=seed_limit,
+        context_limit=context_limit, file_limit=file_limit,
+        hint_chunk_ids=hint_chunk_ids, repo_scope=scope,
+    )
+    consent_digest: str | None = None
+    if bundle.status == "ready" and bundle.evidence_digest and bundle.snapshot_id and provider and model:
+        consent_digest = compute_consent_digest(
+            repo_scope=scope,
+            snapshot_id=bundle.snapshot_id,
+            evidence_digest=bundle.evidence_digest,
+            question=question,
+            history=history,
+            provider=provider,
+            model=model,
+        )
+    return EvidencePreview(
+        question=question,
+        status=bundle.status,
+        retrieval=bundle.effective_retrieval,
+        direction=bundle.direction,
+        effective_query=bundle.effective_query,
+        snapshot_id=bundle.snapshot_id,
+        evidence_digest=bundle.evidence_digest,
+        consent_digest=consent_digest,
+        evidence=tuple(bundle.evidence),
+        evidence_count=len(bundle.evidence),
+        hints_accepted=bundle.hints_accepted,
+        hints_rejected=bundle.hints_rejected,
+        stale_files=bundle.stale_files,
+        input_tokens_estimate=bundle.input_tokens_estimate,
+        abstention_reason=bundle.abstention_reason,
+        message=bundle.message,
+    )
+
+
+def ask_codebase(
+        index: SQLiteIndex, question: str, embedding_provider: EmbeddingProvider | None,
+        llm_provider: LLMProvider, *, retrieval: RetrievalKind = "graph",
+        history: tuple[ConversationTurn, ...] = (), consent_remote_source: bool = False,
+        limit: int = 6, max_context_chars: int = 12_000,
+        max_input_tokens: int | None = None,
+        max_output_chars: int | None = None,
+        before_generate: Callable[[], None] | None = None,
+        direction: TraversalDirection | None = None, max_hops: int = 2,
+        seed_limit: int = 5, context_limit: int = 20, file_limit: int = 50,
+        hint_chunk_ids: Iterable[str] = (),
+        repo_scope: str | None = None,
+        expected_snapshot_id: str | None = None,
+        expected_evidence_digest: str | None = None,
+        expected_consent_digest: str | None = None) -> AnswerReport:
+    """Retrieve local or GraphRAG evidence and request a cited answer from an explicit LLM.
+
+    Remote providers receive source only when ``consent_remote_source=True``.
+    When ``expected_*`` preview digests are supplied, any mismatch raises
+    ``ConsentMismatchError`` BEFORE charging quota or calling the provider.
+    """
+    if not question.strip() or len(question) > 4096:
+        raise ValueError("Question must be nonempty and at most 4096 characters")
+    if retrieval not in ("hybrid", "graph", "lexical", "lexical_graph", "browser_hybrid_graph") or limit < 1 or max_context_chars < 1:
+        raise ValueError("Invalid retrieval mode or context limit")
+    if max_input_tokens is not None and max_input_tokens < 1:
+        raise ValueError("max_input_tokens must be positive")
+    if retrieval in ("hybrid", "graph") and embedding_provider is None:
+        raise ValueError("Semantic retrieval requires an embedding provider")
+    if len(history) > 20 or any(turn.role not in ("user", "assistant") or
+                                not turn.content.strip() or len(turn.content) > 4096
+                                for turn in history):
+        raise ValueError("Conversation history is invalid or too long")
+
+    scope = repo_scope or index.metadata.repository_root
+    bundle = _build_evidence_bundle(
+        index, question, embedding_provider,
+        retrieval=retrieval, history=history, limit=limit,
+        max_context_chars=max_context_chars, max_input_tokens=max_input_tokens,
+        direction=direction, max_hops=max_hops, seed_limit=seed_limit,
+        context_limit=context_limit, file_limit=file_limit,
+        hint_chunk_ids=hint_chunk_ids, repo_scope=scope,
+    )
+
+    def report(
+        status: AnswerStatus,
+        answer: str,
+        *,
+        citations: tuple[AnswerCitation, ...] = (),
+        evidence_count: int = 0,
+        stale_files: tuple[str, ...] = (),
+        message: str | None = None,
+        evidence_digest: str | None = None,
+        error_code: str | None = None,
+        abstention_reason: AbstentionReason | None = None,
+        input_tokens_estimate: int = 0,
+    ) -> AnswerReport:
+        safe_answer = _redact_secrets(answer)
+        safe_message = _redact_secrets(message) if message is not None else None
+        return AnswerReport(
+            question, status, safe_answer, citations, llm_provider.name,
+            llm_provider.model, bundle.effective_retrieval, evidence_count, stale_files, safe_message,
+            evidence_digest=evidence_digest,
+            error_code=error_code,
+            abstention_reason=abstention_reason,
+            effective_query=bundle.effective_query,
+            direction=bundle.direction,
+            input_tokens_estimate=input_tokens_estimate,
+        )
+
+    if bundle.status == "retrieval_error":
+        return report("retrieval_error", "", message=bundle.message, error_code="retrieval_error")
+    if bundle.status == "insufficient_evidence":
+        return report(
+            "insufficient_evidence", _INSUFFICIENT,
+            stale_files=bundle.stale_files, message=bundle.message,
+            abstention_reason=bundle.abstention_reason,
+        )
+
+    assert bundle.evidence_digest is not None and bundle.snapshot_id is not None
+    # Strictly verify preview-bound consent BEFORE charging quota or calling the LLM.
+    if expected_snapshot_id is not None and expected_snapshot_id != bundle.snapshot_id:
+        raise ConsentMismatchError(
+            "Repository index changed since preview; preview again and re-confirm consent."
+        )
+    if expected_evidence_digest is not None and expected_evidence_digest != bundle.evidence_digest:
+        raise ConsentMismatchError(
+            "Retrieved code evidence changed since preview; preview again and re-confirm consent."
+        )
+    if expected_consent_digest is not None:
+        live_consent_digest = compute_consent_digest(
+            repo_scope=scope,
+            snapshot_id=bundle.snapshot_id,
+            evidence_digest=bundle.evidence_digest,
+            question=question,
+            history=history,
+            provider=llm_provider.name,
+            model=llm_provider.model,
+        )
+        if expected_consent_digest != live_consent_digest:
+            raise ConsentMismatchError(
+                "Request parameters or evidence changed since preview; preview again and re-confirm consent."
+            )
+
     safe_question = _clean_for_llm(question)
     messages = (
         LLMMessage("system", _SYSTEM),
         *(LLMMessage(turn.role, _HISTORY_FRAME + _clean_for_llm(turn.content))
           for turn in history),
-        LLMMessage("user", json.dumps({"question": safe_question, "evidence": evidence},
+        LLMMessage("user", json.dumps({"question": safe_question, "evidence": bundle.evidence},
                                       ensure_ascii=False)),
     )
-    input_tokens = sum(_estimate_tokens(m.content) for m in messages)
 
     if llm_provider.is_remote and not consent_remote_source:
         raise PermissionError("Explicit consent is required before sending repository source to a remote LLM")
@@ -688,35 +1004,35 @@ def ask_codebase(
     try:
         raw = llm_provider.generate(messages)
     except LLMProviderError as error:
-        return report("provider_error", "", evidence_count=len(evidence),
-                      stale_files=result.stale_files, message=str(error),
-                      evidence_digest=digest, error_code=error.code,
-                      input_tokens_estimate=input_tokens)
+        return report("provider_error", "", evidence_count=len(bundle.evidence),
+                      stale_files=bundle.stale_files, message=str(error),
+                      evidence_digest=bundle.evidence_digest, error_code=error.code,
+                      input_tokens_estimate=bundle.input_tokens_estimate)
     except Exception:
-        return report("provider_error", "", evidence_count=len(evidence),
-                      stale_files=result.stale_files, message="LLM provider failed",
-                      evidence_digest=digest, error_code="provider_error",
-                      input_tokens_estimate=input_tokens)
+        return report("provider_error", "", evidence_count=len(bundle.evidence),
+                      stale_files=bundle.stale_files, message="LLM provider failed",
+                      evidence_digest=bundle.evidence_digest, error_code="provider_error",
+                      input_tokens_estimate=bundle.input_tokens_estimate)
 
-    verdict, rendered, used = _parse_and_validate_answer(raw, citations)
+    verdict, rendered, used = _parse_and_validate_answer(raw, bundle.citations)
     if verdict == "model_abstained":
-        return report("insufficient_evidence", rendered, evidence_count=len(evidence),
-                      stale_files=result.stale_files,
+        return report("insufficient_evidence", rendered, evidence_count=len(bundle.evidence),
+                      stale_files=bundle.stale_files,
                       message="Model reported insufficient evidence in the retrieved code",
-                      evidence_digest=digest, abstention_reason="model_abstained",
-                      input_tokens_estimate=input_tokens)
+                      evidence_digest=bundle.evidence_digest, abstention_reason="model_abstained",
+                      input_tokens_estimate=bundle.input_tokens_estimate)
     if verdict == "invalid_citations":
-        return report("insufficient_evidence", _INSUFFICIENT, evidence_count=len(evidence),
-                      stale_files=result.stale_files,
+        return report("insufficient_evidence", _INSUFFICIENT, evidence_count=len(bundle.evidence),
+                      stale_files=bundle.stale_files,
                       message="Provider answer lacked verifiable citations",
-                      evidence_digest=digest, abstention_reason="invalid_citations",
-                      input_tokens_estimate=input_tokens)
+                      evidence_digest=bundle.evidence_digest, abstention_reason="invalid_citations",
+                      input_tokens_estimate=bundle.input_tokens_estimate)
     if max_output_chars is not None and len(rendered) > max_output_chars:
-        return report("provider_error", "", evidence_count=len(evidence),
-                      stale_files=result.stale_files,
+        return report("provider_error", "", evidence_count=len(bundle.evidence),
+                      stale_files=bundle.stale_files,
                       message="Provider answer exceeded the configured output limit",
-                      evidence_digest=digest, error_code="invalid_response",
-                      input_tokens_estimate=input_tokens)
-    return report("answered", rendered, citations=used, evidence_count=len(evidence),
-                  stale_files=result.stale_files, evidence_digest=digest,
-                  input_tokens_estimate=input_tokens)
+                      evidence_digest=bundle.evidence_digest, error_code="invalid_response",
+                      input_tokens_estimate=bundle.input_tokens_estimate)
+    return report("answered", rendered, citations=used, evidence_count=len(bundle.evidence),
+                  stale_files=bundle.stale_files, evidence_digest=bundle.evidence_digest,
+                  input_tokens_estimate=bundle.input_tokens_estimate)

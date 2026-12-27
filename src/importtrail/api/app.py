@@ -18,7 +18,8 @@ from importtrail.api.graph_view import graph_payload
 from importtrail.api.ml import create_ml_router
 from importtrail.api.schemas import (AnalyzeRequest, AnalyzeResponse, GitHubImportRequest,
                                      GitHubRefreshRequest, ImpactRequest,
-                                     ImpactResponse, LexicalChatRequest,
+                                     ImpactResponse, LexicalChatPreviewRequest,
+                                     LexicalChatRequest,
                                      LexicalRepositoryRequest,
                                      LexicalSearchRequest, RAGChatRequest,
                                      RAGRepositoryRequest, RAGSearchRequest)
@@ -32,10 +33,11 @@ from importtrail.rag.hosted_chat import (ChatQuotaError, HostedChatGuard, chat_l
                                          client_ip_key, public_chat_config,
                                          validate_hosted_chat_choice)
 from importtrail.rag.llm import ollama_available
-from importtrail.rag.qa import ConversationTurn
+from importtrail.rag.qa import ConsentMismatchError, ConversationTurn
 from importtrail.rag.service import (answer_codebase, answer_codebase_lexical,
                                       chat_provider, embedding_model,
                                       index_status, lexical_index_status,
+                                      preview_codebase_lexical,
                                       provider_details, provider_status,
                                       search_codebase)
 from importtrail.scanner import scan_repository
@@ -335,9 +337,59 @@ async def lexical_chat_config() -> dict[str, object]:
     return await run_in_threadpool(_run)
 
 
+@app.post("/api/lexical/chat/preview")
+async def lexical_chat_preview(
+    request: LexicalChatPreviewRequest, http_request: Request
+) -> dict[str, object]:
+    """Preview exact redacted GraphRAG/lexical evidence before remote consent (zero LLM calls/quota)."""
+    try:
+        def _run() -> dict[str, object]:
+            hosted = _hosted()
+            limits = chat_limits(hosted=hosted)
+            if len(request.question) > limits.max_question_chars:
+                raise HTTPException(
+                    status_code=422,
+                    detail=f"Question must be at most {limits.max_question_chars} characters.",
+                )
+            if len(request.history) > limits.max_history_turns:
+                raise HTTPException(
+                    status_code=422,
+                    detail=f"Conversation history supports at most {limits.max_history_turns} turns.",
+                )
+            with _hold_root(request.path, http_request) as root:
+                status = lexical_index_status(root)
+                if not status["indexed"]:
+                    raise HTTPException(
+                        status_code=409,
+                        detail="Keyword index missing or empty; index this repository first.",
+                    )
+                history = tuple(ConversationTurn(turn.role, turn.content)
+                                for turn in request.history)
+                repo_scope = request.path if request.path.startswith("gh:") else str(root)
+                preview = preview_codebase_lexical(
+                    root,
+                    request.question,
+                    retrieval="lexical_graph" if request.graph else "lexical",
+                    direction=request.direction,
+                    hint_chunk_ids=tuple(request.hint_chunk_ids),
+                    history=history,
+                    provider=request.provider,
+                    model=request.model,
+                    limit=request.limit,
+                    max_context_chars=limits.max_context_chars,
+                    repo_scope=repo_scope,
+                )
+                return preview.to_dict()
+        return await run_in_threadpool(_run)
+    except HTTPException:
+        raise
+    except (OSError, ValueError, RuntimeError) as error:
+        raise _rag_error(error) from error
+
+
 @app.post("/api/lexical/chat")
 async def lexical_chat(request: LexicalChatRequest, http_request: Request) -> dict[str, object]:
-    """Ask an evidence-grounded question over the lexical FTS5/BM25 index."""
+    """Ask an evidence-grounded question over the SQLite GraphRAG or flat lexical index."""
     try:
         def _run() -> dict[str, object]:
             hosted = _hosted()
@@ -379,6 +431,7 @@ async def lexical_chat(request: LexicalChatRequest, http_request: Request) -> di
                 )
                 history = tuple(ConversationTurn(turn.role, turn.content)
                                 for turn in request.history)
+                repo_scope = request.path if request.path.startswith("gh:") else str(root)
 
                 with _chat_guard.concurrency_slot(limits.max_concurrent):
                     def _consume_quota() -> None:
@@ -391,15 +444,24 @@ async def lexical_chat(request: LexicalChatRequest, http_request: Request) -> di
                         root,
                         request.question,
                         llm,
+                        retrieval="lexical_graph" if request.graph else "lexical",
+                        direction=request.direction,
+                        hint_chunk_ids=tuple(request.hint_chunk_ids),
                         history=history,
                         consent_remote_source=request.consent_remote_source,
                         limit=request.limit,
                         max_context_chars=limits.max_context_chars,
                         max_output_chars=limits.max_output_chars,
                         before_generate=_consume_quota,
+                        repo_scope=repo_scope,
+                        expected_snapshot_id=request.expected_snapshot_id,
+                        expected_evidence_digest=request.expected_evidence_digest,
+                        expected_consent_digest=request.expected_consent_digest,
                     )
                     return report.to_dict()
         return await run_in_threadpool(_run)
+    except ConsentMismatchError as error:
+        raise HTTPException(status_code=409, detail=str(error)) from error
     except ChatQuotaError as error:
         raise HTTPException(status_code=error.status_code, detail=str(error)) from error
     except HTTPException:

@@ -52,7 +52,10 @@ LLMErrorCode = Literal[
     "invalid_response",
     "provider_error",
 ]
-_TRANSIENT_HTTP_STATUSES = frozenset({429, 502, 503, 504})
+# Retry ONLY definitive pre-execution HTTP 429 rejections.
+# 502/503/504 are ambiguous on non-idempotent paid POST generation endpoints:
+# the upstream provider may already have executed and billed the request.
+_TRANSIENT_HTTP_STATUSES = frozenset({429})
 _MAX_RETRY_AFTER_SECONDS = 5.0
 
 
@@ -100,9 +103,9 @@ def _classify_http_error(error: HTTPError) -> LLMProviderError:
         )
     if status in (502, 503, 504):
         return LLMProviderError(
-            f"LLM provider temporarily unavailable (HTTP {status})",
+            f"LLM provider temporarily unavailable (HTTP {status}); not retried automatically because execution status is uncertain",
             code="provider_unavailable",
-            retryable=True,
+            retryable=False,
             retry_after=retry_after,
             status_code=status,
         )
@@ -136,11 +139,12 @@ class JSONTransport(Protocol):
 
 
 class UrllibTransport:
-    """Standard-library JSON POST transport with bounded responses and safe transient retries.
+    """Standard-library JSON POST transport with bounded responses and safe 429 retries.
 
-    Retries ONLY definitive pre-execution transient HTTP statuses (429, 502, 503, 504)
-    within the caller's remaining wall-clock timeout budget. Never retries socket
-    timeouts or ambiguous dropped connections, avoiding duplicate requests/billing.
+    Retries ONLY definitive pre-execution HTTP 429 rate-limit rejections within
+    the caller's remaining wall-clock timeout budget. Never retries 502/503/504,
+    socket timeouts, or ambiguous dropped connections, avoiding duplicate
+    generation and billing when upstream execution status is uncertain.
     """
 
     def __init__(self, *, max_retries: int = 1, sleeper: Any = time.sleep) -> None:

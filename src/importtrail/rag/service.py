@@ -15,7 +15,8 @@ from importtrail.rag.indexing import (IndexReport, _lexical_metadata, _metadata,
                                         open_lexical_index, open_repository_index)
 from importtrail.rag.llm import (GeminiProvider, LLMProvider, OllamaProvider,
                                  OpenAICompatibleProvider, ollama_available)
-from importtrail.rag.qa import AnswerReport, ConversationTurn, ask_codebase
+from importtrail.rag.qa import (AnswerReport, ConversationTurn, EvidencePreview,
+                                 ask_codebase, preview_codebase_evidence)
 from importtrail.rag.retrieval import RetrievalReport, retrieve
 from importtrail.rag.storage import SQLiteIndex, default_index_path
 
@@ -209,17 +210,53 @@ def search_codebase_lexical(root: Path | str, query: str, *,
         return retrieve(index, query, mode="lexical", provider=None, limit=limit)
 
 
+def preview_codebase_lexical(root: Path | str, question: str, *,
+                             retrieval: Literal["lexical", "lexical_graph"] = "lexical_graph",
+                             direction: TraversalDirection | None = None,
+                             max_hops: int = 2,
+                             hint_chunk_ids: Iterable[str] = (),
+                             history: tuple[ConversationTurn, ...] = (),
+                             provider: str | None = None,
+                             model: str | None = None,
+                             limit: int = 6,
+                             max_context_chars: int = 8_000,
+                             max_input_tokens: int | None = None,
+                             repo_scope: str | None = None,
+                             exclude: Iterable[str] = (),
+                             database_path: Path | str | None = None) -> EvidencePreview:
+    """Preview the exact redacted lexical/GraphRAG evidence without calling any LLM."""
+    with open_lexical_index(root, exclude=exclude, database_path=database_path) as index:
+        return preview_codebase_evidence(
+            index, question, None,
+            retrieval=retrieval,
+            direction=direction,
+            max_hops=max_hops,
+            hint_chunk_ids=hint_chunk_ids,
+            history=history,
+            provider=provider,
+            model=model,
+            limit=limit,
+            max_context_chars=max_context_chars,
+            max_input_tokens=max_input_tokens,
+            repo_scope=repo_scope,
+        )
+
+
 def answer_codebase_lexical(root: Path | str, question: str, llm: LLMProvider, *,
                             retrieval: Literal["lexical", "lexical_graph"] = "lexical",
                             direction: TraversalDirection | None = None,
                             max_hops: int = 2,
-                            hint_chunk_ids: tuple[str, ...] = (),
+                            hint_chunk_ids: Iterable[str] = (),
                             history: tuple[ConversationTurn, ...] = (),
                             consent_remote_source: bool = False,
                             limit: int = 6, max_context_chars: int = 8_000,
                             max_input_tokens: int | None = None,
                             max_output_chars: int | None = 4_000,
                             before_generate: Callable[[], None] | None = None,
+                            repo_scope: str | None = None,
+                            expected_snapshot_id: str | None = None,
+                            expected_evidence_digest: str | None = None,
+                            expected_consent_digest: str | None = None,
                             exclude: Iterable[str] = (),
                             database_path: Path | str | None = None) -> AnswerReport:
     """Ask over lexical FTS5/BM25 or GraphRAG evidence without any embedding model."""
@@ -237,6 +274,10 @@ def answer_codebase_lexical(root: Path | str, question: str, llm: LLMProvider, *
             max_input_tokens=max_input_tokens,
             max_output_chars=max_output_chars,
             before_generate=before_generate,
+            repo_scope=repo_scope,
+            expected_snapshot_id=expected_snapshot_id,
+            expected_evidence_digest=expected_evidence_digest,
+            expected_consent_digest=expected_consent_digest,
         )
 
 
