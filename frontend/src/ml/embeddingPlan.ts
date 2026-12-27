@@ -255,10 +255,15 @@ export function chunkInput(chunk: MLChunk, options?: ChunkInputOptions): string 
   }
 
   const calls = (chunk.embed_meta?.calls ?? []).filter(Boolean).slice(0, MAX_SYMBOLS);
-  if (calls.length) headerLines.push(`calls: ${calls.join(', ')}`);
-
   const imports = (chunk.embed_meta?.imports ?? []).filter(Boolean).slice(0, MAX_SYMBOLS);
-  if (imports.length) headerLines.push(`imports: ${imports.join(', ')}`);
+  // Avoid repeating call/import symbol lists that already appear in the body text;
+  // only surface symbols missing from the trimmed body or on empty-body chunks so
+  // the 250-token budget stays focused on prose docs and actual implementation logic.
+  const bodyTokenSet = new Set((chunk.text.slice(0, 1200).match(/[A-Za-z_$][A-Za-z0-9_$]*/g) ?? []));
+  const novelCalls = calls.filter((name) => !bodyTokenSet.has(name.split('.').pop() ?? name));
+  const novelImports = imports.filter((name) => !bodyTokenSet.has(name));
+  if (novelCalls.length) headerLines.push(`calls: ${novelCalls.join(', ')}`);
+  if (novelImports.length) headerLines.push(`imports: ${novelImports.join(', ')}`);
 
   const headerTokens = counter(headerLines.join('\n'));
   const bodyBudget = Math.max(0, maxTokens - headerTokens - 4);

@@ -22,6 +22,7 @@ import { InfoTooltip } from '../InfoTooltip';
 import { SearchSkeleton } from '../Skeletons';
 import type {
   GitHubSnapshot,
+  GraphRankContext,
   LexicalStatus,
   MLAnomalyResult,
   MLChunk,
@@ -37,7 +38,12 @@ import {
   BrowserSemanticEngine,
   browserSemanticSupported,
 } from '../../ml/browserSemantic';
-import { rankHybridResults, type HybridHit, type HybridSearchOutcome } from '../../ml/hybridRank';
+import {
+  mergeGraphContexts,
+  rankHybridResults,
+  type HybridHit,
+  type HybridSearchOutcome,
+} from '../../ml/hybridRank';
 
 type View = 'search' | 'similar' | 'clusters' | 'anomalies';
 interface Props {
@@ -106,6 +112,7 @@ export function MLDashboard({
   const [browserTruncated, setBrowserTruncated] = useState(false);
   const [browserError, setBrowserError] = useState<string | null>(null);
   const engineRef = useRef<BrowserSemanticEngine | null>(null);
+  const graphSummaryRef = useRef<GraphRankContext | null>(null);
   const statusVersion = useRef(0);
   const lexVersion = useRef(0);
   const browserOpVersion = useRef(0);
@@ -120,6 +127,7 @@ export function MLDashboard({
     setBrowserDirsCovered(0);
     setBrowserDirsTotal(0);
     setBrowserTruncated(false);
+    graphSummaryRef.current = null;
     setBrowserError(null);
     setBrowserProgress(null);
     setBrowserFile('');
@@ -283,6 +291,7 @@ export function MLDashboard({
       setBrowserProgress(0);
       const chunkPayload = await mlLexicalChunks(root, MAX_BROWSER_CHUNKS);
       if (opVersion !== browserOpVersion.current) return;
+      graphSummaryRef.current = chunkPayload.graph_summary ?? null;
       setBrowserTruncated(chunkPayload.truncated);
       setBrowserTotalAvailable(chunkPayload.total_available);
       setBrowserDirsCovered(chunkPayload.directories_covered ?? 0);
@@ -424,7 +433,8 @@ export function MLDashboard({
           ]);
           if (sReqId !== searchRequestId.current) return;
           setSearch(semResult);
-          setHybridOutcome(rankHybridResults(trimmed, semResult.hits, lexResult?.hits ?? [], 10));
+          const mergedGraph = mergeGraphContexts(graphSummaryRef.current, lexResult?.graph_context);
+          setHybridOutcome(rankHybridResults(trimmed, semResult.hits, lexResult?.hits ?? [], 10, mergedGraph));
         }
       } else if (action === 'similar') {
         const nextSimilar = useLocalPythonML

@@ -30,8 +30,8 @@ const baseChunk = {
   ].join('\n'),
   embed_meta: {
     doc: 'Returns final payable amount in smallest currency unit.',
-    calls: ['applyPromo'],
-    imports: ['Item', 'shippingFee'],
+    calls: ['applyPromo', 'externalTaxCalc'],
+    imports: ['Item', 'currencyTable'],
   },
 };
 
@@ -46,8 +46,9 @@ describe('embedding input-v2 and scheduling', () => {
     // Signature line must not be duplicated verbatim as the first body line.
     expect(out.split('export function calculateTotal(').length - 1).toBe(1);
     expect(out).toContain('doc: Computes final order total with tax and shipping. | Returns final payable amount in smallest currency unit.');
-    expect(out).toContain('calls: applyPromo');
-    expect(out).toContain('imports: Item, shippingFee');
+    // Only symbols absent from the body head (first 1,200 chars) are added.
+    expect(out).toContain('calls: applyPromo, externalTaxCalc');
+    expect(out).toContain('imports: currencyTable');
     // Original display text and line metadata must never be mutated.
     expect(baseChunk.text).toBe(origText);
     expect(baseChunk.start_line).toBe(10);

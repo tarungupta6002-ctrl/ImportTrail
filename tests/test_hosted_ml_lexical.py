@@ -208,4 +208,16 @@ def test_lexical_dashboard_chunks_attaches_verified_embed_meta(
     assert by_name["total"]["text"] == orig_total.text
     assert by_name["total"]["start_line"] == orig_total.start_line
     assert by_name["total"]["end_line"] == orig_total.end_line
+    # Phase 3.2d: graph_summary exposes verified v3 links & call graph for hybrid ranking.
+    gs = payload["graph_summary"]
+    assert gs["dtsByImpl"]["math.js"] == ["math.d.ts"]
+    total_id = by_name["total"]["id"]
+    sum_id = by_name["sumValues"]["id"]
+    assert sum_id in gs["calleesByChunk"][total_id]
+    assert total_id in gs["callersByChunk"][sum_id]
+
+    from importtrail.ml.dashboard import lexical_dashboard_search
+    sr = lexical_dashboard_search(repo, "total sumValues", limit=5)
+    assert "graph_context" in sr
+    assert sum_id in sr["graph_context"]["calleesByChunk"][total_id]
 

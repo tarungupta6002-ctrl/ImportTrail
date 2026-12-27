@@ -650,4 +650,141 @@ describe('hybridRank', () => {
     const lines = findMatchingLines(betweenChunk, 'Determine if a date falls between bounds');
     expect(lines).toEqual([1]);
   });
+
+  it('uses verified v3 graph relationships with intent preservation and hub damping', () => {
+    const caller = {
+      id: 'caller:1',
+      path: 'src/api/orders.ts',
+      kind: 'function' as const,
+      name: 'handleOrder',
+      start_line: 1,
+      end_line: 10,
+      text: 'export function handleOrder(cart: Cart) { return computeInvoice(cart); }',
+    };
+    const callee = {
+      id: 'callee:1',
+      path: 'src/lib/invoice.ts',
+      kind: 'function' as const,
+      name: 'computeInvoice',
+      start_line: 1,
+      end_line: 12,
+      text: 'export function computeInvoice(cart: Cart) { return cart.items.length * 10; }',
+    };
+    const graph = {
+      callersByChunk: { 'callee:1': ['caller:1'] },
+      calleesByChunk: { 'caller:1': ['callee:1'] },
+      testsByImpl: { 'src/lib/invoice.ts': ['src/lib/invoice.test.ts'] },
+      dtsByImpl: { 'src/lib/invoice.ts': ['src/lib/invoice.d.ts'] },
+      barrelsByTarget: { 'src/lib/invoice.ts': ['src/lib/index.ts'] },
+      chunkInDegree: { 'callee:1': 1 },
+      fileInDegree: { 'src/lib/invoice.ts': 1 },
+    };
+
+    // How-it-works intent promotes verified callee ahead of caller.
+    const howOutcome = rankHybridResults(
+      'How is the invoice computed from cart items?',
+      [
+        { chunk: caller, score: 0.44, graph_context: { imports: [], dependents: [] } },
+        { chunk: callee, score: 0.40, graph_context: { imports: [], dependents: [] } },
+      ],
+      [
+        { chunk: callee, rank: 1, score: 0.02, lexical_rank: 1, lexical_score: 22, semantic_rank: null, semantic_score: null, confidence: 'strong' },
+        { chunk: caller, rank: 2, score: 0.019, lexical_rank: 2, lexical_score: 18, semantic_rank: null, semantic_score: null, confidence: 'moderate' },
+      ],
+      10,
+      graph,
+    );
+    expect(howOutcome.hits[0].chunk.id).toBe('callee:1');
+
+    // Usage intent ("who calls...") preserves and boosts the verified caller.
+    const usageOutcome = rankHybridResults(
+      'Who calls computeInvoice?',
+      [
+        { chunk: caller, score: 0.45, graph_context: { imports: [], dependents: [] } },
+        { chunk: callee, score: 0.42, graph_context: { imports: [], dependents: [] } },
+      ],
+      [],
+      10,
+      graph,
+    );
+    expect(usageOutcome.hits[0].chunk.id).toBe('caller:1');
+    expect(usageOutcome.hits[0].reasons.some((r) => r.includes('Verified caller'))).toBe(true);
+
+    // High in-degree hub should NOT be falsely promoted ahead of a caller with stronger relevance.
+    const hubGraph = { ...graph, chunkInDegree: { 'callee:1': 25 } };
+    const hubOutcome = rankHybridResults(
+      'How does handleOrder process an order?',
+      [
+        { chunk: caller, score: 0.56, graph_context: { imports: [], dependents: [] } },
+        { chunk: { ...callee, name: 'format' }, score: 0.36, graph_context: { imports: [], dependents: [] } },
+      ],
+      [],
+      10,
+      hubGraph,
+    );
+    expect(hubOutcome.hits[0].chunk.id).toBe('caller:1');
+
+    // Test-to-implementation bridging promotes runtime impl when test is not requested.
+    const testChunk = {
+      id: 'test:1',
+      path: 'src/lib/invoice.test.ts',
+      kind: 'function' as const,
+      name: 'invoiceTest',
+      start_line: 1,
+      end_line: 5,
+      text: 'it("computes invoice", () => expect(computeInvoice(cart)).toBe(10));',
+    };
+    const bridged = rankHybridResults(
+      'Where is the invoice calculation implemented?',
+      [
+        { chunk: testChunk, score: 0.50, graph_context: { imports: [], dependents: [] } },
+        { chunk: callee, score: 0.42, graph_context: { imports: [], dependents: [] } },
+      ],
+      [],
+      10,
+      graph,
+    );
+    expect(bridged.hits[0].chunk.path).toBe('src/lib/invoice.ts');
+  });
+
+  it('abstains from Best Match on keyword-only hybrid misses and near-tied rank #2/#2 hits', () => {
+    const a = {
+      id: 'a:1', path: 'src/alpha.ts', kind: 'function' as const, name: 'alphaHandler',
+      start_line: 1, end_line: 5, text: 'export function alphaHandler(x: number) { return x + 1; }',
+    };
+    const b = {
+      id: 'b:1', path: 'src/beta.ts', kind: 'function' as const, name: 'betaHandler',
+      start_line: 1, end_line: 5, text: 'export function betaHandler(x: number) { return x + 2; }',
+    };
+    const c = {
+      id: 'c:1', path: 'src/gamma.ts', kind: 'function' as const, name: 'gammaHandler',
+      start_line: 1, end_line: 5, text: 'export function gammaHandler(x: number) { return x + 3; }',
+    };
+    // Keyword-only hit absent from semantic top-20 with modest margin should abstain.
+    const kwOnly = rankHybridResults(
+      'How does handler transform input value?',
+      [{ chunk: b, score: 0.35, graph_context: { imports: [], dependents: [] } }],
+      [
+        { chunk: a, rank: 1, score: 0.02, lexical_rank: 1, lexical_score: 16, semantic_rank: null, semantic_score: null, confidence: 'strong' },
+        { chunk: b, rank: 2, score: 0.019, lexical_rank: 2, lexical_score: 14, semantic_rank: null, semantic_score: null, confidence: 'moderate' },
+      ],
+    );
+    expect(kwOnly.bestMatch).toBeNull();
+
+    // Near-tied #2/#2 consensus without a #1 vote or 8% lead should abstain.
+    const tied = rankHybridResults(
+      'handler transform value',
+      [
+        { chunk: b, score: 0.43, graph_context: { imports: [], dependents: [] } },
+        { chunk: a, score: 0.42, graph_context: { imports: [], dependents: [] } },
+        { chunk: c, score: 0.41, graph_context: { imports: [], dependents: [] } },
+      ],
+      [
+        { chunk: c, rank: 1, score: 0.02, lexical_rank: 1, lexical_score: 20, semantic_rank: null, semantic_score: null, confidence: 'strong' },
+        { chunk: a, rank: 2, score: 0.019, lexical_rank: 2, lexical_score: 19, semantic_rank: null, semantic_score: null, confidence: 'strong' },
+        { chunk: b, rank: 3, score: 0.018, lexical_rank: 3, lexical_score: 18, semantic_rank: null, semantic_score: null, confidence: 'moderate' },
+      ],
+    );
+    expect(tied.bestMatch).toBeNull();
+  });
 });

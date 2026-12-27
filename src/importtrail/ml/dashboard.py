@@ -180,6 +180,72 @@ def lexical_dashboard_index(root: Path) -> dict[str, object]:
     return {**report.to_dict(), **lexical_index_status(root)}
 
 
+def _graph_summary_from_index(
+    index: object,
+    valid: set[str],
+    *,
+    restrict_chunk_ids: set[str] | None = None,
+    max_fanout: int = 12,
+) -> dict[str, object]:
+    """Build a bounded, cycle-safe JSON summary of SQLite v3 graph relationships."""
+    from importtrail.rag.storage import SQLiteIndex
+
+    assert isinstance(index, SQLiteIndex)
+    callers_by_chunk: dict[str, list[str]] = defaultdict(list)
+    callees_by_chunk: dict[str, list[str]] = defaultdict(list)
+    chunk_in_degree: dict[str, int] = defaultdict(int)
+    file_in_degree: dict[str, int] = defaultdict(int)
+
+    for row in index.list_all_chunk_calls():
+        caller = str(row["caller_chunk_id"])
+        callee = str(row["callee_chunk_id"])
+        chunk_in_degree[callee] += 1
+        if restrict_chunk_ids is not None and caller not in restrict_chunk_ids and callee not in restrict_chunk_ids:
+            continue
+        if len(callees_by_chunk[caller]) < max_fanout and callee not in callees_by_chunk[caller]:
+            callees_by_chunk[caller].append(callee)
+        if len(callers_by_chunk[callee]) < max_fanout and caller not in callers_by_chunk[callee]:
+            callers_by_chunk[callee].append(caller)
+
+    tests_by_impl: dict[str, list[str]] = defaultdict(list)
+    dts_by_impl: dict[str, list[str]] = defaultdict(list)
+    barrels_by_target: dict[str, list[str]] = defaultdict(list)
+    for row in index.list_all_file_links():
+        src = str(row["source_path"])
+        tgt = str(row["target_path"])
+        if src not in valid or tgt not in valid:
+            continue
+        kind = str(row["kind"])
+        if kind == "test_of":
+            if len(tests_by_impl[tgt]) < max_fanout and src not in tests_by_impl[tgt]:
+                tests_by_impl[tgt].append(src)
+        elif kind == "dts_doc_of":
+            if len(dts_by_impl[tgt]) < max_fanout and src not in dts_by_impl[tgt]:
+                dts_by_impl[tgt].append(src)
+        elif kind == "reexport_of":
+            if len(barrels_by_target[tgt]) < max_fanout and src not in barrels_by_target[tgt]:
+                barrels_by_target[tgt].append(src)
+
+    for src, recs in index.list_all_imports().items():
+        if src not in valid:
+            continue
+        seen_targets: set[str] = set()
+        for rec in recs:
+            if rec.resolution == "local" and rec.target and rec.target in valid and rec.target not in seen_targets:
+                seen_targets.add(rec.target)
+                file_in_degree[rec.target] += 1
+
+    return {
+        "callersByChunk": dict(callers_by_chunk),
+        "calleesByChunk": dict(callees_by_chunk),
+        "testsByImpl": dict(tests_by_impl),
+        "dtsByImpl": dict(dts_by_impl),
+        "barrelsByTarget": dict(barrels_by_target),
+        "fileInDegree": dict(file_in_degree),
+        "chunkInDegree": dict(chunk_in_degree),
+    }
+
+
 def lexical_dashboard_search(root: Path, query: str, limit: int = 10) -> dict[str, object]:
     """Run bounded FTS5/BM25 keyword search over the lexical index."""
     if limit < 1 or limit > 30:
@@ -191,10 +257,19 @@ def lexical_dashboard_search(root: Path, query: str, limit: int = 10) -> dict[st
         with index.snapshot():
             if index.count_chunks() > max_chunks:
                 raise MLLimitError(f"Lexical index exceeds {max_chunks} chunks")
-        return retrieve(
+        report = retrieve(
             index, query, mode="lexical", provider=None, limit=limit,
             filter_stop_words=True, require_coverage=False,
-        ).to_dict()
+        )
+        payload = report.to_dict()
+        hit_ids = {hit.chunk.id for hit in report.hits}
+        if hit_ids:
+            with index.snapshot():
+                valid = {f.path for f in index.list_files()}
+                payload["graph_context"] = _graph_summary_from_index(
+                    index, valid, restrict_chunk_ids=hit_ids
+                )
+        return payload
 
 
 def _require_index(root: Path, provider: EmbeddingProvider) -> None:
@@ -538,6 +613,8 @@ def lexical_dashboard_chunks(root: Path, limit: int = MAX_BROWSER_CHUNKS) -> dic
     total_dirs = len({c.path.split("/")[0] for c in chunks})
     covered_dirs = len({str(c["path"]).split("/")[0] for c in selected})
     truncated = count_truncated or len(selected) < total_available
+    with open_lexical_index(root) as index, index.snapshot():
+        graph_summary = _graph_summary_from_index(index, valid_paths)
     return {
         "chunks": selected,
         "stale_files": list(stale),
@@ -547,6 +624,7 @@ def lexical_dashboard_chunks(root: Path, limit: int = MAX_BROWSER_CHUNKS) -> dic
         "coverage_ratio": round(len(selected) / max(1, total_available), 4),
         "directories_covered": covered_dirs,
         "directories_total": total_dirs,
+        "graph_summary": graph_summary,
     }
 
 

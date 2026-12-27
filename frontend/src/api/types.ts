@@ -186,6 +186,16 @@ export interface MLClusterResult {
   coverage?: CoverageMeta;
 }
 
+export interface GraphRankContext {
+  callersByChunk?: Record<string, string[]>;
+  calleesByChunk?: Record<string, string[]>;
+  testsByImpl?: Record<string, string[]>;
+  dtsByImpl?: Record<string, string[]>;
+  barrelsByTarget?: Record<string, string[]>;
+  fileInDegree?: Record<string, number>;
+  chunkInDegree?: Record<string, number>;
+}
+
 export interface LexicalChunksResult {
   chunks: MLChunk[];
   stale_files: string[];
@@ -195,6 +205,7 @@ export interface LexicalChunksResult {
   coverage_ratio?: number;
   directories_covered?: number;
   directories_total?: number;
+  graph_summary?: GraphRankContext;
 }
 
 export interface MLAnomalyItem {
@@ -330,6 +341,7 @@ export interface LexicalSearchResponse {
   stale_files: string[];
   configuration_stale: boolean;
   missing_embeddings: number;
+  graph_context?: GraphRankContext;
 }
 
 export interface ChatConfigProvider {

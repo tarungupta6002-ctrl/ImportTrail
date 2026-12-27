@@ -1,5 +1,55 @@
 /** Client-side hybrid RRF ranker combining browser semantic and backend FTS5 hits. */
-import type { LexicalHit, MatchConfidence, MLChunk, MLSearchResult } from '../api/types';
+import type { GraphRankContext, LexicalHit, MatchConfidence, MLChunk, MLSearchResult } from '../api/types';
+
+export type { GraphRankContext };
+
+const MAX_GRAPH_BOOST = 0.030;
+const MAX_GRAPH_FANOUT = 5;
+
+function mergeListMaps(a?: Record<string, string[]>, b?: Record<string, string[]>): Record<string, string[]> {
+  if (!a && !b) return {};
+  const out: Record<string, string[]> = {};
+  for (const src of [a, b]) {
+    if (!src) continue;
+    for (const [key, vals] of Object.entries(src)) {
+      const existing = out[key] ?? (out[key] = []);
+      for (const v of vals) {
+        if (!existing.includes(v)) existing.push(v);
+      }
+    }
+  }
+  return out;
+}
+
+/** Combine full-index graph summary with per-query graph context safely. */
+export function mergeGraphContexts(a?: GraphRankContext | null, b?: GraphRankContext | null): GraphRankContext | undefined {
+  if (!a && !b) return undefined;
+  return {
+    callersByChunk: mergeListMaps(a?.callersByChunk, b?.callersByChunk),
+    calleesByChunk: mergeListMaps(a?.calleesByChunk, b?.calleesByChunk),
+    testsByImpl: mergeListMaps(a?.testsByImpl, b?.testsByImpl),
+    dtsByImpl: mergeListMaps(a?.dtsByImpl, b?.dtsByImpl),
+    barrelsByTarget: mergeListMaps(a?.barrelsByTarget, b?.barrelsByTarget),
+    fileInDegree: { ...(a?.fileInDegree ?? {}), ...(b?.fileInDegree ?? {}) },
+    chunkInDegree: { ...(a?.chunkInDegree ?? {}), ...(b?.chunkInDegree ?? {}) },
+  };
+}
+
+function hubDamp(degree: number): number {
+  return 1 / Math.log2(2 + Math.max(0, degree));
+}
+
+function invertListMap(map?: Record<string, string[]>): Record<string, string[]> {
+  const rev: Record<string, string[]> = {};
+  if (!map) return rev;
+  for (const [target, sources] of Object.entries(map)) {
+    for (const src of sources) {
+      const bucket = rev[src] ?? (rev[src] = []);
+      if (!bucket.includes(target)) bucket.push(target);
+    }
+  }
+  return rev;
+}
 
 export interface HybridHit {
   chunk: MLChunk;
@@ -397,22 +447,38 @@ function roleMultiplier(query: string, path: string, rawWords: Set<string>, text
 /**
  * When the user asks how something works (not where a function is used/called),
  * promote a relevant callee implementation directly ahead of a caller that invokes it.
+ * Prefers verified SQLite v3 ``chunk_calls`` edges with hub damping when available.
  */
-function promoteCalleesOverCallers(list: RankedMeta[], usageIntent: boolean): RankedMeta[] {
+function promoteCalleesOverCallers(
+  list: RankedMeta[],
+  usageIntent: boolean,
+  graphContext?: GraphRankContext,
+): RankedMeta[] {
   if (usageIntent || list.length < 2) return list;
+  const calleesMap = graphContext?.calleesByChunk;
+  const hasVerifiedCalls = Boolean(calleesMap && Object.keys(calleesMap).length > 0);
+  const chunkInDeg = graphContext?.chunkInDegree ?? {};
   const order = [...list];
   const moved = new Set<string>();
   for (let i = 0; i < Math.min(order.length, 6); i += 1) {
     const caller = order[i];
     const callerNameLow = (caller.chunk.name ?? '').toLowerCase();
     const callerIsGenericRoute = isRouteFile(caller.chunk.path) && GENERIC_HANDLER_NAMES.has(callerNameLow);
+    const callerCalleeList = hasVerifiedCalls ? calleesMap?.[caller.chunk.id] : undefined;
+    const verifiedCallees = callerCalleeList ? new Set(callerCalleeList) : null;
     let bestIdx = -1;
     let bestKey = -1;
     for (let j = i + 1; j < Math.min(order.length, 20); j += 1) {
       const callee = order[j];
       if (moved.has(callee.chunk.id)) continue;
       if (callee.chunk.id === caller.chunk.id || isParentClassOf(caller.chunk, callee.chunk)) continue;
-      if (!chunkInvokesSymbol(caller.chunk.text, callee.chunk.name)) continue;
+      const callsVerified = verifiedCallees ? verifiedCallees.has(callee.chunk.id) : false;
+      const callsRegex = !verifiedCallees && chunkInvokesSymbol(caller.chunk.text, callee.chunk.name);
+      if (!callsVerified && !callsRegex) continue;
+      // Avoid letting ubiquitous utility hubs (very high in-degree) hijack real callers.
+      const inDeg = chunkInDeg[callee.chunk.id] ?? 0;
+      const damp = hubDamp(inDeg);
+      if (callsVerified && inDeg >= 10 && callee.nameHits === 0 && !callerIsGenericRoute) continue;
       if (callee.coverage < caller.coverage - 0.15) continue;
       if (callee.score < caller.score * 0.50) continue;
       const semAdvantage = (callee.semanticScore ?? 0) - (caller.semanticScore ?? 0);
@@ -426,6 +492,7 @@ function promoteCalleesOverCallers(list: RankedMeta[], usageIntent: boolean): Ra
         (callee.nameHits > caller.nameHits ? 4 : 0) +
         (callee.lexicalRank === 1 ? 2 : 0) +
         (semAdvantage >= 0.05 ? 2 : 0) +
+        (callsVerified ? 0.5 * damp : 0) +
         callee.coverage * 2 +
         callee.score;
       if (key > bestKey) {
@@ -435,6 +502,9 @@ function promoteCalleesOverCallers(list: RankedMeta[], usageIntent: boolean): Ra
     }
     if (bestIdx > i) {
       const [callee] = order.splice(bestIdx, 1);
+      if (verifiedCallees?.has(callee.chunk.id) && !callee.reasons.some((r) => r.includes('verified call'))) {
+        callee.reasons = [...callee.reasons, 'Linked implementation via verified call graph'];
+      }
       order.splice(i, 0, callee);
       moved.add(callee.chunk.id);
     }
@@ -495,9 +565,12 @@ export function rankHybridResults(
   semanticHits: MLSearchResult['hits'],
   lexicalHits: LexicalHit[],
   limit = 10,
+  graphContext?: GraphRankContext,
 ): HybridSearchOutcome {
   const { groups, labels, exactIdents, rawWords } = buildConceptGroups(query);
   const usageIntent = isUsageIntent(query);
+  const wantsTest = hasTestIntent(query, rawWords);
+  const wantsType = [...rawWords].some((w) => TYPE_INTENT.has(w));
   const mode: HybridSearchOutcome['mode'] =
     semanticHits.length > 0 && lexicalHits.length > 0 ? 'hybrid'
       : semanticHits.length > 0 ? 'semantic'
@@ -658,6 +731,7 @@ export function rankHybridResults(
     // (damped tests/types/scripts never claim Best Match unless explicitly requested).
     let confidence: MatchConfidence = 'weak';
     const roleEligible = roleMult >= 0.85;
+    const isHybridMode = semanticHits.length > 0 && lexicalHits.length > 0;
     const lexFloorMet =
       entry.lexScore === null ||
       entry.lexScore >= 14 ||
@@ -673,18 +747,24 @@ export function rankHybridResults(
       lexFloorMet &&
       entry.semRank !== null && entry.lexRank !== null &&
       entry.semRank <= 3 && entry.lexRank <= 3 &&
+      (entry.semScore === null || entry.semScore >= 0.36) &&
       coverage >= 0.50 &&
       (
         (entry.semRank === 1 && entry.lexRank === 1) ||
         (entry.semScore !== null && entry.semScore >= 0.40) ||
         (entry.lexRank === 1 && lexRelMargin >= 0.12)
       );
+    // In hybrid mode, a keyword-only hit absent from semantic top-20 (or contradicted by weak
+    // semantic rank >= 4 / cosine < 0.35) needs decisive lexical dominance to earn Best Match.
+    const semDisagrees =
+      isHybridMode && (entry.semRank === null || (entry.semRank >= 4 && (entry.semScore ?? 0) < 0.35));
     const strongKeyword =
       roleEligible &&
       entry.lexRank === 1 && entry.lexConfidence === 'strong' &&
       (nameHits >= 1 || exactHits >= 1 || pathHits >= 1) &&
-      coverage >= 0.55 &&
-      (lexRelMargin >= 0.12 || entry.semRank !== null);
+      (semDisagrees
+        ? (lexRelMargin >= 0.22 && coverage >= 0.65 && (nameHits >= 1 || exactHits >= 1))
+        : (coverage >= 0.55 && (lexRelMargin >= 0.12 || entry.semRank !== null)));
     if (strongConsensus || semStrongSingle || strongKeyword) {
       confidence = 'strong';
     } else if (
@@ -738,6 +818,86 @@ export function rankHybridResults(
   }
 
   ranked.sort((a, b) => b.score - a.score || a.chunk.id.localeCompare(b.chunk.id));
+
+  // Bounded, cycle-safe, hub-damped graph-consensus adjustments over retrieved candidates ONLY.
+  // Never double-counts input-v2 embedding metadata (no flat "has call" / "has doc" bonuses).
+  const implByTest = invertListMap(graphContext?.testsByImpl);
+  const implByDts = invertListMap(graphContext?.dtsByImpl);
+  const targetByBarrel = invertListMap(graphContext?.barrelsByTarget);
+  if (graphContext) {
+    const fileInDeg = graphContext.fileInDegree ?? {};
+    const chunkInDeg = graphContext.chunkInDegree ?? {};
+    const boostByPath = new Map<string, { delta: number; reason: string }>();
+    const boostByChunk = new Map<string, { delta: number; reason: string }>();
+    const addPathBoost = (fp: string, delta: number, reason: string) => {
+      const prev = boostByPath.get(fp);
+      const next = Math.min(MAX_GRAPH_BOOST, (prev?.delta ?? 0) + delta);
+      boostByPath.set(fp, { delta: next, reason: prev?.reason ?? reason });
+    };
+    const addChunkBoost = (cid: string, delta: number, reason: string) => {
+      const prev = boostByChunk.get(cid);
+      const next = Math.min(MAX_GRAPH_BOOST, (prev?.delta ?? 0) + delta);
+      boostByChunk.set(cid, { delta: next, reason: prev?.reason ?? reason });
+    };
+
+    const visited = new Set<string>();
+    for (const seed of ranked.slice(0, 6)) {
+      if (visited.has(seed.chunk.path)) continue;
+      visited.add(seed.chunk.path);
+
+      // Test <-> implementation bridging (1-hop, hub-damped).
+      if (!wantsTest) {
+        for (const impl of (implByTest[seed.chunk.path] ?? []).slice(0, MAX_GRAPH_FANOUT)) {
+          addPathBoost(impl, 0.022 * hubDamp(fileInDeg[impl] ?? 0), 'Linked implementation from matching test');
+        }
+      } else {
+        for (const tst of (graphContext.testsByImpl?.[seed.chunk.path] ?? []).slice(0, MAX_GRAPH_FANOUT)) {
+          addPathBoost(tst, 0.022 * hubDamp(fileInDeg[tst] ?? 0), 'Linked test for matching implementation');
+        }
+      }
+
+      // Declaration (.d.ts) -> runtime implementation bridging when not asking for types.
+      if (!wantsType) {
+        for (const impl of (implByDts[seed.chunk.path] ?? []).slice(0, MAX_GRAPH_FANOUT)) {
+          addPathBoost(impl, 0.024 * hubDamp(fileInDeg[impl] ?? 0), 'Runtime implementation linked from declaration');
+        }
+      }
+
+      // Barrel re-export -> target implementation bridging (cycle-safe, 1-hop).
+      if (!usageIntent) {
+        for (const tgt of (targetByBarrel[seed.chunk.path] ?? []).slice(0, MAX_GRAPH_FANOUT)) {
+          if (tgt !== seed.chunk.path) {
+            addPathBoost(tgt, 0.020 * hubDamp(fileInDeg[tgt] ?? 0), 'Target implementation linked via re-export');
+          }
+        }
+      }
+
+      // Verified callee -> caller boost when user explicitly asks for usages/callers.
+      if (usageIntent) {
+        for (const callerId of (graphContext.callersByChunk?.[seed.chunk.id] ?? []).slice(0, MAX_GRAPH_FANOUT)) {
+          addChunkBoost(callerId, 0.024 * hubDamp(chunkInDeg[seed.chunk.id] ?? 0), 'Verified caller of matching symbol');
+        }
+      }
+    }
+
+    if (boostByPath.size > 0 || boostByChunk.size > 0) {
+      for (const hit of ranked) {
+        // Relevance gate: never boost irrelevant candidates with zero query concept overlap.
+        if (hit.coverage <= 0) continue;
+        const pBoost = boostByPath.get(hit.chunk.path);
+        const cBoost = boostByChunk.get(hit.chunk.id);
+        const rawDelta = Math.min(MAX_GRAPH_BOOST, (pBoost?.delta ?? 0) + (cBoost?.delta ?? 0));
+        if (rawDelta > 0) {
+          const applied = rawDelta * (0.4 + 0.6 * hit.coverage) * hit.roleMult;
+          hit.score += applied;
+          const note = cBoost?.reason ?? pBoost?.reason;
+          if (note && !hit.reasons.includes(note)) hit.reasons.push(note);
+        }
+      }
+      ranked.sort((a, b) => b.score - a.score || a.chunk.id.localeCompare(b.chunk.id));
+    }
+  }
+
   // Keep only the highest-ranked slice per (path, name, kind) so split huge functions
   // never crowd out other relevant files.
   const dedupedRaw: RankedMeta[] = [];
@@ -750,26 +910,38 @@ export function rankHybridResults(
     if (dedupedRaw.length >= Math.max(limit, 20)) break;
   }
   const methodPromoted = promoteMethodsOverParentClasses(dedupedRaw, rawWords);
-  const calleePromoted = promoteCalleesOverCallers(methodPromoted, usageIntent);
+  const calleePromoted = promoteCalleesOverCallers(methodPromoted, usageIntent, graphContext);
   const deduped = calleePromoted.slice(0, limit);
   const topMeta = deduped[0] ?? null;
-  // Compare #1 against the first distinct sibling that is neither its parent class nor its caller
-  // so promoting a focused implementation ahead of its own wrapper doesn't falsely fail clearLead.
+  // Compare #1 against the first distinct sibling that is neither its parent class,
+  // caller, test, declaration stub, nor barrel re-export.
+  const topTests = new Set(graphContext?.testsByImpl?.[topMeta?.chunk.path ?? ''] ?? []);
+  const topDts = new Set(graphContext?.dtsByImpl?.[topMeta?.chunk.path ?? ''] ?? []);
+  const topBarrels = new Set(graphContext?.barrelsByTarget?.[topMeta?.chunk.path ?? ''] ?? []);
+  const topCallers = new Set(graphContext?.callersByChunk?.[topMeta?.chunk.id ?? ''] ?? []);
   const comparisonMeta = topMeta
     ? deduped.slice(1).find((cand) =>
         !isParentClassOf(cand.chunk, topMeta.chunk) &&
-        !(
-          !usageIntent &&
-          chunkInvokesSymbol(cand.chunk.text, topMeta.chunk.name)
-        ),
+        !(!wantsTest && topTests.has(cand.chunk.path)) &&
+        !(!wantsType && topDts.has(cand.chunk.path)) &&
+        !(!usageIntent && topBarrels.has(cand.chunk.path)) &&
+        !(!usageIntent && (topCallers.has(cand.chunk.id) || chunkInvokesSymbol(cand.chunk.text, topMeta.chunk.name))),
       ) ?? null
     : null;
-  // Require a meaningful margin over #2 unless top-1 itself has dual-list top-3 consensus.
+  // Require a meaningful margin over #2 unless top-1 itself has decisive dual-list consensus
+  // (at least one #1 vote or an 8% margin — near-tied #2/#2 candidates abstain cleanly).
   const clearLead = !comparisonMeta || topMeta === null || topMeta.score >= comparisonMeta.score * 1.035;
   const consensusLead = Boolean(
     topMeta && topMeta.roleMult >= 0.85 && topMeta.score >= 0.38 &&
+    topMeta.coverage >= 0.50 &&
     topMeta.semanticRank !== null && topMeta.lexicalRank !== null &&
-    topMeta.semanticRank <= 3 && topMeta.lexicalRank <= 3,
+    topMeta.semanticRank <= 3 && topMeta.lexicalRank <= 3 &&
+    (
+      topMeta.semanticRank === 1 ||
+      topMeta.lexicalRank === 1 ||
+      !comparisonMeta ||
+      topMeta.score >= comparisonMeta.score * 1.08
+    ),
   );
   // Do not crown a generic-named handler (e.g. POST/GET) as the definitive Best Match
   // when a higher-ranked keyword hit is a dedicated symbol matching >= 2 query concepts.
