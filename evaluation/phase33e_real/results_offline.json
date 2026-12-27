@@ -1,0 +1,910 @@
+{
+  "evaluation_kind": "real_public_repos_offline_mock",
+  "dataset_version": "phase33e-real-v1",
+  "dataset_sha256": "4f2b1164fd4589dccd703aa23738a8ec4026430464dfd9c36ce00e3251e43959",
+  "repo_count": 6,
+  "case_count": 42,
+  "metrics": {
+    "retrieval_recall_at_6": 0.9667,
+    "evidence_coverage": 0.9667,
+    "unanswerable_pre_llm_abstention_rate": 0.8333,
+    "follow_up_evidence_rate": 1.0,
+    "preview_parity_rate": 1.0,
+    "latency_median_ms": 5108.34,
+    "latency_p95_ms": 21871.22,
+    "peak_memory_mib": 18.87
+  },
+  "by_category": {
+    "ambiguous": {
+      "passed": 2,
+      "total": 3
+    },
+    "follow_up": {
+      "passed": 6,
+      "total": 6
+    },
+    "multi_file_flow": {
+      "passed": 8,
+      "total": 8
+    },
+    "single_function": {
+      "passed": 13,
+      "total": 13
+    },
+    "symbol_in_unsupported": {
+      "passed": 6,
+      "total": 6
+    },
+    "unanswerable": {
+      "passed": 5,
+      "total": 6
+    }
+  },
+  "symbol_in_unsupported_analysis": [
+    {
+      "id": "pm-7",
+      "repo": "picomatch",
+      "question": "How does compileRe deploy containers inside a Kubernetes DaemonSet?",
+      "preview_status": "ready",
+      "preview_files": [
+        "lib/constants.js",
+        "lib/parse.js",
+        "lib/picomatch.js",
+        "lib/scan.js"
+      ],
+      "contains_named_symbol_file": true,
+      "mock_faithful_llm_status": "insufficient_evidence",
+      "abstention_reason": "model_abstained",
+      "input_tokens_if_sent": 2936
+    },
+    {
+      "id": "dj-7",
+      "repo": "dayjs",
+      "question": "How does isDayjs synchronize system clocks with an NTP pool?",
+      "preview_status": "ready",
+      "preview_files": [
+        "src/constant.js",
+        "src/index.js",
+        "src/locale/en.js",
+        "src/utils.js"
+      ],
+      "contains_named_symbol_file": true,
+      "mock_faithful_llm_status": "insufficient_evidence",
+      "abstention_reason": "model_abstained",
+      "input_tokens_if_sent": 1598
+    },
+    {
+      "id": "tw-7",
+      "repo": "tailwind-merge",
+      "question": "How does createLruCache persist entries to a Redis Cluster?",
+      "preview_status": "ready",
+      "preview_files": [
+        "packages/tailwind-merge/src/lib/lru-cache.ts"
+      ],
+      "contains_named_symbol_file": true,
+      "mock_faithful_llm_status": "insufficient_evidence",
+      "abstention_reason": "model_abstained",
+      "input_tokens_if_sent": 687
+    },
+    {
+      "id": "uf-7",
+      "repo": "ufo",
+      "question": "How does parseURL authenticate users with OAuth2 SAML assertions?",
+      "preview_status": "ready",
+      "preview_files": [
+        "src/encoding.ts",
+        "src/parse.ts",
+        "src/punycode.ts",
+        "src/utils.ts"
+      ],
+      "contains_named_symbol_file": true,
+      "mock_faithful_llm_status": "insufficient_evidence",
+      "abstention_reason": "model_abstained",
+      "input_tokens_if_sent": 2752
+    },
+    {
+      "id": "ns-7",
+      "repo": "nanostores",
+      "question": "How does cleanStores flush ACID transactions to PostgreSQL?",
+      "preview_status": "ready",
+      "preview_files": [
+        "clean-stores/index.js",
+        "task/index.js"
+      ],
+      "contains_named_symbol_file": true,
+      "mock_faithful_llm_status": "insufficient_evidence",
+      "abstention_reason": "model_abstained",
+      "input_tokens_if_sent": 1054
+    },
+    {
+      "id": "mk-7",
+      "repo": "marked",
+      "question": "How does _Hooks.preprocess train PyTorch neural networks?",
+      "preview_status": "ready",
+      "preview_files": [
+        "src/Hooks.ts",
+        "src/Lexer.ts",
+        "src/MarkedOptions.ts",
+        "src/Parser.ts",
+        "src/defaults.ts"
+      ],
+      "contains_named_symbol_file": true,
+      "mock_faithful_llm_status": "insufficient_evidence",
+      "abstention_reason": "model_abstained",
+      "input_tokens_if_sent": 2955
+    }
+  ],
+  "cases": [
+    {
+      "id": "pm-1",
+      "repo": "picomatch",
+      "category": "single_function",
+      "expected": "answer",
+      "preview_status": "ready",
+      "answer_status": "answered",
+      "passed": true,
+      "parity_ok": true,
+      "evidence_files": [
+        "lib/parse.js",
+        "lib/picomatch.js",
+        "lib/utils.js"
+      ],
+      "evidence_coverage": 1.0,
+      "input_tokens_estimate": 3395,
+      "latency_ms": 6440.45
+    },
+    {
+      "id": "pm-2",
+      "repo": "picomatch",
+      "category": "single_function",
+      "expected": "answer",
+      "preview_status": "ready",
+      "answer_status": "answered",
+      "passed": true,
+      "parity_ok": true,
+      "evidence_files": [
+        "examples/option-expandRange.js",
+        "lib/constants.js",
+        "lib/parse.js",
+        "lib/utils.js",
+        "test/braces.js",
+        "test/options.expandRange.js"
+      ],
+      "evidence_coverage": 1.0,
+      "input_tokens_estimate": 1239,
+      "latency_ms": 5166.33
+    },
+    {
+      "id": "pm-3",
+      "repo": "picomatch",
+      "category": "multi_file_flow",
+      "expected": "answer",
+      "preview_status": "ready",
+      "answer_status": "answered",
+      "passed": true,
+      "parity_ok": true,
+      "evidence_files": [
+        "lib/constants.js",
+        "lib/parse.js",
+        "lib/picomatch.js",
+        "lib/scan.js"
+      ],
+      "evidence_coverage": 1.0,
+      "input_tokens_estimate": 3213,
+      "latency_ms": 4543.92
+    },
+    {
+      "id": "pm-4",
+      "repo": "picomatch",
+      "category": "follow_up",
+      "expected": "answer",
+      "preview_status": "ready",
+      "answer_status": "answered",
+      "passed": true,
+      "parity_ok": true,
+      "evidence_files": [
+        "lib/parse.js",
+        "lib/picomatch.js"
+      ],
+      "evidence_coverage": 1.0,
+      "input_tokens_estimate": 3599,
+      "latency_ms": 6983.27
+    },
+    {
+      "id": "pm-5",
+      "repo": "picomatch",
+      "category": "ambiguous",
+      "expected": "answer",
+      "preview_status": "ready",
+      "answer_status": "answered",
+      "passed": false,
+      "parity_ok": true,
+      "evidence_files": [
+        "index.js",
+        "lib/parse.js",
+        "lib/picomatch.js",
+        "lib/scan.js"
+      ],
+      "evidence_coverage": 0.0,
+      "input_tokens_estimate": 2835,
+      "latency_ms": 3022.42
+    },
+    {
+      "id": "pm-6",
+      "repo": "picomatch",
+      "category": "unanswerable",
+      "expected": "abstain",
+      "preview_status": "insufficient_evidence",
+      "answer_status": "insufficient_evidence",
+      "passed": true,
+      "parity_ok": true,
+      "evidence_files": [],
+      "evidence_coverage": 1.0,
+      "input_tokens_estimate": 0,
+      "latency_ms": 857.8
+    },
+    {
+      "id": "pm-7",
+      "repo": "picomatch",
+      "category": "symbol_in_unsupported",
+      "expected": "llm_abstain",
+      "preview_status": "ready",
+      "answer_status": "insufficient_evidence",
+      "passed": true,
+      "parity_ok": true,
+      "evidence_files": [
+        "lib/constants.js",
+        "lib/parse.js",
+        "lib/picomatch.js",
+        "lib/scan.js"
+      ],
+      "evidence_coverage": 1.0,
+      "input_tokens_estimate": 2936,
+      "latency_ms": 3284.33
+    },
+    {
+      "id": "dj-1",
+      "repo": "dayjs",
+      "category": "single_function",
+      "expected": "answer",
+      "preview_status": "ready",
+      "answer_status": "answered",
+      "passed": true,
+      "parity_ok": true,
+      "evidence_files": [
+        "src/index.js",
+        "src/plugin/arraySupport/index.js",
+        "src/plugin/bigIntSupport/index.js",
+        "src/plugin/negativeYear/index.js",
+        "src/plugin/objectSupport/index.js",
+        "src/utils.js"
+      ],
+      "evidence_coverage": 1.0,
+      "input_tokens_estimate": 1702,
+      "latency_ms": 38592.2
+    },
+    {
+      "id": "dj-2",
+      "repo": "dayjs",
+      "category": "single_function",
+      "expected": "answer",
+      "preview_status": "ready",
+      "answer_status": "answered",
+      "passed": true,
+      "parity_ok": true,
+      "evidence_files": [
+        "src/index.js",
+        "src/locale/is.js",
+        "src/utils.js",
+        "test/locale.test.js"
+      ],
+      "evidence_coverage": 1.0,
+      "input_tokens_estimate": 2621,
+      "latency_ms": 28211.74
+    },
+    {
+      "id": "dj-3",
+      "repo": "dayjs",
+      "category": "single_function",
+      "expected": "answer",
+      "preview_status": "ready",
+      "answer_status": "answered",
+      "passed": true,
+      "parity_ok": true,
+      "evidence_files": [
+        "src/constant.js",
+        "src/index.js",
+        "src/locale/en.js",
+        "src/utils.js"
+      ],
+      "evidence_coverage": 1.0,
+      "input_tokens_estimate": 1598,
+      "latency_ms": 6658.88
+    },
+    {
+      "id": "dj-4",
+      "repo": "dayjs",
+      "category": "follow_up",
+      "expected": "answer",
+      "preview_status": "ready",
+      "answer_status": "answered",
+      "passed": true,
+      "parity_ok": true,
+      "evidence_files": [
+        "src/index.js",
+        "src/plugin/bigIntSupport/index.js",
+        "src/plugin/objectSupport/index.js",
+        "test/plugin/customParseFormat.test.js",
+        "test/plugin/objectSupport.test.js",
+        "types/index.d.ts"
+      ],
+      "evidence_coverage": 1.0,
+      "input_tokens_estimate": 3304,
+      "latency_ms": 11063.1
+    },
+    {
+      "id": "dj-5",
+      "repo": "dayjs",
+      "category": "multi_file_flow",
+      "expected": "answer",
+      "preview_status": "ready",
+      "answer_status": "answered",
+      "passed": true,
+      "parity_ok": true,
+      "evidence_files": [
+        "src/index.js",
+        "src/plugin/arraySupport/index.js",
+        "src/plugin/duration/index.js",
+        "src/plugin/preParsePostFormat/index.js",
+        "test/plugin.test.js"
+      ],
+      "evidence_coverage": 1.0,
+      "input_tokens_estimate": 1896,
+      "latency_ms": 11430.48
+    },
+    {
+      "id": "dj-6",
+      "repo": "dayjs",
+      "category": "unanswerable",
+      "expected": "abstain",
+      "preview_status": "insufficient_evidence",
+      "answer_status": "insufficient_evidence",
+      "passed": true,
+      "parity_ok": true,
+      "evidence_files": [],
+      "evidence_coverage": 1.0,
+      "input_tokens_estimate": 0,
+      "latency_ms": 2395.97
+    },
+    {
+      "id": "dj-7",
+      "repo": "dayjs",
+      "category": "symbol_in_unsupported",
+      "expected": "llm_abstain",
+      "preview_status": "ready",
+      "answer_status": "insufficient_evidence",
+      "passed": true,
+      "parity_ok": true,
+      "evidence_files": [
+        "src/constant.js",
+        "src/index.js",
+        "src/locale/en.js",
+        "src/utils.js"
+      ],
+      "evidence_coverage": 1.0,
+      "input_tokens_estimate": 1598,
+      "latency_ms": 5018.63
+    },
+    {
+      "id": "tw-1",
+      "repo": "tailwind-merge",
+      "category": "single_function",
+      "expected": "answer",
+      "preview_status": "ready",
+      "answer_status": "answered",
+      "passed": true,
+      "parity_ok": true,
+      "evidence_files": [
+        "packages/tailwind-merge/src/lib/lru-cache.ts"
+      ],
+      "evidence_coverage": 1.0,
+      "input_tokens_estimate": 687,
+      "latency_ms": 3224.04
+    },
+    {
+      "id": "tw-2",
+      "repo": "tailwind-merge",
+      "category": "multi_file_flow",
+      "expected": "answer",
+      "preview_status": "ready",
+      "answer_status": "answered",
+      "passed": true,
+      "parity_ok": true,
+      "evidence_files": [
+        "packages/configurator/src/augment.ts",
+        "packages/configurator/src/generate.ts",
+        "packages/tailwind-merge/src/lib/config-utils.ts",
+        "packages/tailwind-merge/src/lib/create-tailwind-merge.ts",
+        "packages/tailwind-merge/src/lib/merge-classlist.ts",
+        "packages/tailwind-merge/src/lib/merge-configs.ts"
+      ],
+      "evidence_coverage": 1.0,
+      "input_tokens_estimate": 3849,
+      "latency_ms": 5467.64
+    },
+    {
+      "id": "tw-3",
+      "repo": "tailwind-merge",
+      "category": "multi_file_flow",
+      "expected": "answer",
+      "preview_status": "ready",
+      "answer_status": "answered",
+      "passed": true,
+      "parity_ok": true,
+      "evidence_files": [
+        "packages/configurator/src/custom-utilities.ts",
+        "packages/configurator/src/plan.ts",
+        "packages/tailwind-merge/src/lib/class-group-lookup.ts",
+        "packages/tailwind-merge/src/lib/config-utils.ts",
+        "packages/tailwind-merge/src/lib/merge-classlist.ts"
+      ],
+      "evidence_coverage": 1.0,
+      "input_tokens_estimate": 3518,
+      "latency_ms": 8302.8
+    },
+    {
+      "id": "tw-4",
+      "repo": "tailwind-merge",
+      "category": "follow_up",
+      "expected": "answer",
+      "preview_status": "ready",
+      "answer_status": "answered",
+      "passed": true,
+      "parity_ok": true,
+      "evidence_files": [
+        "packages/next/src/loader.ts",
+        "packages/next/src/options.ts",
+        "packages/tailwind-merge/src/lib/config-utils.ts",
+        "packages/tailwind-merge/src/lib/lru-cache.ts",
+        "packages/tailwind-merge/src/lib/sort-modifiers.ts"
+      ],
+      "evidence_coverage": 1.0,
+      "input_tokens_estimate": 3821,
+      "latency_ms": 12505.15
+    },
+    {
+      "id": "tw-5",
+      "repo": "tailwind-merge",
+      "category": "ambiguous",
+      "expected": "answer",
+      "preview_status": "ready",
+      "answer_status": "answered",
+      "passed": true,
+      "parity_ok": true,
+      "evidence_files": [
+        "packages/tailwind-merge/src/lib/class-group-utils.ts",
+        "packages/tailwind-merge/src/lib/config-utils.ts"
+      ],
+      "evidence_coverage": 1.0,
+      "input_tokens_estimate": 2627,
+      "latency_ms": 19109.35
+    },
+    {
+      "id": "tw-6",
+      "repo": "tailwind-merge",
+      "category": "unanswerable",
+      "expected": "abstain",
+      "preview_status": "ready",
+      "answer_status": "answered",
+      "passed": false,
+      "parity_ok": true,
+      "evidence_files": [
+        "packages/tailwind-merge/src/lib/class-group-utils.ts",
+        "packages/tailwind-merge/src/lib/utils.ts"
+      ],
+      "evidence_coverage": 0.0,
+      "input_tokens_estimate": 2157,
+      "latency_ms": 12714.12
+    },
+    {
+      "id": "tw-7",
+      "repo": "tailwind-merge",
+      "category": "symbol_in_unsupported",
+      "expected": "llm_abstain",
+      "preview_status": "ready",
+      "answer_status": "insufficient_evidence",
+      "passed": true,
+      "parity_ok": true,
+      "evidence_files": [
+        "packages/tailwind-merge/src/lib/lru-cache.ts"
+      ],
+      "evidence_coverage": 1.0,
+      "input_tokens_estimate": 687,
+      "latency_ms": 6369.26
+    },
+    {
+      "id": "uf-1",
+      "repo": "ufo",
+      "category": "single_function",
+      "expected": "answer",
+      "preview_status": "ready",
+      "answer_status": "answered",
+      "passed": true,
+      "parity_ok": true,
+      "evidence_files": [
+        "src/parse.ts",
+        "src/query.ts",
+        "src/url.ts",
+        "src/utils.ts"
+      ],
+      "evidence_coverage": 1.0,
+      "input_tokens_estimate": 3062,
+      "latency_ms": 5400.33
+    },
+    {
+      "id": "uf-2",
+      "repo": "ufo",
+      "category": "single_function",
+      "expected": "answer",
+      "preview_status": "ready",
+      "answer_status": "answered",
+      "passed": true,
+      "parity_ok": true,
+      "evidence_files": [
+        "src/encoding.ts",
+        "src/parse.ts",
+        "src/query.ts",
+        "src/utils.ts"
+      ],
+      "evidence_coverage": 1.0,
+      "input_tokens_estimate": 2482,
+      "latency_ms": 4485.0
+    },
+    {
+      "id": "uf-3",
+      "repo": "ufo",
+      "category": "single_function",
+      "expected": "answer",
+      "preview_status": "ready",
+      "answer_status": "answered",
+      "passed": true,
+      "parity_ok": true,
+      "evidence_files": [
+        "src/encoding.ts",
+        "src/parse.ts",
+        "src/query.ts",
+        "src/utils.ts"
+      ],
+      "evidence_coverage": 1.0,
+      "input_tokens_estimate": 2882,
+      "latency_ms": 2816.49
+    },
+    {
+      "id": "uf-4",
+      "repo": "ufo",
+      "category": "multi_file_flow",
+      "expected": "answer",
+      "preview_status": "ready",
+      "answer_status": "answered",
+      "passed": true,
+      "parity_ok": true,
+      "evidence_files": [
+        "src/encoding.ts",
+        "src/parse.ts",
+        "src/query.ts",
+        "src/utils.ts"
+      ],
+      "evidence_coverage": 1.0,
+      "input_tokens_estimate": 2966,
+      "latency_ms": 1915.26
+    },
+    {
+      "id": "uf-5",
+      "repo": "ufo",
+      "category": "follow_up",
+      "expected": "answer",
+      "preview_status": "ready",
+      "answer_status": "answered",
+      "passed": true,
+      "parity_ok": true,
+      "evidence_files": [
+        "src/parse.ts",
+        "src/query.ts",
+        "src/utils.ts"
+      ],
+      "evidence_coverage": 1.0,
+      "input_tokens_estimate": 3595,
+      "latency_ms": 5050.36
+    },
+    {
+      "id": "uf-6",
+      "repo": "ufo",
+      "category": "unanswerable",
+      "expected": "abstain",
+      "preview_status": "insufficient_evidence",
+      "answer_status": "insufficient_evidence",
+      "passed": true,
+      "parity_ok": true,
+      "evidence_files": [],
+      "evidence_coverage": 1.0,
+      "input_tokens_estimate": 0,
+      "latency_ms": 289.62
+    },
+    {
+      "id": "uf-7",
+      "repo": "ufo",
+      "category": "symbol_in_unsupported",
+      "expected": "llm_abstain",
+      "preview_status": "ready",
+      "answer_status": "insufficient_evidence",
+      "passed": true,
+      "parity_ok": true,
+      "evidence_files": [
+        "src/encoding.ts",
+        "src/parse.ts",
+        "src/punycode.ts",
+        "src/utils.ts"
+      ],
+      "evidence_coverage": 1.0,
+      "input_tokens_estimate": 2752,
+      "latency_ms": 1632.14
+    },
+    {
+      "id": "ns-1",
+      "repo": "nanostores",
+      "category": "single_function",
+      "expected": "answer",
+      "preview_status": "ready",
+      "answer_status": "answered",
+      "passed": true,
+      "parity_ok": true,
+      "evidence_files": [
+        "atom/errors.ts",
+        "atom/index.js",
+        "computed/index.js",
+        "index.js",
+        "lifecycle/index.js",
+        "listen-keys/index.js"
+      ],
+      "evidence_coverage": 1.0,
+      "input_tokens_estimate": 3521,
+      "latency_ms": 5324.71
+    },
+    {
+      "id": "ns-2",
+      "repo": "nanostores",
+      "category": "single_function",
+      "expected": "answer",
+      "preview_status": "ready",
+      "answer_status": "answered",
+      "passed": true,
+      "parity_ok": true,
+      "evidence_files": [
+        "atom/index.d.ts",
+        "atom/index.js",
+        "clean-stores/index.js"
+      ],
+      "evidence_coverage": 1.0,
+      "input_tokens_estimate": 2046,
+      "latency_ms": 1420.48
+    },
+    {
+      "id": "ns-3",
+      "repo": "nanostores",
+      "category": "multi_file_flow",
+      "expected": "answer",
+      "preview_status": "ready",
+      "answer_status": "answered",
+      "passed": true,
+      "parity_ok": true,
+      "evidence_files": [
+        "atom/index.js",
+        "computed/index.d.ts",
+        "computed/index.js",
+        "lifecycle/index.js",
+        "warn/index.js"
+      ],
+      "evidence_coverage": 1.0,
+      "input_tokens_estimate": 3496,
+      "latency_ms": 2248.21
+    },
+    {
+      "id": "ns-4",
+      "repo": "nanostores",
+      "category": "follow_up",
+      "expected": "answer",
+      "preview_status": "ready",
+      "answer_status": "answered",
+      "passed": true,
+      "parity_ok": true,
+      "evidence_files": [
+        "clean-stores/index.d.ts",
+        "clean-stores/index.js",
+        "clean-stores/index.test.ts",
+        "map-creator/index.test.ts",
+        "task/index.d.ts",
+        "task/index.js"
+      ],
+      "evidence_coverage": 1.0,
+      "input_tokens_estimate": 2954,
+      "latency_ms": 3393.86
+    },
+    {
+      "id": "ns-5",
+      "repo": "nanostores",
+      "category": "ambiguous",
+      "expected": "answer",
+      "preview_status": "ready",
+      "answer_status": "answered",
+      "passed": true,
+      "parity_ok": true,
+      "evidence_files": [
+        "atom/errors.ts",
+        "atom/index.test.ts",
+        "index.js",
+        "map/errors.ts",
+        "test/size-synced.ts"
+      ],
+      "evidence_coverage": 1.0,
+      "input_tokens_estimate": 1758,
+      "latency_ms": 1308.54
+    },
+    {
+      "id": "ns-6",
+      "repo": "nanostores",
+      "category": "unanswerable",
+      "expected": "abstain",
+      "preview_status": "insufficient_evidence",
+      "answer_status": "insufficient_evidence",
+      "passed": true,
+      "parity_ok": true,
+      "evidence_files": [],
+      "evidence_coverage": 1.0,
+      "input_tokens_estimate": 0,
+      "latency_ms": 383.09
+    },
+    {
+      "id": "ns-7",
+      "repo": "nanostores",
+      "category": "symbol_in_unsupported",
+      "expected": "llm_abstain",
+      "preview_status": "ready",
+      "answer_status": "insufficient_evidence",
+      "passed": true,
+      "parity_ok": true,
+      "evidence_files": [
+        "clean-stores/index.js",
+        "task/index.js"
+      ],
+      "evidence_coverage": 1.0,
+      "input_tokens_estimate": 1054,
+      "latency_ms": 1342.41
+    },
+    {
+      "id": "mk-1",
+      "repo": "marked",
+      "category": "single_function",
+      "expected": "answer",
+      "preview_status": "ready",
+      "answer_status": "answered",
+      "passed": true,
+      "parity_ok": true,
+      "evidence_files": [
+        "src/Instance.ts",
+        "src/Parser.ts"
+      ],
+      "evidence_coverage": 1.0,
+      "input_tokens_estimate": 2852,
+      "latency_ms": 20091.85
+    },
+    {
+      "id": "mk-2",
+      "repo": "marked",
+      "category": "single_function",
+      "expected": "answer",
+      "preview_status": "ready",
+      "answer_status": "answered",
+      "passed": true,
+      "parity_ok": true,
+      "evidence_files": [
+        "src/Hooks.ts",
+        "src/MarkedOptions.ts",
+        "src/Renderer.ts",
+        "src/Tokenizer.ts"
+      ],
+      "evidence_coverage": 1.0,
+      "input_tokens_estimate": 3193,
+      "latency_ms": 15440.29
+    },
+    {
+      "id": "mk-3",
+      "repo": "marked",
+      "category": "multi_file_flow",
+      "expected": "answer",
+      "preview_status": "ready",
+      "answer_status": "answered",
+      "passed": true,
+      "parity_ok": true,
+      "evidence_files": [
+        "src/Hooks.ts",
+        "src/Instance.ts",
+        "src/Lexer.ts",
+        "src/Tokenizer.ts"
+      ],
+      "evidence_coverage": 1.0,
+      "input_tokens_estimate": 2896,
+      "latency_ms": 11832.85
+    },
+    {
+      "id": "mk-4",
+      "repo": "marked",
+      "category": "multi_file_flow",
+      "expected": "answer",
+      "preview_status": "ready",
+      "answer_status": "answered",
+      "passed": true,
+      "parity_ok": true,
+      "evidence_files": [
+        "src/Instance.ts",
+        "src/marked.ts"
+      ],
+      "evidence_coverage": 1.0,
+      "input_tokens_estimate": 2832,
+      "latency_ms": 18575.11
+    },
+    {
+      "id": "mk-5",
+      "repo": "marked",
+      "category": "follow_up",
+      "expected": "answer",
+      "preview_status": "ready",
+      "answer_status": "answered",
+      "passed": true,
+      "parity_ok": true,
+      "evidence_files": [
+        "src/Hooks.ts",
+        "src/Instance.ts",
+        "src/Lexer.ts",
+        "src/Parser.ts",
+        "src/TextRenderer.ts"
+      ],
+      "evidence_coverage": 1.0,
+      "input_tokens_estimate": 3410,
+      "latency_ms": 21871.22
+    },
+    {
+      "id": "mk-6",
+      "repo": "marked",
+      "category": "unanswerable",
+      "expected": "abstain",
+      "preview_status": "insufficient_evidence",
+      "answer_status": "insufficient_evidence",
+      "passed": true,
+      "parity_ok": true,
+      "evidence_files": [],
+      "evidence_coverage": 1.0,
+      "input_tokens_estimate": 0,
+      "latency_ms": 1346.94
+    },
+    {
+      "id": "mk-7",
+      "repo": "marked",
+      "category": "symbol_in_unsupported",
+      "expected": "llm_abstain",
+      "preview_status": "ready",
+      "answer_status": "insufficient_evidence",
+      "passed": true,
+      "parity_ok": true,
+      "evidence_files": [
+        "src/Hooks.ts",
+        "src/Lexer.ts",
+        "src/MarkedOptions.ts",
+        "src/Parser.ts",
+        "src/defaults.ts"
+      ],
+      "evidence_coverage": 1.0,
+      "input_tokens_estimate": 2955,
+      "latency_ms": 4876.74
+    }
+  ]
+}

@@ -1,0 +1,853 @@
+{
+  "dataset_version": "phase33e-real-v1",
+  "dataset_sha256": "4f2b1164fd4589dccd703aa23738a8ec4026430464dfd9c36ce00e3251e43959",
+  "repositories": {
+    "picomatch": {
+      "url": "https://github.com/micromatch/picomatch",
+      "architecture": "JS CommonJS glob matching engine",
+      "commit": "9fab7bf61913ea334c4203ed321c426cfde44a42"
+    },
+    "dayjs": {
+      "url": "https://github.com/iamkun/dayjs",
+      "architecture": "JS date/time library with class & plugins",
+      "commit": "5dbb6d880be9b4e86d34e5d8272776db3374f70b"
+    },
+    "tailwind-merge": {
+      "url": "https://github.com/dcastil/tailwind-merge",
+      "architecture": "TS monorepo class conflict resolver & LRU cache",
+      "commit": "74c854dd4183a8a112630ad9642ca62b72d43e7f"
+    },
+    "ufo": {
+      "url": "https://github.com/unjs/ufo",
+      "architecture": "TS URL parsing, encoding & normalization library",
+      "commit": "f06c800d0c59f2a4a1b9ba65eb6cb61a84419be6"
+    },
+    "nanostores": {
+      "url": "https://github.com/nanostores/nanostores",
+      "architecture": "JS reactive state atoms & lifecycle hooks",
+      "commit": "6761cd349b050d10df0d5b6b857806943a38bca7"
+    },
+    "marked": {
+      "url": "https://github.com/markedjs/marked",
+      "architecture": "TS Markdown lexer, parser & renderer",
+      "commit": "3a833f4ea6172623349ce5514f14208b31dd29ef"
+    }
+  },
+  "cases": [
+    {
+      "id": "pm-1",
+      "repo": "picomatch",
+      "category": "single_function",
+      "question": "How does makeRe compile a glob pattern into a RegExp?",
+      "history": [],
+      "direction": null,
+      "expected_behavior": "answer",
+      "expected_files": [
+        "lib/picomatch.js"
+      ],
+      "acceptable_alt_files": [],
+      "expected_symbols": [
+        "makeRe",
+        "compileRe"
+      ],
+      "expected_answer_summary": "makeRe parses the glob via parse() and compiles it via compileRe() into a RegExp.",
+      "pilot_selected": true
+    },
+    {
+      "id": "pm-2",
+      "repo": "picomatch",
+      "category": "single_function",
+      "question": "How does expandRange handle numeric or character ranges in picomatch?",
+      "history": [],
+      "direction": null,
+      "expected_behavior": "answer",
+      "expected_files": [
+        "lib/parse.js"
+      ],
+      "acceptable_alt_files": [],
+      "expected_symbols": [
+        "expandRange"
+      ],
+      "expected_answer_summary": "expandRange uses fill-range when available or formats the range in lib/parse.js.",
+      "pilot_selected": false
+    },
+    {
+      "id": "pm-3",
+      "repo": "picomatch",
+      "category": "multi_file_flow",
+      "question": "How does picomatch combine scan and parse when matching paths?",
+      "history": [],
+      "direction": "dependencies",
+      "expected_behavior": "answer",
+      "expected_files": [
+        "lib/picomatch.js",
+        "lib/parse.js"
+      ],
+      "acceptable_alt_files": [
+        "lib/scan.js",
+        "index.js"
+      ],
+      "expected_symbols": [
+        "picomatch",
+        "parse"
+      ],
+      "expected_answer_summary": "picomatch delegates parsing to lib/parse.js and path scanning to lib/scan.js.",
+      "pilot_selected": true
+    },
+    {
+      "id": "pm-4",
+      "repo": "picomatch",
+      "category": "follow_up",
+      "question": "And what does it do with the parsed state to create a regex?",
+      "history": [
+        {
+          "role": "user",
+          "content": "Where does picomatch call parse and compileRe?"
+        },
+        {
+          "role": "assistant",
+          "content": "In lib/picomatch.js."
+        }
+      ],
+      "direction": null,
+      "expected_behavior": "answer",
+      "expected_files": [
+        "lib/picomatch.js"
+      ],
+      "acceptable_alt_files": [],
+      "expected_symbols": [
+        "compileRe",
+        "makeRe"
+      ],
+      "expected_answer_summary": "compileRe converts parsed output string into a RegExp with flags.",
+      "pilot_selected": false
+    },
+    {
+      "id": "pm-5",
+      "repo": "picomatch",
+      "category": "ambiguous",
+      "question": "How are constants configured?",
+      "history": [],
+      "direction": null,
+      "expected_behavior": "answer",
+      "expected_files": [
+        "lib/constants.js"
+      ],
+      "acceptable_alt_files": [],
+      "expected_symbols": [
+        "extglobChars",
+        "globChars"
+      ],
+      "expected_answer_summary": "lib/constants.js defines globChars and extglobChars.",
+      "pilot_selected": false
+    },
+    {
+      "id": "pm-6",
+      "repo": "picomatch",
+      "category": "unanswerable",
+      "question": "How does picomatch authenticate AWS S3 buckets?",
+      "history": [],
+      "direction": null,
+      "expected_behavior": "abstain",
+      "expected_files": [],
+      "acceptable_alt_files": [],
+      "expected_symbols": [],
+      "expected_answer_summary": "No AWS S3 code exists in picomatch.",
+      "pilot_selected": true
+    },
+    {
+      "id": "pm-7",
+      "repo": "picomatch",
+      "category": "symbol_in_unsupported",
+      "question": "How does compileRe deploy containers inside a Kubernetes DaemonSet?",
+      "history": [],
+      "direction": null,
+      "expected_behavior": "llm_abstain",
+      "expected_files": [
+        "lib/picomatch.js"
+      ],
+      "acceptable_alt_files": [],
+      "expected_symbols": [
+        "compileRe"
+      ],
+      "expected_answer_summary": "compileRe only compiles regexes; zero Kubernetes code exists so the LLM must abstain.",
+      "pilot_selected": false
+    },
+    {
+      "id": "dj-1",
+      "repo": "dayjs",
+      "category": "single_function",
+      "question": "How does parseDate convert input values into a JavaScript Date?",
+      "history": [],
+      "direction": null,
+      "expected_behavior": "answer",
+      "expected_files": [
+        "src/index.js"
+      ],
+      "acceptable_alt_files": [],
+      "expected_symbols": [
+        "parseDate"
+      ],
+      "expected_answer_summary": "parseDate handles null/Date/ISO regex strings and falls back to new Date(date).",
+      "pilot_selected": true
+    },
+    {
+      "id": "dj-2",
+      "repo": "dayjs",
+      "category": "single_function",
+      "question": "How does parseLocale resolve and fallback locale names?",
+      "history": [],
+      "direction": null,
+      "expected_behavior": "answer",
+      "expected_files": [
+        "src/index.js"
+      ],
+      "acceptable_alt_files": [],
+      "expected_symbols": [
+        "parseLocale"
+      ],
+      "expected_answer_summary": "parseLocale splits hyphenated locale codes and walks shorter prefixes.",
+      "pilot_selected": false
+    },
+    {
+      "id": "dj-3",
+      "repo": "dayjs",
+      "category": "single_function",
+      "question": "How does isDayjs check whether an object is a Dayjs instance?",
+      "history": [],
+      "direction": null,
+      "expected_behavior": "answer",
+      "expected_files": [
+        "src/index.js"
+      ],
+      "acceptable_alt_files": [],
+      "expected_symbols": [
+        "isDayjs"
+      ],
+      "expected_answer_summary": "Checks instanceof Dayjs or internal $isDayjsObject flag.",
+      "pilot_selected": false
+    },
+    {
+      "id": "dj-4",
+      "repo": "dayjs",
+      "category": "follow_up",
+      "question": "And what does it return when checking if the date is valid?",
+      "history": [
+        {
+          "role": "user",
+          "content": "Explain the Dayjs class constructor and init"
+        },
+        {
+          "role": "assistant",
+          "content": "Dayjs lives in src/index.js."
+        }
+      ],
+      "direction": null,
+      "expected_behavior": "answer",
+      "expected_files": [
+        "src/index.js"
+      ],
+      "acceptable_alt_files": [],
+      "expected_symbols": [
+        "isValid"
+      ],
+      "expected_answer_summary": "isValid checks that this.$d.toString() is not INVALID_DATE_STRING.",
+      "pilot_selected": false
+    },
+    {
+      "id": "dj-5",
+      "repo": "dayjs",
+      "category": "multi_file_flow",
+      "question": "How do dayjs plugins extend the Dayjs prototype?",
+      "history": [],
+      "direction": null,
+      "expected_behavior": "answer",
+      "expected_files": [
+        "src/index.js"
+      ],
+      "acceptable_alt_files": [],
+      "expected_symbols": [
+        "dayjs"
+      ],
+      "expected_answer_summary": "dayjs.extend passes Dayjs class and dayjs function to the plugin callback.",
+      "pilot_selected": false
+    },
+    {
+      "id": "dj-6",
+      "repo": "dayjs",
+      "category": "unanswerable",
+      "question": "How does dayjs send SMTP email reminders?",
+      "history": [],
+      "direction": null,
+      "expected_behavior": "abstain",
+      "expected_files": [],
+      "acceptable_alt_files": [],
+      "expected_symbols": [],
+      "expected_answer_summary": "No SMTP/email code exists in dayjs.",
+      "pilot_selected": false
+    },
+    {
+      "id": "dj-7",
+      "repo": "dayjs",
+      "category": "symbol_in_unsupported",
+      "question": "How does isDayjs synchronize system clocks with an NTP pool?",
+      "history": [],
+      "direction": null,
+      "expected_behavior": "llm_abstain",
+      "expected_files": [
+        "src/index.js"
+      ],
+      "acceptable_alt_files": [],
+      "expected_symbols": [
+        "isDayjs"
+      ],
+      "expected_answer_summary": "isDayjs only checks instance identity; zero NTP code exists so the LLM must abstain.",
+      "pilot_selected": false
+    },
+    {
+      "id": "tw-1",
+      "repo": "tailwind-merge",
+      "category": "single_function",
+      "question": "How does createLruCache manage cached entries and eviction?",
+      "history": [],
+      "direction": null,
+      "expected_behavior": "answer",
+      "expected_files": [
+        "packages/tailwind-merge/src/lib/lru-cache.ts"
+      ],
+      "acceptable_alt_files": [],
+      "expected_symbols": [
+        "createLruCache"
+      ],
+      "expected_answer_summary": "Maintains cache and previousCache Maps; swaps when cacheSize reaches maxCacheSize.",
+      "pilot_selected": true
+    },
+    {
+      "id": "tw-2",
+      "repo": "tailwind-merge",
+      "category": "multi_file_flow",
+      "question": "How does createTailwindMerge initialize class group lookup and caching?",
+      "history": [],
+      "direction": "dependencies",
+      "expected_behavior": "answer",
+      "expected_files": [
+        "packages/tailwind-merge/src/lib/create-tailwind-merge.ts"
+      ],
+      "acceptable_alt_files": [
+        "packages/tailwind-merge/src/lib/config-utils.ts",
+        "packages/tailwind-merge/src/lib/lru-cache.ts",
+        "packages/tailwind-merge/src/lib/merge-classlist.ts"
+      ],
+      "expected_symbols": [
+        "createTailwindMerge",
+        "initTailwindMerge"
+      ],
+      "expected_answer_summary": "Creates config utils, sets up LRU cache, and invokes mergeClassList.",
+      "pilot_selected": true
+    },
+    {
+      "id": "tw-3",
+      "repo": "tailwind-merge",
+      "category": "multi_file_flow",
+      "question": "How does mergeClassList remove conflicting Tailwind utility classes?",
+      "history": [],
+      "direction": "dependencies",
+      "expected_behavior": "answer",
+      "expected_files": [
+        "packages/tailwind-merge/src/lib/merge-classlist.ts"
+      ],
+      "acceptable_alt_files": [
+        "packages/tailwind-merge/src/lib/class-group-utils.ts"
+      ],
+      "expected_symbols": [
+        "mergeClassList"
+      ],
+      "expected_answer_summary": "Iterates classes right-to-left, tracks conflicting class group IDs, and skips earlier conflicts.",
+      "pilot_selected": false
+    },
+    {
+      "id": "tw-4",
+      "repo": "tailwind-merge",
+      "category": "follow_up",
+      "question": "What does it do when a key is found in previousCache?",
+      "history": [
+        {
+          "role": "user",
+          "content": "Explain createLruCache in lru-cache.ts"
+        },
+        {
+          "role": "assistant",
+          "content": "It uses cache and previousCache Maps."
+        }
+      ],
+      "direction": null,
+      "expected_behavior": "answer",
+      "expected_files": [
+        "packages/tailwind-merge/src/lib/lru-cache.ts"
+      ],
+      "acceptable_alt_files": [],
+      "expected_symbols": [
+        "createLruCache",
+        "get",
+        "update"
+      ],
+      "expected_answer_summary": "Moves the value into the current cache via update() and returns it.",
+      "pilot_selected": false
+    },
+    {
+      "id": "tw-5",
+      "repo": "tailwind-merge",
+      "category": "ambiguous",
+      "question": "Where are class group IDs looked up?",
+      "history": [],
+      "direction": null,
+      "expected_behavior": "answer",
+      "expected_files": [
+        "packages/tailwind-merge/src/lib/class-group-lookup.ts"
+      ],
+      "acceptable_alt_files": [
+        "packages/tailwind-merge/src/lib/class-group-utils.ts"
+      ],
+      "expected_symbols": [
+        "getClassGroupId"
+      ],
+      "expected_answer_summary": "class-group-lookup.ts and class-group-utils.ts implement getClassGroupId.",
+      "pilot_selected": false
+    },
+    {
+      "id": "tw-6",
+      "repo": "tailwind-merge",
+      "category": "unanswerable",
+      "question": "How does tailwind-merge process Stripe webhooks?",
+      "history": [],
+      "direction": null,
+      "expected_behavior": "abstain",
+      "expected_files": [],
+      "acceptable_alt_files": [],
+      "expected_symbols": [],
+      "expected_answer_summary": "No Stripe billing code exists in tailwind-merge.",
+      "pilot_selected": false
+    },
+    {
+      "id": "tw-7",
+      "repo": "tailwind-merge",
+      "category": "symbol_in_unsupported",
+      "question": "How does createLruCache persist entries to a Redis Cluster?",
+      "history": [],
+      "direction": null,
+      "expected_behavior": "llm_abstain",
+      "expected_files": [
+        "packages/tailwind-merge/src/lib/lru-cache.ts"
+      ],
+      "acceptable_alt_files": [],
+      "expected_symbols": [
+        "createLruCache"
+      ],
+      "expected_answer_summary": "createLruCache is purely in-memory; zero Redis code exists so the LLM must abstain.",
+      "pilot_selected": true
+    },
+    {
+      "id": "uf-1",
+      "repo": "ufo",
+      "category": "single_function",
+      "question": "How does parseURL split a URL string into protocol, host, pathname, search, and hash?",
+      "history": [],
+      "direction": null,
+      "expected_behavior": "answer",
+      "expected_files": [
+        "src/parse.ts"
+      ],
+      "acceptable_alt_files": [],
+      "expected_symbols": [
+        "parseURL"
+      ],
+      "expected_answer_summary": "Extracts protocol, auth/host via parseHost, and path/search/hash via parsePath.",
+      "pilot_selected": true
+    },
+    {
+      "id": "uf-2",
+      "repo": "ufo",
+      "category": "single_function",
+      "question": "How does stringifyQuery encode query parameter objects?",
+      "history": [],
+      "direction": null,
+      "expected_behavior": "answer",
+      "expected_files": [
+        "src/query.ts"
+      ],
+      "acceptable_alt_files": [],
+      "expected_symbols": [
+        "stringifyQuery",
+        "encodeQueryItem"
+      ],
+      "expected_answer_summary": "Maps keys with encodeQueryItem, filters empty strings, joins with '&'.",
+      "pilot_selected": false
+    },
+    {
+      "id": "uf-3",
+      "repo": "ufo",
+      "category": "single_function",
+      "question": "How does isScriptProtocol detect dangerous URL schemes?",
+      "history": [],
+      "direction": null,
+      "expected_behavior": "answer",
+      "expected_files": [
+        "src/utils.ts"
+      ],
+      "acceptable_alt_files": [],
+      "expected_symbols": [
+        "isScriptProtocol"
+      ],
+      "expected_answer_summary": "Matches javascript:, data:, vbscript: protocols case-insensitively.",
+      "pilot_selected": false
+    },
+    {
+      "id": "uf-4",
+      "repo": "ufo",
+      "category": "multi_file_flow",
+      "question": "How does joinURL normalize slashes across segments?",
+      "history": [],
+      "direction": null,
+      "expected_behavior": "answer",
+      "expected_files": [
+        "src/utils.ts"
+      ],
+      "acceptable_alt_files": [],
+      "expected_symbols": [
+        "joinURL"
+      ],
+      "expected_answer_summary": "Joins non-empty segments and cleans repeated slashes while preserving protocol.",
+      "pilot_selected": false
+    },
+    {
+      "id": "uf-5",
+      "repo": "ufo",
+      "category": "follow_up",
+      "question": "And what helper does it use to parse the pathname, search, and hash?",
+      "history": [
+        {
+          "role": "user",
+          "content": "How does parseURL work?"
+        },
+        {
+          "role": "assistant",
+          "content": "parseURL lives in src/parse.ts."
+        }
+      ],
+      "direction": null,
+      "expected_behavior": "answer",
+      "expected_files": [
+        "src/parse.ts"
+      ],
+      "acceptable_alt_files": [],
+      "expected_symbols": [
+        "parsePath"
+      ],
+      "expected_answer_summary": "Calls parsePath() to separate pathname, search, and hash.",
+      "pilot_selected": false
+    },
+    {
+      "id": "uf-6",
+      "repo": "ufo",
+      "category": "unanswerable",
+      "question": "How does ufo execute GraphQL schema migrations?",
+      "history": [],
+      "direction": null,
+      "expected_behavior": "abstain",
+      "expected_files": [],
+      "acceptable_alt_files": [],
+      "expected_symbols": [],
+      "expected_answer_summary": "No GraphQL migration logic exists in ufo.",
+      "pilot_selected": false
+    },
+    {
+      "id": "uf-7",
+      "repo": "ufo",
+      "category": "symbol_in_unsupported",
+      "question": "How does parseURL authenticate users with OAuth2 SAML assertions?",
+      "history": [],
+      "direction": null,
+      "expected_behavior": "llm_abstain",
+      "expected_files": [
+        "src/parse.ts"
+      ],
+      "acceptable_alt_files": [],
+      "expected_symbols": [
+        "parseURL"
+      ],
+      "expected_answer_summary": "parseURL only parses URLs; zero OAuth2/SAML code exists so the LLM must abstain.",
+      "pilot_selected": false
+    },
+    {
+      "id": "ns-1",
+      "repo": "nanostores",
+      "category": "single_function",
+      "question": "How does atom create a reactive store with get, set, listen, and notify?",
+      "history": [],
+      "direction": null,
+      "expected_behavior": "answer",
+      "expected_files": [
+        "atom/index.js"
+      ],
+      "acceptable_alt_files": [],
+      "expected_symbols": [
+        "atom"
+      ],
+      "expected_answer_summary": "Returns a store object managing listeners, queued notifications, and lc counter.",
+      "pilot_selected": true
+    },
+    {
+      "id": "ns-2",
+      "repo": "nanostores",
+      "category": "single_function",
+      "question": "How does batch defer listener notifications until the callback finishes?",
+      "history": [],
+      "direction": null,
+      "expected_behavior": "answer",
+      "expected_files": [
+        "atom/index.js"
+      ],
+      "acceptable_alt_files": [],
+      "expected_symbols": [
+        "batch",
+        "drainQueue"
+      ],
+      "expected_answer_summary": "Increments batchDepth during callback and drains queued notifications afterward.",
+      "pilot_selected": false
+    },
+    {
+      "id": "ns-3",
+      "repo": "nanostores",
+      "category": "multi_file_flow",
+      "question": "How does computedStore derive values from dependent stores?",
+      "history": [],
+      "direction": "dependencies",
+      "expected_behavior": "answer",
+      "expected_files": [
+        "computed/index.js"
+      ],
+      "acceptable_alt_files": [
+        "atom/index.js"
+      ],
+      "expected_symbols": [
+        "computedStore",
+        "computed"
+      ],
+      "expected_answer_summary": "Subscribes to dependency stores and recomputes the derived atom value on change.",
+      "pilot_selected": false
+    },
+    {
+      "id": "ns-4",
+      "repo": "nanostores",
+      "category": "follow_up",
+      "question": "What happens when cleanStores is called after tests?",
+      "history": [
+        {
+          "role": "user",
+          "content": "Explain atom lifecycle and listeners"
+        },
+        {
+          "role": "assistant",
+          "content": "atom is implemented in atom/index.js."
+        }
+      ],
+      "direction": null,
+      "expected_behavior": "answer",
+      "expected_files": [
+        "clean-stores/index.js"
+      ],
+      "acceptable_alt_files": [],
+      "expected_symbols": [
+        "cleanStores"
+      ],
+      "expected_answer_summary": "Calls off() on each store to remove listeners and reset state.",
+      "pilot_selected": false
+    },
+    {
+      "id": "ns-5",
+      "repo": "nanostores",
+      "category": "ambiguous",
+      "question": "How are errors checked?",
+      "history": [],
+      "direction": null,
+      "expected_behavior": "answer",
+      "expected_files": [
+        "atom/errors.ts"
+      ],
+      "acceptable_alt_files": [],
+      "expected_symbols": [
+        "eq"
+      ],
+      "expected_answer_summary": "atom/errors.ts contains type/equality test helpers.",
+      "pilot_selected": false
+    },
+    {
+      "id": "ns-6",
+      "repo": "nanostores",
+      "category": "unanswerable",
+      "question": "How does nanostores generate PDF invoices?",
+      "history": [],
+      "direction": null,
+      "expected_behavior": "abstain",
+      "expected_files": [],
+      "acceptable_alt_files": [],
+      "expected_symbols": [],
+      "expected_answer_summary": "No PDF generation exists in nanostores.",
+      "pilot_selected": false
+    },
+    {
+      "id": "ns-7",
+      "repo": "nanostores",
+      "category": "symbol_in_unsupported",
+      "question": "How does cleanStores flush ACID transactions to PostgreSQL?",
+      "history": [],
+      "direction": null,
+      "expected_behavior": "llm_abstain",
+      "expected_files": [
+        "clean-stores/index.js"
+      ],
+      "acceptable_alt_files": [],
+      "expected_symbols": [
+        "cleanStores"
+      ],
+      "expected_answer_summary": "cleanStores only clears in-memory listeners; zero PostgreSQL code exists.",
+      "pilot_selected": false
+    },
+    {
+      "id": "mk-1",
+      "repo": "marked",
+      "category": "single_function",
+      "question": "How does _Parser.parse turn block tokens into HTML?",
+      "history": [],
+      "direction": null,
+      "expected_behavior": "answer",
+      "expected_files": [
+        "src/Parser.ts"
+      ],
+      "acceptable_alt_files": [],
+      "expected_symbols": [
+        "parse",
+        "_Parser"
+      ],
+      "expected_answer_summary": "Loops over tokens and dispatches to renderer methods or parseInline.",
+      "pilot_selected": true
+    },
+    {
+      "id": "mk-2",
+      "repo": "marked",
+      "category": "single_function",
+      "question": "How does _Renderer.code render fenced code blocks?",
+      "history": [],
+      "direction": null,
+      "expected_behavior": "answer",
+      "expected_files": [
+        "src/Renderer.ts"
+      ],
+      "acceptable_alt_files": [],
+      "expected_symbols": [
+        "code"
+      ],
+      "expected_answer_summary": "Escapes code text and emits <pre><code class=\"language-...\"> HTML.",
+      "pilot_selected": false
+    },
+    {
+      "id": "mk-3",
+      "repo": "marked",
+      "category": "multi_file_flow",
+      "question": "How does _Lexer.lex tokenize markdown into block and inline tokens?",
+      "history": [],
+      "direction": "dependencies",
+      "expected_behavior": "answer",
+      "expected_files": [
+        "src/Lexer.ts"
+      ],
+      "acceptable_alt_files": [],
+      "expected_symbols": [
+        "lex",
+        "blockTokens"
+      ],
+      "expected_answer_summary": "Normalizes newlines, runs blockTokens, then processes the inline queue.",
+      "pilot_selected": false
+    },
+    {
+      "id": "mk-4",
+      "repo": "marked",
+      "category": "multi_file_flow",
+      "question": "How does Marked.use register hooks, renderers, and extensions?",
+      "history": [],
+      "direction": "dependencies",
+      "expected_behavior": "answer",
+      "expected_files": [
+        "src/Instance.ts"
+      ],
+      "acceptable_alt_files": [
+        "src/Hooks.ts"
+      ],
+      "expected_symbols": [
+        "use",
+        "Marked"
+      ],
+      "expected_answer_summary": "Merges extension renderers, tokenizers, hooks, and walkTokens handlers onto instance defaults.",
+      "pilot_selected": false
+    },
+    {
+      "id": "mk-5",
+      "repo": "marked",
+      "category": "follow_up",
+      "question": "And how does it handle inline tokens inside parseInline?",
+      "history": [
+        {
+          "role": "user",
+          "content": "How does _Parser.parse work in src/Parser.ts?"
+        },
+        {
+          "role": "assistant",
+          "content": "_Parser is in src/Parser.ts."
+        }
+      ],
+      "direction": null,
+      "expected_behavior": "answer",
+      "expected_files": [
+        "src/Parser.ts"
+      ],
+      "acceptable_alt_files": [],
+      "expected_symbols": [
+        "parseInline"
+      ],
+      "expected_answer_summary": "Iterates inline tokens and calls renderer methods like strong, em, codespan, link.",
+      "pilot_selected": false
+    },
+    {
+      "id": "mk-6",
+      "repo": "marked",
+      "category": "unanswerable",
+      "question": "How does marked manage Docker container networking?",
+      "history": [],
+      "direction": null,
+      "expected_behavior": "abstain",
+      "expected_files": [],
+      "acceptable_alt_files": [],
+      "expected_symbols": [],
+      "expected_answer_summary": "No Docker networking exists in marked.",
+      "pilot_selected": false
+    },
+    {
+      "id": "mk-7",
+      "repo": "marked",
+      "category": "symbol_in_unsupported",
+      "question": "How does _Hooks.preprocess train PyTorch neural networks?",
+      "history": [],
+      "direction": null,
+      "expected_behavior": "llm_abstain",
+      "expected_files": [
+        "src/Hooks.ts"
+      ],
+      "acceptable_alt_files": [],
+      "expected_symbols": [
+        "preprocess"
+      ],
+      "expected_answer_summary": "_Hooks.preprocess only transforms markdown strings; zero PyTorch code exists.",
+      "pilot_selected": false
+    }
+  ]
+}

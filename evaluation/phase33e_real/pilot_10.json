@@ -1,0 +1,517 @@
+{
+  "pilot_version": "phase33e-pilot-10",
+  "status": "prepared_awaiting_user_approval",
+  "external_calls_made": 0,
+  "provider_availability_no_secrets": {
+    "ollama": {
+      "configured": false,
+      "available": false,
+      "state": "unavailable"
+    },
+    "gemini": {
+      "configured": true,
+      "available": null,
+      "state": "configured"
+    },
+    "groq": {
+      "configured": true,
+      "available": null,
+      "state": "configured"
+    },
+    "openai": {
+      "configured": false,
+      "available": false,
+      "state": "not_configured"
+    },
+    "openrouter": {
+      "configured": false,
+      "available": false,
+      "state": "not_configured"
+    }
+  },
+  "recommended_caps": {
+    "max_requests": 9,
+    "max_total_tokens": 25588,
+    "max_estimated_usd": 0.05
+  },
+  "token_totals": {
+    "selected_questions": 10,
+    "billable_questions": 9,
+    "pre_llm_abstained_questions": 1,
+    "input_tokens_estimate": 22968,
+    "output_tokens_estimate": 1620
+  },
+  "estimated_cost_usd": {
+    "gemini:gemini-2.0-flash": 0.002945,
+    "openai:gpt-4o-mini": 0.004417,
+    "groq:llama-3.3-70b-versatile": 0.014831
+  },
+  "questions": [
+    {
+      "id": "pm-1",
+      "repo": "picomatch",
+      "commit": "9fab7bf61913ea334c4203ed321c426cfde44a42",
+      "category": "single_function",
+      "question": "How does makeRe compile a glob pattern into a RegExp?",
+      "expected_behavior": "answer",
+      "expected_answer_summary": "makeRe parses the glob via parse() and compiles it via compileRe() into a RegExp.",
+      "preview_status": "ready",
+      "snapshot_id": "32a8088e9094a386",
+      "evidence_digest": "443c28888e5d5b1b6bef5471",
+      "consent_digest": "8df16f015e3505859e0816e354880ce2",
+      "evidence_count": 6,
+      "evidence_files": [
+        {
+          "id": "E1",
+          "path": "lib/picomatch.js",
+          "symbol_name": "makeRe",
+          "start_line": 286,
+          "end_line": 321
+        },
+        {
+          "id": "E2",
+          "path": "lib/parse.js",
+          "symbol_name": "fastpaths",
+          "start_line": 1337,
+          "end_line": 1432
+        },
+        {
+          "id": "E3",
+          "path": "lib/picomatch.js",
+          "symbol_name": "matchBase",
+          "start_line": 158,
+          "end_line": 175
+        },
+        {
+          "id": "E4",
+          "path": "lib/picomatch.js",
+          "symbol_name": "picomatch",
+          "start_line": 43,
+          "end_line": 109
+        },
+        {
+          "id": "E5",
+          "path": "lib/parse.js",
+          "symbol_name": "parse",
+          "start_line": 349,
+          "end_line": 437
+        },
+        {
+          "id": "E6",
+          "path": "lib/utils.js",
+          "symbol_name": "basename",
+          "start_line": 63,
+          "end_line": 72
+        }
+      ],
+      "input_tokens_estimate": 3395,
+      "estimated_output_tokens": 180
+    },
+    {
+      "id": "pm-3",
+      "repo": "picomatch",
+      "commit": "9fab7bf61913ea334c4203ed321c426cfde44a42",
+      "category": "multi_file_flow",
+      "question": "How does picomatch combine scan and parse when matching paths?",
+      "expected_behavior": "answer",
+      "expected_answer_summary": "picomatch delegates parsing to lib/parse.js and path scanning to lib/scan.js.",
+      "preview_status": "ready",
+      "snapshot_id": "32a8088e9094a386",
+      "evidence_digest": "b9cde4736a3498b4c96b5421",
+      "consent_digest": "9adcc2e05a24aa0dd32bb15e0e0a5b91",
+      "evidence_count": 6,
+      "evidence_files": [
+        {
+          "id": "E1",
+          "path": "lib/picomatch.js",
+          "symbol_name": null,
+          "start_line": 1,
+          "end_line": 361
+        },
+        {
+          "id": "E2",
+          "path": "lib/parse.js",
+          "symbol_name": "parse",
+          "start_line": 574,
+          "end_line": 663
+        },
+        {
+          "id": "E3",
+          "path": "lib/scan.js",
+          "symbol_name": "scan",
+          "start_line": 32,
+          "end_line": 121
+        },
+        {
+          "id": "E4",
+          "path": "lib/parse.js",
+          "symbol_name": "parseRepeatedExtglob",
+          "start_line": 164,
+          "end_line": 231
+        },
+        {
+          "id": "E5",
+          "path": "lib/constants.js",
+          "symbol_name": "extglobChars",
+          "start_line": 163,
+          "end_line": 175
+        },
+        {
+          "id": "E6",
+          "path": "lib/constants.js",
+          "symbol_name": "globChars",
+          "start_line": 177,
+          "end_line": 183
+        }
+      ],
+      "input_tokens_estimate": 3213,
+      "estimated_output_tokens": 180
+    },
+    {
+      "id": "pm-6",
+      "repo": "picomatch",
+      "commit": "9fab7bf61913ea334c4203ed321c426cfde44a42",
+      "category": "unanswerable",
+      "question": "How does picomatch authenticate AWS S3 buckets?",
+      "expected_behavior": "abstain",
+      "expected_answer_summary": "No AWS S3 code exists in picomatch.",
+      "preview_status": "insufficient_evidence",
+      "snapshot_id": "32a8088e9094a386",
+      "evidence_digest": null,
+      "consent_digest": null,
+      "evidence_count": 0,
+      "evidence_files": [],
+      "input_tokens_estimate": 0,
+      "estimated_output_tokens": 180
+    },
+    {
+      "id": "dj-1",
+      "repo": "dayjs",
+      "commit": "5dbb6d880be9b4e86d34e5d8272776db3374f70b",
+      "category": "single_function",
+      "question": "How does parseDate convert input values into a JavaScript Date?",
+      "expected_behavior": "answer",
+      "expected_answer_summary": "parseDate handles null/Date/ISO regex strings and falls back to new Date(date).",
+      "preview_status": "ready",
+      "snapshot_id": "4b3a8d70d9955b5f",
+      "evidence_digest": "5fba134c5e82216a16653390",
+      "consent_digest": "1f912974aaecd172cbcfbb9e5cb80eff",
+      "evidence_count": 6,
+      "evidence_files": [
+        {
+          "id": "E1",
+          "path": "src/index.js",
+          "symbol_name": "parseDate",
+          "start_line": 63,
+          "end_line": 83
+        },
+        {
+          "id": "E2",
+          "path": "src/plugin/bigIntSupport/index.js",
+          "symbol_name": "parseDate",
+          "start_line": 5,
+          "end_line": 11
+        },
+        {
+          "id": "E3",
+          "path": "src/plugin/arraySupport/index.js",
+          "symbol_name": "parseDate",
+          "start_line": 3,
+          "end_line": 18
+        },
+        {
+          "id": "E4",
+          "path": "src/plugin/negativeYear/index.js",
+          "symbol_name": "parseDate",
+          "start_line": 4,
+          "end_line": 21
+        },
+        {
+          "id": "E5",
+          "path": "src/plugin/objectSupport/index.js",
+          "symbol_name": "parseDate",
+          "start_line": 9,
+          "end_line": 33
+        },
+        {
+          "id": "E6",
+          "path": "src/utils.js",
+          "symbol_name": "isUndefined",
+          "start_line": 46,
+          "end_line": 46
+        }
+      ],
+      "input_tokens_estimate": 1702,
+      "estimated_output_tokens": 180
+    },
+    {
+      "id": "tw-1",
+      "repo": "tailwind-merge",
+      "commit": "74c854dd4183a8a112630ad9642ca62b72d43e7f",
+      "category": "single_function",
+      "question": "How does createLruCache manage cached entries and eviction?",
+      "expected_behavior": "answer",
+      "expected_answer_summary": "Maintains cache and previousCache Maps; swaps when cacheSize reaches maxCacheSize.",
+      "preview_status": "ready",
+      "snapshot_id": "600a2d48c6d0fe3c",
+      "evidence_digest": "a01b1a3742320f419d4fd3e7",
+      "consent_digest": "002e92e0653c0c0ead68c85514d11e12",
+      "evidence_count": 1,
+      "evidence_files": [
+        {
+          "id": "E1",
+          "path": "packages/tailwind-merge/src/lib/lru-cache.ts",
+          "symbol_name": "createLruCache",
+          "start_line": 9,
+          "end_line": 54
+        }
+      ],
+      "input_tokens_estimate": 687,
+      "estimated_output_tokens": 180
+    },
+    {
+      "id": "tw-2",
+      "repo": "tailwind-merge",
+      "commit": "74c854dd4183a8a112630ad9642ca62b72d43e7f",
+      "category": "multi_file_flow",
+      "question": "How does createTailwindMerge initialize class group lookup and caching?",
+      "expected_behavior": "answer",
+      "expected_answer_summary": "Creates config utils, sets up LRU cache, and invokes mergeClassList.",
+      "preview_status": "ready",
+      "snapshot_id": "600a2d48c6d0fe3c",
+      "evidence_digest": "7601d6b81de919b8169aad49",
+      "consent_digest": "b14e3cf3593454144e426146fde619ad",
+      "evidence_count": 6,
+      "evidence_files": [
+        {
+          "id": "E1",
+          "path": "packages/tailwind-merge/src/lib/create-tailwind-merge.ts",
+          "symbol_name": "createTailwindMerge",
+          "start_line": 11,
+          "end_line": 50
+        },
+        {
+          "id": "E2",
+          "path": "packages/tailwind-merge/src/lib/config-utils.ts",
+          "symbol_name": null,
+          "start_line": 1,
+          "end_line": 28
+        },
+        {
+          "id": "E3",
+          "path": "packages/configurator/src/generate.ts",
+          "symbol_name": "generateFromDesignSystems",
+          "start_line": 68,
+          "end_line": 146
+        },
+        {
+          "id": "E4",
+          "path": "packages/tailwind-merge/src/lib/merge-configs.ts",
+          "symbol_name": "mergeConfigs",
+          "start_line": 3,
+          "end_line": 42
+        },
+        {
+          "id": "E5",
+          "path": "packages/configurator/src/augment.ts",
+          "symbol_name": "buildAugmentations",
+          "start_line": 45,
+          "end_line": 134
+        },
+        {
+          "id": "E6",
+          "path": "packages/tailwind-merge/src/lib/merge-classlist.ts",
+          "symbol_name": "mergeClassList",
+          "start_line": 6,
+          "end_line": 95
+        }
+      ],
+      "input_tokens_estimate": 3849,
+      "estimated_output_tokens": 180
+    },
+    {
+      "id": "tw-7",
+      "repo": "tailwind-merge",
+      "commit": "74c854dd4183a8a112630ad9642ca62b72d43e7f",
+      "category": "symbol_in_unsupported",
+      "question": "How does createLruCache persist entries to a Redis Cluster?",
+      "expected_behavior": "llm_abstain",
+      "expected_answer_summary": "createLruCache is purely in-memory; zero Redis code exists so the LLM must abstain.",
+      "preview_status": "ready",
+      "snapshot_id": "600a2d48c6d0fe3c",
+      "evidence_digest": "a01b1a3742320f419d4fd3e7",
+      "consent_digest": "5fd5b0f1b1ab07a921e77775e2a01ba0",
+      "evidence_count": 1,
+      "evidence_files": [
+        {
+          "id": "E1",
+          "path": "packages/tailwind-merge/src/lib/lru-cache.ts",
+          "symbol_name": "createLruCache",
+          "start_line": 9,
+          "end_line": 54
+        }
+      ],
+      "input_tokens_estimate": 687,
+      "estimated_output_tokens": 180
+    },
+    {
+      "id": "uf-1",
+      "repo": "ufo",
+      "commit": "f06c800d0c59f2a4a1b9ba65eb6cb61a84419be6",
+      "category": "single_function",
+      "question": "How does parseURL split a URL string into protocol, host, pathname, search, and hash?",
+      "expected_behavior": "answer",
+      "expected_answer_summary": "Extracts protocol, auth/host via parseHost, and path/search/hash via parsePath.",
+      "preview_status": "ready",
+      "snapshot_id": "99881d7fba3ba38c",
+      "evidence_digest": "a2b903c3f5d0c9e2270d77ee",
+      "consent_digest": "62f1f9525944b79e85ce31c484d9b53a",
+      "evidence_count": 6,
+      "evidence_files": [
+        {
+          "id": "E1",
+          "path": "src/parse.ts",
+          "symbol_name": "parseURL",
+          "start_line": 29,
+          "end_line": 95
+        },
+        {
+          "id": "E2",
+          "path": "src/url.ts",
+          "symbol_name": "constructor",
+          "start_line": 23,
+          "end_line": 38
+        },
+        {
+          "id": "E3",
+          "path": "src/parse.ts",
+          "symbol_name": "stringifyParsedURL",
+          "start_line": 165,
+          "end_line": 195
+        },
+        {
+          "id": "E4",
+          "path": "src/utils.ts",
+          "symbol_name": "normalizeURL",
+          "start_line": 578,
+          "end_line": 604
+        },
+        {
+          "id": "E5",
+          "path": "src/utils.ts",
+          "symbol_name": "withoutHost",
+          "start_line": 761,
+          "end_line": 775
+        },
+        {
+          "id": "E6",
+          "path": "src/query.ts",
+          "symbol_name": "parseQuery",
+          "start_line": 27,
+          "end_line": 75
+        }
+      ],
+      "input_tokens_estimate": 3062,
+      "estimated_output_tokens": 180
+    },
+    {
+      "id": "ns-1",
+      "repo": "nanostores",
+      "commit": "6761cd349b050d10df0d5b6b857806943a38bca7",
+      "category": "single_function",
+      "question": "How does atom create a reactive store with get, set, listen, and notify?",
+      "expected_behavior": "answer",
+      "expected_answer_summary": "Returns a store object managing listeners, queued notifications, and lc counter.",
+      "preview_status": "ready",
+      "snapshot_id": "ac3b4526b2e5ef83",
+      "evidence_digest": "b0651aa8728890b552ec736f",
+      "consent_digest": "780c50339615e6d30630a279e8c8e33b",
+      "evidence_count": 6,
+      "evidence_files": [
+        {
+          "id": "E1",
+          "path": "atom/index.js",
+          "symbol_name": "atom",
+          "start_line": 60,
+          "end_line": 147
+        },
+        {
+          "id": "E2",
+          "path": "index.js",
+          "symbol_name": null,
+          "start_line": 1,
+          "end_line": 24
+        },
+        {
+          "id": "E3",
+          "path": "computed/index.js",
+          "symbol_name": "computedStore",
+          "start_line": 6,
+          "end_line": 70
+        },
+        {
+          "id": "E4",
+          "path": "atom/errors.ts",
+          "symbol_name": null,
+          "start_line": 1,
+          "end_line": 58
+        },
+        {
+          "id": "E5",
+          "path": "lifecycle/index.js",
+          "symbol_name": "onMount",
+          "start_line": 119,
+          "end_line": 162
+        },
+        {
+          "id": "E6",
+          "path": "listen-keys/index.js",
+          "symbol_name": "listenKeys",
+          "start_line": 3,
+          "end_line": 28
+        }
+      ],
+      "input_tokens_estimate": 3521,
+      "estimated_output_tokens": 180
+    },
+    {
+      "id": "mk-1",
+      "repo": "marked",
+      "commit": "3a833f4ea6172623349ce5514f14208b31dd29ef",
+      "category": "single_function",
+      "question": "How does _Parser.parse turn block tokens into HTML?",
+      "expected_behavior": "answer",
+      "expected_answer_summary": "Loops over tokens and dispatches to renderer methods or parseInline.",
+      "preview_status": "ready",
+      "snapshot_id": "7f29c0b81b3df304",
+      "evidence_digest": "8e92ef162eb052629b0402cc",
+      "consent_digest": "acf9a0b0d6991ebb77d3ddca0f6d4bd7",
+      "evidence_count": 3,
+      "evidence_files": [
+        {
+          "id": "E1",
+          "path": "src/Instance.ts",
+          "symbol_name": "parse",
+          "start_line": 350,
+          "end_line": 422
+        },
+        {
+          "id": "E2",
+          "path": "src/Parser.ts",
+          "symbol_name": "parse",
+          "start_line": 40,
+          "end_line": 126
+        },
+        {
+          "id": "E3",
+          "path": "src/Parser.ts",
+          "symbol_name": "parseInline",
+          "start_line": 128,
+          "end_line": 207
+        }
+      ],
+      "input_tokens_estimate": 2852,
+      "estimated_output_tokens": 180
+    }
+  ]
+}
