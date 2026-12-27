@@ -6,6 +6,7 @@ from collections import defaultdict
 from contextlib import contextmanager
 import os
 from pathlib import Path
+import re
 import threading
 from typing import Iterator
 
@@ -421,13 +422,83 @@ def lexical_dashboard_clusters(root: Path, count: int = 3) -> dict[str, object]:
     }
 
 
+_IDENT_RE = re.compile(r"\b[A-Za-z_$][A-Za-z0-9_$]*\b")
+_MAX_EMBED_DOC_CHARS = 220
+_MAX_EMBED_SYMBOLS = 8
+
+
+def _load_chunk_embed_meta(
+    root: Path,
+    chunks: list[Chunk],
+    valid: set[str],
+) -> dict[str, dict[str, object]]:
+    """Load bounded schema v3 metadata (verified .d.ts docs, imports, calls) per chunk."""
+    if not chunks:
+        return {}
+    meta: dict[str, dict[str, object]] = {}
+    with open_lexical_index(root) as index, index.snapshot():
+        docs_by_sym: dict[tuple[str, str], str] = {}
+        for row in index.list_all_symbol_docs():
+            rt = str(row["runtime_path"])
+            doc_src = str(row["doc_source_path"])
+            if rt in valid and doc_src in valid:
+                key = (rt, str(row["symbol_name"]))
+                if key not in docs_by_sym:
+                    docs_by_sym[key] = str(row["doc_text"])[:_MAX_EMBED_DOC_CHARS]
+        imports_by_file: dict[str, list[str]] = defaultdict(list)
+        seen_imp: dict[str, set[str]] = defaultdict(set)
+        for fp, syms in index.list_all_imported_symbols().items():
+            if fp not in valid:
+                continue
+            for sym in syms:
+                if sym["type_only"] or not sym["target"]:
+                    continue
+                tgt = str(sym["target"])
+                if tgt not in valid:
+                    continue
+                local_name = str(sym["local_name"])
+                if local_name and local_name not in seen_imp[fp]:
+                    seen_imp[fp].add(local_name)
+                    imports_by_file[fp].append(local_name)
+        calls_by_chunk: dict[str, list[str]] = defaultdict(list)
+        seen_calls: dict[str, set[str]] = defaultdict(set)
+        for row in index.list_all_chunk_calls():
+            caller_id = str(row["caller_chunk_id"])
+            via = str(row["via_symbol"])
+            if via and via not in seen_calls[caller_id]:
+                seen_calls[caller_id].add(via)
+                if len(calls_by_chunk[caller_id]) < _MAX_EMBED_SYMBOLS:
+                    calls_by_chunk[caller_id].append(via)
+
+    for chunk in chunks:
+        entry: dict[str, object] = {}
+        if chunk.name:
+            doc = docs_by_sym.get((chunk.path, chunk.name))
+            if doc:
+                entry["doc"] = doc
+        file_imps = imports_by_file.get(chunk.path)
+        if file_imps:
+            tokens = set(_IDENT_RE.findall(chunk.text))
+            matched = [name for name in file_imps if name in tokens][:_MAX_EMBED_SYMBOLS]
+            if matched:
+                entry["imports"] = matched
+        calls = calls_by_chunk.get(chunk.id)
+        if calls:
+            entry["calls"] = calls
+        if entry:
+            meta[chunk.id] = entry
+    return meta
+
+
 def lexical_dashboard_chunks(root: Path, limit: int = MAX_BROWSER_CHUNKS) -> dict[str, object]:
     """Return directory-stratified fresh code chunks for browser-local embedding."""
     capped = max(1, min(limit, MAX_BROWSER_CHUNKS))
     chunks, stale, total_available, count_truncated = _lexical_chunks_for_ml(root, capped)
-    # Cap per-chunk display text at 4,000 chars (never truncating 90-line slices mid-function;
-    # semanticWorker still embeds only the first ~900 chars for CPU efficiency). Enforce the
-    # 3.0 MB total payload budget in directory-stratified round-robin order so no tail directory is dropped.
+    valid_paths = {c.path for c in chunks}
+    embed_meta_map = _load_chunk_embed_meta(root, list(chunks), valid_paths)
+    # Cap per-chunk display text at 4,000 chars (exact runtime source text is preserved;
+    # browser input-v2 builds a structured tokenizer-aware representation separately).
+    # Enforce the 3.0 MB total payload budget in directory-stratified round-robin order.
     max_total_chars = 3_000_000
     by_dir: dict[str, list[Chunk]] = defaultdict(list)
     for chunk in sorted(chunks, key=lambda c: (c.path, c.start_line, c.id)):
@@ -435,7 +506,7 @@ def lexical_dashboard_chunks(root: Path, limit: int = MAX_BROWSER_CHUNKS) -> dic
         bucket = "/".join(parts[:2]) if len(parts) > 2 else parts[0]
         by_dir[bucket].append(chunk)
     buckets = sorted(by_dir.values(), key=lambda items: items[0].path)
-    selected_chunks: list[tuple[Chunk, str]] = []
+    selected_chunks: list[tuple[Chunk, str, dict[str, object] | None]] = []
     used = 0
     idx = 0
     while True:
@@ -446,19 +517,24 @@ def lexical_dashboard_chunks(root: Path, limit: int = MAX_BROWSER_CHUNKS) -> dic
                 continue
             chunk = bucket[idx]
             text = chunk.text[:4000]
-            if used + len(text) > max_total_chars and selected_chunks:
+            em = embed_meta_map.get(chunk.id)
+            em_size = len(str(em)) if em else 0
+            if used + len(text) + em_size > max_total_chars and selected_chunks:
                 stopped = True
                 break
-            used += len(text)
-            selected_chunks.append((chunk, text))
+            used += len(text) + em_size
+            selected_chunks.append((chunk, text, em))
             progressed = True
         if stopped or not progressed:
             break
         idx += 1
     selected_chunks.sort(key=lambda item: item[0].id)
-    selected: list[dict[str, object]] = [
-        {**chunk.to_dict(), "text": text} for chunk, text in selected_chunks
-    ]
+    selected: list[dict[str, object]] = []
+    for chunk, text, em in selected_chunks:
+        item = {**chunk.to_dict(), "text": text}
+        if em:
+            item["embed_meta"] = em
+        selected.append(item)
     total_dirs = len({c.path.split("/")[0] for c in chunks})
     covered_dirs = len({str(c["path"]).split("/")[0] for c in selected})
     truncated = count_truncated or len(selected) < total_available

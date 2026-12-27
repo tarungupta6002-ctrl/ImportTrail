@@ -2,7 +2,16 @@
 import type { MLChunk } from '../api/types';
 import type { Tensor } from '@huggingface/transformers';
 import type * as TransformersRuntime from '@huggingface/transformers';
-import { chunkInput, inputDigest, takeBatch, validVector, type PreparedInput } from './embeddingPlan';
+import {
+  DEFAULT_TARGET_TOKENS,
+  EMBEDDING_INPUT_VERSION,
+  chunkInput,
+  estimateCodeTokens,
+  inputDigest,
+  takeBatch,
+  validVector,
+  type PreparedInput,
+} from './embeddingPlan';
 import { clearVectorCache, readVectorCache, writeVectorCache } from './vectorCache';
 
 export const BROWSER_MODEL_ID = 'Xenova/all-MiniLM-L6-v2';
@@ -12,6 +21,7 @@ const ETA_MIN_EMBEDDED = 12;
 const ETA_MIN_ELAPSED_MS = 2500;
 type Backend = 'wasm' | 'webgpu';
 type FeatureExtractor = ((input: string | string[], options: { pooling: 'mean'; normalize: boolean }) => Promise<Tensor>) & {
+  tokenizer?: (text: string, options?: { truncation?: boolean }) => { input_ids?: { dims?: number[]; data?: unknown } };
   dispose: () => Promise<void>;
 };
 type Request = { id: number } & (
@@ -85,6 +95,26 @@ function estimateEtaMs(remainingUnique: number, embeddedUnique: number, elapsedM
   return Math.round((elapsedMs / embeddedUnique) * remainingUnique);
 }
 
+function makeTokenCounter(model: FeatureExtractor): ((text: string) => number) | undefined {
+  const tok = model.tokenizer;
+  if (typeof tok !== 'function') return undefined;
+  return (text: string) => {
+    try {
+      const encoded = tok(text, { truncation: false });
+      const dims = encoded?.input_ids?.dims;
+      if (Array.isArray(dims) && dims.length >= 2 && Number.isFinite(dims[1])) {
+        return Math.max(0, Number(dims[1]) - 2);
+      }
+      if (Array.isArray(encoded?.input_ids)) {
+        return Math.max(0, encoded.input_ids.length - 2);
+      }
+    } catch {
+      // Fall back to deterministic code estimator if tokenizer throws.
+    }
+    return estimateCodeTokens(text);
+  };
+}
+
 async function handle(message: Request, token: number): Promise<void> {
   const { id } = message;
   if (message.type === 'load') {
@@ -95,7 +125,10 @@ async function handle(message: Request, token: number): Promise<void> {
     const model = await ensureModel(id);
     check(token);
     const started = performance.now();
-    const identity = await inputDigest(`${message.root}\n${BROWSER_MODEL_ID}\n${BROWSER_MODEL_COMMIT}\n${dtype}\n${backend}\ninput-v1`);
+    const countTokens = makeTokenCounter(model);
+    const identity = await inputDigest(
+      `${message.root}\n${BROWSER_MODEL_ID}\n${BROWSER_MODEL_COMMIT}\n${dtype}\n${backend}\n${EMBEDDING_INPUT_VERSION}\n${DEFAULT_TARGET_TOKENS}`,
+    );
     if (identity !== cacheIdentity) { vectors.clear(); cacheIdentity = identity; }
     let cacheWarning: string | null = null;
     if (message.persistent) {
@@ -110,13 +143,16 @@ async function handle(message: Request, token: number): Promise<void> {
     const retained = new Map<string, Float32Array>();
     let done = 0, reused = 0, embedded = 0;
     for (let i = 0; i < message.chunks.length; i++) {
-      const input = chunkInput(message.chunks[i]);
+      const input = chunkInput(message.chunks[i], { maxTokens: DEFAULT_TARGET_TOKENS, countTokens });
       const key = await inputDigest(input);
       check(token);
       const cached = vectors.get(key);
       if (cached) { result[i] = cached; retained.set(key, cached); done++; reused++; }
       else if (pending.has(key)) pending.get(key)!.indices.push(i);
-      else pending.set(key, { key, indices: [i], input, estimatedTokens: Math.max(1, Math.ceil(input.length / 4)) });
+      else {
+        const est = countTokens ? countTokens(input) : estimateCodeTokens(input);
+        pending.set(key, { key, indices: [i], input, estimatedTokens: Math.max(1, est + 2) });
+      }
       if (i % 32 === 0) await yieldWorker();
     }
     const order = [...pending.values()].sort((a, b) => a.input.length - b.input.length || a.indices[0] - b.indices[0]);

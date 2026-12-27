@@ -169,3 +169,43 @@ def test_fresh_paths_resolves_unnormalized_root(tmp_path: Path) -> None:
     valid, stale = _fresh_paths(unnormalized, (meta,))
     assert valid == {"index.ts"}
     assert stale == set()
+
+
+def test_lexical_dashboard_chunks_attaches_verified_embed_meta(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from importtrail.ml.dashboard import lexical_dashboard_chunks
+
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "cache"))
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "math.js").write_text(
+        "export function sumValues(a, b) {\n  return a + b;\n}\n",
+        encoding="utf-8",
+    )
+    (repo / "math.d.ts").write_text(
+        "/** Adds two numeric values together. */\n"
+        "export declare function sumValues(a: number, b: number): number;\n",
+        encoding="utf-8",
+    )
+    (repo / "app.js").write_text(
+        "import { sumValues } from './math';\n"
+        "export function total(x, y) {\n  return sumValues(x, y);\n}\n",
+        encoding="utf-8",
+    )
+
+    index_repository_lexical(repo)
+    from importtrail.rag.indexing import open_lexical_index
+    with open_lexical_index(repo) as idx:
+        orig_total = next(c for c in idx.list_chunks() if c.name == "total")
+    payload = lexical_dashboard_chunks(repo, limit=50)
+    by_name = {c["name"]: c for c in payload["chunks"] if c["name"]}
+    assert by_name["sumValues"]["embed_meta"]["doc"] == "Adds two numeric values together."
+    assert "sumValues" in by_name["total"]["embed_meta"]["calls"]
+    assert "sumValues" in by_name["total"]["embed_meta"]["imports"]
+    # Original runtime source text and line range remain untouched.
+    assert by_name["total"]["text"] == orig_total.text
+    assert by_name["total"]["start_line"] == orig_total.start_line
+    assert by_name["total"]["end_line"] == orig_total.end_line
+

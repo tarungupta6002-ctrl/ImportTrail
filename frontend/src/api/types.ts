@@ -102,6 +102,12 @@ export interface GitHubSnapshot {
   partial?: boolean;
 }
 
+export interface MLChunkEmbedMeta {
+  doc?: string;
+  imports?: string[];
+  calls?: string[];
+}
+
 export interface MLChunk {
   id: string;
   path: string;
@@ -110,6 +116,7 @@ export interface MLChunk {
   start_line: number;
   end_line: number;
   text: string;
+  embed_meta?: MLChunkEmbedMeta;
 }
 
 export type IndexState = 'missing' | 'empty' | 'stale' | 'failed' | 'ready';

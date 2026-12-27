@@ -14,7 +14,7 @@ let tokenizer: ReturnType<typeof vi.fn>;
 let events: Record<string,unknown>[];
 afterEach(()=>{vi.unstubAllGlobals();self.onmessage=null});
 beforeEach(async()=>{
- vi.stubGlobal('crypto',{subtle:{digest:async (_:string,data:Uint8Array)=>new Uint8Array(32).map((_,i)=>data[i%data.length]??0).buffer}});
+ // Use the runtime's real WebCrypto SHA-256 digest (do not mock with a partial byte hash).
  vi.resetModules();vi.clearAllMocks();
  mocks.read.mockResolvedValue(null);mocks.write.mockResolvedValue(undefined);mocks.clear.mockResolvedValue(undefined);
  events=[];let next=1;
@@ -78,4 +78,22 @@ it('keeps etaMs null before enough samples complete and prevents stale search re
  const inv=requests({type:'invalidate'});releaseSearch();
  expect((await searching).type).toBe('error');await inv;
  expect(events.some(e=>e.type==='results')).toBe(false);
+});
+it('invalidates cached vectors when embed_meta changes and uses input-v2 identity',async()=>{
+ await requests({type:'index',root:'repo',chunks:[chunk],persistent:true});
+ expect(mocks.write).toHaveBeenCalledTimes(1);
+ const firstId=(mocks.write.mock.calls[0][0] as {identity:string}).identity;
+ expect(firstId).toBeTypeOf('string');
+ // Unchanged chunk reuses cached vector.
+ const reuse=await requests({type:'index',root:'repo',chunks:[chunk]});
+ expect(reuse.reused).toBe(1);
+ // Changing verified .d.ts doc metadata must trigger re-embedding.
+ const updated=await requests({type:'index',root:'repo',chunks:[{...chunk,embed_meta:{doc:'Verified doc'}}]});
+ expect(updated.embedded).toBe(1);
+ expect(updated.reused).toBe(0);
+ // Stale input-v1 snapshot must not be reused.
+ mocks.read.mockResolvedValueOnce({identity:'legacy-input-v1-id',entries:[['k',new Float32Array(384).fill(0.2)]]});
+ await requests({type:'clear'});
+ const fresh=await requests({type:'index',root:'repo',chunks:[chunk],persistent:true});
+ expect(fresh.embedded).toBe(1);
 });
