@@ -53,6 +53,8 @@ class LexicalClusterRequest(BaseModel):
 class LexicalChunksRequest(BaseModel):
     path: str = Field(min_length=1)
     limit: int = Field(default=2000, ge=1, le=2000)
+    offset: int = Field(default=0, ge=0, le=5000)
+    include_graph_summary: bool = True
 
 
 def _error(error: Exception, *, hosted: bool = False) -> HTTPException:
@@ -174,7 +176,12 @@ def create_ml_router(
         try:
             def _run() -> dict[str, object]:
                 with _root_ctx(payload.path, request) as root:
-                    return lexical_dashboard_chunks(root, payload.limit)
+                    return lexical_dashboard_chunks(
+                        root,
+                        payload.limit,
+                        offset=payload.offset,
+                        include_graph_summary=payload.include_graph_summary,
+                    )
             return await run_in_threadpool(_run)
         except (OSError, ValueError, RuntimeError, RecursionError) as error:
             raise _error(error, hosted=_hosted()) from error

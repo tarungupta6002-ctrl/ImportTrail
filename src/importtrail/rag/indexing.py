@@ -280,19 +280,20 @@ def _index_repository(root: Path | str, provider: EmbeddingProvider | None, *,
                         for chunk, vector in zip(batch_chunks, vectors, strict=True)
                     ]
 
-            for relative, file_chunks, raw_imports, exports, raw_symbols in batch_parsed:
-                index.put_file(current[relative])
-                for chunk in file_chunks:
-                    index.put_chunk(chunk)
+            batch_files = [current[rel] for rel, _fc, _ri, _exp, _rs in batch_parsed]
+            batch_all_chunks = [chunk for _rel, fchunks, _ri, _exp, _rs in batch_parsed for chunk in fchunks]
+            index.put_files_bulk(batch_files)
+            index.put_chunks_bulk(batch_all_chunks, assume_new=True)
+            for relative, _file_chunks, raw_imports, exports, raw_symbols in batch_parsed:
                 resolved = tuple(_resolve(repository, item, available, aliases) for item in raw_imports)
-                index.put_imports(relative, resolved)
+                index.put_imports(relative, resolved, skip_delete=True)
                 target_by_key = {(rec.line, rec.specifier): rec.target for rec in resolved}
                 resolved_symbols = tuple(
                     (sym, target_by_key.get((sym.line, sym.specifier)))
                     for sym in raw_symbols
                 )
-                index.put_imported_symbols(relative, resolved_symbols)
-                index.put_exports(relative, exports)
+                index.put_imported_symbols(relative, resolved_symbols, skip_delete=True)
+                index.put_exports(relative, exports, skip_delete=True)
                 reresolved += len(resolved)
             for embedding in batch_embeddings:
                 index.put_embedding(embedding)

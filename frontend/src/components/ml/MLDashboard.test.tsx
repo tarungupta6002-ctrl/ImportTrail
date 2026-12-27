@@ -9,7 +9,32 @@ const api = vi.hoisted(() => ({
   lexicalStatus: vi.fn(), lexicalIndex: vi.fn(),
   mlLexicalSimilar: vi.fn(), mlLexicalClusters: vi.fn(), mlLexicalChunks: vi.fn(),
 }));
+const browserEngineMock = vi.hoisted(() => ({
+  loadModel: vi.fn().mockResolvedValue({ backend: 'wasm' }),
+  indexChunks: vi.fn().mockImplementation(async (_root: string, chunks: unknown[]) => chunks.length),
+  search: vi.fn().mockResolvedValue({ query: 'q', model: 'mock', revision: 'r', hits: [], stale_files: [] }),
+  cancel: vi.fn().mockResolvedValue(undefined),
+  unload: vi.fn().mockResolvedValue(undefined),
+  clear: vi.fn().mockResolvedValue(undefined),
+  invalidate: vi.fn().mockResolvedValue(undefined),
+}));
 vi.mock('../../api/client', () => api);
+vi.mock('../../ml/browserSemantic', async (importOriginal) => {
+  const actual = await importOriginal() as Record<string, unknown>;
+  return {
+    ...actual,
+    browserSemanticSupported: () => true,
+    BrowserSemanticEngine: class {
+      loadModel = browserEngineMock.loadModel;
+      indexChunks = browserEngineMock.indexChunks;
+      search = browserEngineMock.search;
+      cancel = browserEngineMock.cancel;
+      unload = browserEngineMock.unload;
+      clear = browserEngineMock.clear;
+      invalidate = browserEngineMock.invalidate;
+    },
+  };
+});
 const chunk = { id: 'a:1', path: 'src/a.ts', kind: 'function' as const, name: 'alpha',
   start_line: 2, end_line: 4, text: 'function alpha() { return 1; }' };
 const other = { ...chunk, id: 'b:1', path: 'src/b.ts', name: 'beta', text: 'function beta() { return 2; }' };
@@ -279,4 +304,57 @@ it('keeps advanced browser settings collapsed by default in hosted search', asyn
   const advanced = container.querySelector('details.ml-advanced');
   expect(advanced).toBeInTheDocument();
   expect(advanced).not.toHaveAttribute('open');
+});
+
+it('loads paginated lexical chunks across multiple pages and rejects mid-pagination snapshot changes', async () => {
+  browserEngineMock.indexChunks.mockClear();
+  api.mlStatus.mockResolvedValue({
+    indexed: false, state: 'empty', file_count: 0, chunk_count: 0,
+    configuration_stale: false, model: 'fixture-code', revision: 'rev-1',
+    ml_extra_installed: false, model_cached: false, model_ready: false,
+    availability_reason: 'Hosted mode.',
+  });
+  api.lexicalStatus.mockResolvedValue({
+    indexed: true, state: 'ready', mode: 'lexical', lexical_ready: true,
+    file_count: 2, chunk_count: 2, configuration_stale: false,
+  });
+  api.mlLexicalChunks
+    .mockResolvedValueOnce({
+      chunks: [chunk], stale_files: [], truncated: true, has_more: true,
+      offset: 0, next_offset: 1, snapshot_id: 'snap-1', total_available: 2,
+      directories_covered: 1, directories_total: 1,
+      graph_summary: { fileInDegree: { 'src/a.ts': 1 } },
+    })
+    .mockResolvedValueOnce({
+      chunks: [chunk, other], stale_files: [], truncated: false, has_more: false,
+      offset: 1, next_offset: null, snapshot_id: 'snap-1', total_available: 2,
+      directories_covered: 1, directories_total: 1,
+    });
+
+  const user = userEvent.setup();
+  render(<MLDashboard root="gh:paged" serverMode="hosted" onSelectFile={vi.fn()} />);
+  await screen.findByText(/2 indexed files/);
+  await user.click(screen.getByRole('tab', { name: 'Semantic search' }));
+  await user.click(screen.getByRole('button', { name: /Download & load model/i }));
+
+  expect(await screen.findByText(/2\/2 chunks/i)).toBeInTheDocument();
+  expect(api.mlLexicalChunks).toHaveBeenNthCalledWith(1, 'gh:paged', 2000, 0, true, expect.any(AbortSignal));
+  expect(api.mlLexicalChunks).toHaveBeenNthCalledWith(2, 'gh:paged', 1999, 1, false, expect.any(AbortSignal));
+  expect(browserEngineMock.indexChunks).toHaveBeenCalledTimes(1);
+  // Defensive deduplication kept exact 2 unique chunks (chunk + other).
+  expect((browserEngineMock.indexChunks.mock.calls[0][1] as unknown[]).length).toBe(2);
+
+  // Now simulate snapshot_id changing mid-pagination -> must surface retry error cleanly.
+  api.mlLexicalChunks.mockReset();
+  api.mlLexicalChunks
+    .mockResolvedValueOnce({
+      chunks: [chunk], stale_files: [], truncated: true, has_more: true,
+      offset: 0, next_offset: 1, snapshot_id: 'snap-A', total_available: 2,
+    })
+    .mockResolvedValueOnce({
+      chunks: [other], stale_files: [], truncated: false, has_more: false,
+      offset: 1, next_offset: null, snapshot_id: 'snap-B', total_available: 2,
+    });
+  await user.click(screen.getByRole('button', { name: 'Refresh' }));
+  expect(await screen.findByText(/keyword index changed while loading chunks/i)).toBeInTheDocument();
 });

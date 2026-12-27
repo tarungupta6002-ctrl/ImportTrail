@@ -54,8 +54,18 @@ export function mlLexicalClusters(path: string, count: number): Promise<MLCluste
   return postJson('/api/ml/lexical/clusters', { path, count });
 }
 
-export function mlLexicalChunks(path: string, limit = 2000): Promise<LexicalChunksResult> {
-  return postJson('/api/ml/lexical/chunks', { path, limit });
+export function mlLexicalChunks(
+  path: string,
+  limit = 2000,
+  offset = 0,
+  includeGraphSummary = true,
+  signal?: AbortSignal,
+): Promise<LexicalChunksResult> {
+  return postJson(
+    '/api/ml/lexical/chunks',
+    { path, limit, offset, include_graph_summary: includeGraphSummary },
+    signal,
+  );
 }
 
 export function githubSource(snapshot: GitHubSnapshot, path: string, line?: number, endLine?: number): string {

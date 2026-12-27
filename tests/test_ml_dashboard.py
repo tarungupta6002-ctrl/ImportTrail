@@ -198,3 +198,84 @@ def test_lexical_dashboard_chunks_retains_top_level_cli_module(
     assert ("bin/tool.js", "module") in ids
     # Pure declaration library file should still exclude its redundant whole-file module chunk.
     assert ("lib.js", "module") not in ids
+
+
+def test_lexical_dashboard_chunks_paginates_without_overlap_and_tracks_snapshot(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from importtrail.ml.dashboard import lexical_dashboard_chunks
+    from importtrail.rag.service import index_codebase_lexical
+
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "cache"))
+    for idx in range(5):
+        (tmp_path / f"mod_{idx}.ts").write_text(
+            f"export function fn_{idx}(x: number) {{ return x + {idx}; }}\n",
+            encoding="utf-8",
+        )
+    index_codebase_lexical(tmp_path)
+
+    p0 = lexical_dashboard_chunks(tmp_path, limit=2, offset=0, include_graph_summary=True)
+    assert p0["selected_count"] == 2
+    assert p0["has_more"] is True
+    assert p0["truncated"] is True
+    assert p0["next_offset"] == 2
+    assert "graph_summary" in p0
+
+    p1 = lexical_dashboard_chunks(tmp_path, limit=2, offset=2, include_graph_summary=False)
+    assert p1["selected_count"] == 2
+    assert p1["has_more"] is True
+    assert p1["next_offset"] == 4
+    assert "graph_summary" not in p1
+    assert p1["snapshot_id"] == p0["snapshot_id"]
+
+    p2 = lexical_dashboard_chunks(tmp_path, limit=2, offset=4, include_graph_summary=False)
+    assert p2["selected_count"] == 1
+    assert p2["has_more"] is False
+    assert p2["truncated"] is False
+    assert p2["next_offset"] is None
+    assert p2["snapshot_id"] == p0["snapshot_id"]
+
+    all_ids = [c["id"] for page in (p0, p1, p2) for c in page["chunks"]]
+    assert len(all_ids) == len(set(all_ids)) == p0["total_available"] == 5
+
+    # Modifying one source file and re-indexing must produce a new snapshot_id.
+    (tmp_path / "mod_0.ts").write_text(
+        "export function fn_0(x: number) { return x + 999; }\n",
+        encoding="utf-8",
+    )
+    index_codebase_lexical(tmp_path)
+    after = lexical_dashboard_chunks(tmp_path, limit=2, offset=0)
+    assert after["snapshot_id"] != p0["snapshot_id"]
+
+
+def test_put_chunks_bulk_preserves_fts_and_rejects_traversal(tmp_path: Path) -> None:
+    from importtrail.ml.models import Chunk
+    from importtrail.rag.indexing import open_lexical_index
+    from importtrail.rag.storage import FileMetadata
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "a.ts").write_text("export function bulkAlpha() { return 1; }\n", encoding="utf-8")
+    (repo / "b.ts").write_text("export function bulkBeta() { return 2; }\n", encoding="utf-8")
+    db = tmp_path / "index.sqlite3"
+    with open_lexical_index(repo, database_path=db) as idx, idx.transaction():
+        idx.put_files_bulk([
+            FileMetadata("a.ts", "h1", 10, 1),
+            FileMetadata("b.ts", "h2", 10, 1),
+        ])
+        idx.put_chunks_bulk([
+            Chunk("a.ts:0-10:function", "a.ts", "function", "bulkAlpha", 1, 1, "export function bulkAlpha() { return 1; }"),
+            Chunk("b.ts:0-10:function", "b.ts", "function", "bulkBeta", 1, 1, "export function bulkBeta() { return 2; }"),
+        ], assume_new=True)
+        # Replacing an existing chunk with assume_new=False must delete its old FTS entry.
+        idx.put_chunks_bulk([
+            Chunk("a.ts:0-10:function", "a.ts", "function", "bulkGamma", 1, 1, "export function bulkGamma() { return 3; }"),
+        ], assume_new=False)
+        assert [cid for cid, _score in idx.lexical_matches("bulkAlpha")] == []
+        assert [cid for cid, _score in idx.lexical_matches("bulkGamma")] == ["a.ts:0-10:function"]
+        assert [cid for cid, _score in idx.lexical_matches("bulkBeta")] == ["b.ts:0-10:function"]
+        with pytest.raises(ValueError):
+            idx.put_chunks_bulk([
+                Chunk("bad", "../escape.ts", "function", "x", 1, 1, "x"),
+            ])

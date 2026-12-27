@@ -200,6 +200,10 @@ export interface LexicalChunksResult {
   chunks: MLChunk[];
   stale_files: string[];
   truncated: boolean;
+  has_more?: boolean;
+  offset?: number;
+  next_offset?: number | null;
+  snapshot_id?: string;
   total_available: number;
   selected_count?: number;
   coverage_ratio?: number;

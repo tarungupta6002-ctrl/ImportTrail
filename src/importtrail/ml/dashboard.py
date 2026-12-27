@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from collections import defaultdict
 from contextlib import contextmanager
+from hashlib import sha256
+import json
 import os
 from pathlib import Path
 import re
@@ -565,44 +567,87 @@ def _load_chunk_embed_meta(
     return meta
 
 
-def lexical_dashboard_chunks(root: Path, limit: int = MAX_BROWSER_CHUNKS) -> dict[str, object]:
-    """Return directory-stratified fresh code chunks for browser-local embedding."""
+def lexical_dashboard_chunks(
+    root: Path,
+    limit: int = MAX_BROWSER_CHUNKS,
+    *,
+    offset: int = 0,
+    include_graph_summary: bool = True,
+) -> dict[str, object]:
+    """Return bounded paginated fresh code chunks for browser-local embedding.
+
+    Preserves the 3.0 MB per-page payload budget while allowing clients to walk
+    every eligible chunk deterministically across pages (with snapshot_id revision
+    checks so concurrent re-indexing cannot mix chunk revisions).
+    """
+    if offset < 0:
+        raise ValueError("Chunk offset must be non-negative")
     capped = max(1, min(limit, MAX_BROWSER_CHUNKS))
-    chunks, stale, total_available, count_truncated = _lexical_chunks_for_ml(root, capped)
-    valid_paths = {c.path for c in chunks}
-    embed_meta_map = _load_chunk_embed_meta(root, list(chunks), valid_paths)
-    # Cap per-chunk display text at 4,000 chars (exact runtime source text is preserved;
-    # browser input-v2 builds a structured tokenizer-aware representation separately).
-    # Enforce the 3.0 MB total payload budget in directory-stratified round-robin order.
     max_total_chars = 3_000_000
+    status = lexical_index_status(root)
+    if not status["indexed"]:
+        raise ValueError("Keyword index is missing or empty; index this repository first")
+    max_files = _max_files()
+    max_bytes = _max_bytes()
+    max_chunks = _max_chunks()
+    with open_lexical_index(root) as index, index.snapshot():
+        files = index.list_files()
+        if len(files) > max_files or sum(file.size_bytes for file in files) > max_bytes:
+            raise MLLimitError("Keyword index exceeds the repository processing budget")
+        valid, stale_set = _fresh_paths(root, files)
+        all_chunks = [chunk for chunk in index.list_chunks() if chunk.path in valid]
+        if len(all_chunks) > max_chunks:
+            raise MLLimitError(f"Keyword index exceeds {max_chunks} chunks")
+        eligible = _select_eligible_chunks(all_chunks)
+        total_available = len(eligible)
+        total_dirs = len({c.path.split("/")[0] for c in eligible})
+        rev_payload = json.dumps(
+            {
+                "files": [(f.path, f.content_hash) for f in sorted(files, key=lambda item: item.path)],
+                "chunk_count": total_available,
+            },
+            separators=(",", ":"),
+        )
+        snapshot_id = sha256(rev_payload.encode("utf-8")).hexdigest()[:16]
+        valid_paths = {c.path for c in eligible}
+        graph_summary = _graph_summary_from_index(index, valid_paths) if include_graph_summary else None
+
+    # Deterministic directory-stratified round-robin order ensures every page is
+    # balanced across directories and pagination never repeats or skips a chunk.
     by_dir: dict[str, list[Chunk]] = defaultdict(list)
-    for chunk in sorted(chunks, key=lambda c: (c.path, c.start_line, c.id)):
+    for chunk in sorted(eligible, key=lambda c: (c.path, c.start_line, c.id)):
         parts = chunk.path.split("/")
         bucket = "/".join(parts[:2]) if len(parts) > 2 else parts[0]
         by_dir[bucket].append(chunk)
     buckets = sorted(by_dir.values(), key=lambda items: items[0].path)
-    selected_chunks: list[tuple[Chunk, str, dict[str, object] | None]] = []
-    used = 0
+    ordered: list[Chunk] = []
     idx = 0
     while True:
         progressed = False
-        stopped = False
         for bucket in buckets:
-            if idx >= len(bucket):
-                continue
-            chunk = bucket[idx]
-            text = chunk.text[:4000]
-            em = embed_meta_map.get(chunk.id)
-            em_size = len(str(em)) if em else 0
-            if used + len(text) + em_size > max_total_chars and selected_chunks:
-                stopped = True
-                break
-            used += len(text) + em_size
-            selected_chunks.append((chunk, text, em))
-            progressed = True
-        if stopped or not progressed:
+            if idx < len(bucket):
+                ordered.append(bucket[idx])
+                progressed = True
+        if not progressed:
             break
         idx += 1
+
+    page_candidates = ordered[offset:]
+    embed_meta_map = _load_chunk_embed_meta(root, page_candidates[:capped], valid_paths)
+    selected_chunks: list[tuple[Chunk, str, dict[str, object] | None]] = []
+    used = 0
+    for chunk in page_candidates:
+        if len(selected_chunks) >= capped:
+            break
+        text = chunk.text[:4000]
+        em = embed_meta_map.get(chunk.id)
+        em_size = len(str(em)) if em else 0
+        # Always include at least one chunk per non-empty page to guarantee progress.
+        if used + len(text) + em_size > max_total_chars and selected_chunks:
+            break
+        used += len(text) + em_size
+        selected_chunks.append((chunk, text, em))
+
     selected_chunks.sort(key=lambda item: item[0].id)
     selected: list[dict[str, object]] = []
     for chunk, text, em in selected_chunks:
@@ -610,22 +655,26 @@ def lexical_dashboard_chunks(root: Path, limit: int = MAX_BROWSER_CHUNKS) -> dic
         if em:
             item["embed_meta"] = em
         selected.append(item)
-    total_dirs = len({c.path.split("/")[0] for c in chunks})
+    next_offset_val = offset + len(selected)
+    has_more = next_offset_val < total_available
     covered_dirs = len({str(c["path"]).split("/")[0] for c in selected})
-    truncated = count_truncated or len(selected) < total_available
-    with open_lexical_index(root) as index, index.snapshot():
-        graph_summary = _graph_summary_from_index(index, valid_paths)
-    return {
+    response: dict[str, object] = {
         "chunks": selected,
-        "stale_files": list(stale),
-        "truncated": truncated,
+        "stale_files": sorted(stale_set),
+        "truncated": has_more,
+        "has_more": has_more,
+        "offset": offset,
+        "next_offset": next_offset_val if has_more else None,
+        "snapshot_id": snapshot_id,
         "total_available": total_available,
         "selected_count": len(selected),
         "coverage_ratio": round(len(selected) / max(1, total_available), 4),
         "directories_covered": covered_dirs,
         "directories_total": total_dirs,
-        "graph_summary": graph_summary,
     }
+    if graph_summary is not None:
+        response["graph_summary"] = graph_summary
+    return response
 
 
 def dashboard_anomalies(root: Path) -> dict[str, object]:

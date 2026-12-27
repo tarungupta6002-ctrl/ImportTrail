@@ -183,6 +183,7 @@ class SQLiteIndex:
         self._connection.row_factory = sqlite3.Row
         self.needs_rebuild = False
         self.schema_outdated = False
+        self._verified_paths: set[str] | None = None
         self._db_schema_version = SCHEMA_VERSION
         self._fts_col_count = 5
         try:
@@ -211,10 +212,12 @@ class SQLiteIndex:
             raise RuntimeError("Nested index transactions are unsupported")
         prior_rebuild = self.needs_rebuild
         self._connection.execute("BEGIN")
+        self._verified_paths = set()
         try:
             self.refresh_configuration()
             yield self
         finally:
+            self._verified_paths = None
             self._connection.rollback()
             self.needs_rebuild = prior_rebuild
 
@@ -225,14 +228,17 @@ class SQLiteIndex:
             raise RuntimeError("Nested index transactions are unsupported")
         prior_rebuild = self.needs_rebuild
         self._connection.execute("BEGIN IMMEDIATE")
+        self._verified_paths = set()
         try:
             self.refresh_configuration()
             yield self
         except BaseException:
+            self._verified_paths = None
             self._connection.rollback()
             self.needs_rebuild = prior_rebuild
             raise
         else:
+            self._verified_paths = None
             self._connection.commit()
 
     def _enable_wal(self) -> None:
@@ -464,6 +470,9 @@ class SQLiteIndex:
             raise ValueError("Index paths must be root-relative POSIX paths")
 
     def _check_path(self, relative: str) -> None:
+        cache = self._verified_paths
+        if cache is not None and relative in cache:
+            return
         self._check_key(relative)
         path = Path(relative)
         root = Path(self.metadata.repository_root)
@@ -471,6 +480,8 @@ class SQLiteIndex:
             (root / path).resolve(strict=False).relative_to(root)
         except (ValueError, RuntimeError) as error:
             raise ValueError("Index path escapes repository") from error
+        if cache is not None:
+            cache.add(relative)
 
     def put_file(self, file: FileMetadata) -> None:
         """Insert or update one root-relative file record."""
@@ -482,6 +493,83 @@ class SQLiteIndex:
             ON CONFLICT(path) DO UPDATE SET content_hash=excluded.content_hash,
             size_bytes=excluded.size_bytes, modified_ns=excluded.modified_ns""",
             (file.path, file.content_hash, file.size_bytes, file.modified_ns))
+
+    def put_files_bulk(self, files: list[FileMetadata]) -> None:
+        """Insert or update a batch of root-relative file records in one executemany call."""
+        self._require_transaction()
+        if not files:
+            return
+        for file in files:
+            self._check_path(file.path)
+            if file.size_bytes < 0 or file.modified_ns < 0:
+                raise ValueError("File size and modification time must be nonnegative")
+        self._connection.executemany(
+            """INSERT INTO files VALUES (?, ?, ?, ?)
+               ON CONFLICT(path) DO UPDATE SET content_hash=excluded.content_hash,
+               size_bytes=excluded.size_bytes, modified_ns=excluded.modified_ns""",
+            [(f.path, f.content_hash, f.size_bytes, f.modified_ns) for f in files],
+        )
+
+    def put_chunks_bulk(self, chunks: list[Chunk], *, assume_new: bool = False) -> None:
+        """Insert or update chunks and rowid-synced FTS5 entries in batched SQL operations."""
+        self._require_transaction()
+        if not chunks:
+            return
+        checked_paths: set[str] = set()
+        for chunk in chunks:
+            if chunk.path not in checked_paths:
+                self._check_path(chunk.path)
+                checked_paths.add(chunk.path)
+            if chunk.start_line < 1 or chunk.end_line < chunk.start_line:
+                raise ValueError("Invalid chunk line range")
+        if not assume_new:
+            ids = [chunk.id for chunk in chunks]
+            existing_rowids: list[tuple[int]] = []
+            for start in range(0, len(ids), 500):
+                batch_ids = ids[start: start + 500]
+                placeholders = ",".join("?" for _ in batch_ids)
+                existing_rowids.extend(
+                    (int(row[0]),)
+                    for row in self._connection.execute(
+                        f"SELECT rowid_pk FROM chunks WHERE id IN ({placeholders})", batch_ids
+                    )
+                )
+            if existing_rowids:
+                self._connection.executemany("DELETE FROM chunks_fts WHERE rowid = ?", existing_rowids)
+        self._connection.executemany(
+            """INSERT INTO chunks(id, file_path, kind, name, start_line, end_line, text)
+               VALUES (?, ?, ?, ?, ?, ?, ?)
+               ON CONFLICT(id) DO UPDATE SET file_path=excluded.file_path, kind=excluded.kind,
+               name=excluded.name, start_line=excluded.start_line, end_line=excluded.end_line,
+               text=excluded.text""",
+            [(c.id, c.path, c.kind, c.name, c.start_line, c.end_line, c.text) for c in chunks],
+        )
+        rowid_by_id: dict[str, int] = {}
+        ids = [chunk.id for chunk in chunks]
+        for start in range(0, len(ids), 500):
+            batch_ids = ids[start: start + 500]
+            placeholders = ",".join("?" for _ in batch_ids)
+            for row in self._connection.execute(
+                f"SELECT id, rowid_pk FROM chunks WHERE id IN ({placeholders})", batch_ids
+            ):
+                rowid_by_id[str(row[0])] = int(row[1])
+        path_tokens_cache: dict[str, str] = {}
+        fts_rows: list[tuple[int, str, str, str, str, str]] = []
+        for chunk in chunks:
+            pt = path_tokens_cache.get(chunk.path)
+            if pt is None:
+                path_text = chunk.path.replace("/", " ").replace(".", " ").replace("-", " ")
+                pt = expand_fts_tokens(path_text, max_chars=512)
+                path_tokens_cache[chunk.path] = pt
+            symbol_tokens = expand_fts_tokens(chunk.name or "", max_chars=256)
+            body_tokens = chunk.text[:8000]
+            body_split_tokens = _split_only_fts_tokens(chunk.text, max_chars=8000)
+            fts_rows.append((rowid_by_id[chunk.id], chunk.id, pt, symbol_tokens, body_tokens, body_split_tokens))
+        self._connection.executemany(
+            "INSERT INTO chunks_fts(rowid, chunk_id, path_tokens, symbol_tokens, body_tokens, body_split_tokens) "
+            "VALUES (?, ?, ?, ?, ?, ?)",
+            fts_rows,
+        )
 
     def put_chunk(self, chunk: Chunk) -> None:
         """Insert or update a source chunk and its rowid-synced FTS5 row in O(log N)."""
@@ -525,13 +613,16 @@ class SQLiteIndex:
             dimensions=excluded.dimensions, vector=excluded.vector""",
             (embedding.chunk_id, embedding.model, embedding.revision, len(embedding.vector), vector))
 
-    def put_imports(self, path: str, records: tuple[ImportRecord, ...]) -> None:
+    def put_imports(self, path: str, records: tuple[ImportRecord, ...], *, skip_delete: bool = False) -> None:
         """Replace all import occurrences for one file, retaining metadata and order."""
         self._require_transaction()
         self._check_path(path)
         if any(record.source != path or record.line < 1 for record in records):
             raise ValueError("Import source or line is invalid")
-        self._connection.execute("DELETE FROM imports WHERE file_path = ?", (path,))
+        if not skip_delete:
+            self._connection.execute("DELETE FROM imports WHERE file_path = ?", (path,))
+        if not records:
+            return
         self._connection.executemany(
             "INSERT INTO imports VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             [(path, ordinal, record.line, record.specifier, record.kind,
@@ -540,11 +631,20 @@ class SQLiteIndex:
              for ordinal, record in enumerate(records)],
         )
 
-    def put_imported_symbols(self, path: str, records: tuple[tuple[ImportedSymbol, str | None], ...]) -> None:
+    def put_imported_symbols(
+        self,
+        path: str,
+        records: tuple[tuple[ImportedSymbol, str | None], ...],
+        *,
+        skip_delete: bool = False,
+    ) -> None:
         """Replace imported symbol bindings and their resolved targets for one file."""
         self._require_transaction()
         self._check_path(path)
-        self._connection.execute("DELETE FROM imported_symbols WHERE file_path = ?", (path,))
+        if not skip_delete:
+            self._connection.execute("DELETE FROM imported_symbols WHERE file_path = ?", (path,))
+        if not records:
+            return
         self._connection.executemany(
             "INSERT INTO imported_symbols VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
             [(path, ordinal, sym.line, sym.specifier, sym.imported_name,
@@ -552,11 +652,14 @@ class SQLiteIndex:
              for ordinal, (sym, target) in enumerate(records)],
         )
 
-    def put_exports(self, path: str, records: tuple[ExportRecord, ...]) -> None:
+    def put_exports(self, path: str, records: tuple[ExportRecord, ...], *, skip_delete: bool = False) -> None:
         """Replace exported symbol declarations for one file."""
         self._require_transaction()
         self._check_path(path)
-        self._connection.execute("DELETE FROM exports WHERE file_path = ?", (path,))
+        if not skip_delete:
+            self._connection.execute("DELETE FROM exports WHERE file_path = ?", (path,))
+        if not records:
+            return
         rows: list[tuple[object, ...]] = []
         ordinal = 0
         for rec in records:

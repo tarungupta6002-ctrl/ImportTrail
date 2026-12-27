@@ -112,6 +112,7 @@ export function MLDashboard({
   const [browserTruncated, setBrowserTruncated] = useState(false);
   const [browserError, setBrowserError] = useState<string | null>(null);
   const engineRef = useRef<BrowserSemanticEngine | null>(null);
+  const chunksAbortRef = useRef<AbortController | null>(null);
   const graphSummaryRef = useRef<GraphRankContext | null>(null);
   const statusVersion = useRef(0);
   const lexVersion = useRef(0);
@@ -154,6 +155,8 @@ export function MLDashboard({
     actionRequestId.current += 1;
     resetBrowserResults();
     browserOpVersion.current += 1;
+    chunksAbortRef.current?.abort();
+    chunksAbortRef.current = null;
     if (engineRef.current) {
       const old = engineRef.current;
       engineRef.current = null;
@@ -192,6 +195,8 @@ export function MLDashboard({
     setClusters(null);
     resetBrowserResults();
     browserOpVersion.current += 1;
+    chunksAbortRef.current?.abort();
+    chunksAbortRef.current = null;
     if (engineRef.current) {
       void engineRef.current.invalidate().catch(() => {});
     }
@@ -286,24 +291,57 @@ export function MLDashboard({
       if (opVersion !== browserOpVersion.current) return;
       setBrowserBackend(String(modelInfo?.backend ?? 'wasm'));
       setBrowserState('indexing');
-      setBrowserFile('Preparing code chunks…');
+      setBrowserFile('Loading code chunks…');
       setBrowserStats(null);
       setBrowserProgress(0);
-      const chunkPayload = await mlLexicalChunks(root, MAX_BROWSER_CHUNKS);
-      if (opVersion !== browserOpVersion.current) return;
-      graphSummaryRef.current = chunkPayload.graph_summary ?? null;
-      setBrowserTruncated(chunkPayload.truncated);
-      setBrowserTotalAvailable(chunkPayload.total_available);
-      setBrowserDirsCovered(chunkPayload.directories_covered ?? 0);
-      setBrowserDirsTotal(chunkPayload.directories_total ?? 0);
-      if (chunkPayload.chunks.length === 0) {
+      chunksAbortRef.current?.abort();
+      const abortController = new AbortController();
+      chunksAbortRef.current = abortController;
+      const collected: MLChunk[] = [];
+      const seenChunkIds = new Set<string>();
+      let offset = 0;
+      let expectedSnapshotId: string | undefined;
+      let totalAvailable = 0;
+      let dirsTotal = 0;
+      let hasMore = true;
+      const MAX_PAGES = 16;
+      for (let pageIndex = 0; hasMore && pageIndex < MAX_PAGES && collected.length < MAX_BROWSER_CHUNKS; pageIndex += 1) {
+        const remaining = MAX_BROWSER_CHUNKS - collected.length;
+        const page = await mlLexicalChunks(root, remaining, offset, pageIndex === 0, abortController.signal);
+        if (opVersion !== browserOpVersion.current) return;
+        if (pageIndex === 0) {
+          graphSummaryRef.current = page.graph_summary ?? null;
+          expectedSnapshotId = page.snapshot_id;
+          totalAvailable = page.total_available;
+          dirsTotal = page.directories_total ?? 0;
+        } else if (expectedSnapshotId && page.snapshot_id && page.snapshot_id !== expectedSnapshotId) {
+          throw new Error('The keyword index changed while loading chunks. Retry to load a consistent snapshot.');
+        }
+        for (const chunk of page.chunks) {
+          if (!seenChunkIds.has(chunk.id)) {
+            seenChunkIds.add(chunk.id);
+            collected.push(chunk);
+          }
+        }
+        setBrowserFile(`Loading code chunks (${collected.length.toLocaleString()} / ${totalAvailable.toLocaleString()})…`);
+        const nextOffset = page.next_offset;
+        hasMore = Boolean((page.has_more ?? page.truncated) && typeof nextOffset === 'number' && nextOffset > offset && page.chunks.length > 0);
+        if (typeof nextOffset === 'number') offset = nextOffset;
+      }
+      if (chunksAbortRef.current === abortController) chunksAbortRef.current = null;
+      const coveredDirs = new Set(collected.map((c) => c.path.split('/')[0])).size;
+      setBrowserTruncated(hasMore || collected.length < totalAvailable);
+      setBrowserTotalAvailable(totalAvailable);
+      setBrowserDirsCovered(coveredDirs);
+      setBrowserDirsTotal(dirsTotal);
+      if (collected.length === 0) {
         setBrowserState('error');
         setBrowserError('No fresh code chunks are available to embed.');
         return;
       }
       const embedded = await engine.indexChunks(
         root,
-        chunkPayload.chunks,
+        collected,
         (idx) => {
           if (opVersion !== browserOpVersion.current) return;
           const eta = idx.etaMs == null
@@ -357,6 +395,8 @@ export function MLDashboard({
 
   async function cancelBrowserOperation() {
     browserOpVersion.current += 1;
+    chunksAbortRef.current?.abort();
+    chunksAbortRef.current = null;
     if (engineRef.current) {
       await engineRef.current.cancel();
     }
@@ -369,6 +409,8 @@ export function MLDashboard({
 
   async function unloadBrowserModel() {
     browserOpVersion.current += 1;
+    chunksAbortRef.current?.abort();
+    chunksAbortRef.current = null;
     if (engineRef.current) {
       const old = engineRef.current;
       engineRef.current = null;
