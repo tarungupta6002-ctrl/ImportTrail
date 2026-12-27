@@ -3,6 +3,7 @@ import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react';
 import { analyzeImpact, analyzeRepository, importGitHub, lexicalIndex, lexicalStatus, refreshGitHub } from './api/client';
 import type { AnalysisResponse, GitHubSnapshot, ImpactResponse, LexicalStatus } from './api/types';
+import type { SharedBrowserSemanticState } from './components/ml/MLDashboard';
 import { DetailsPanel } from './components/DetailsPanel';
 import { DiagnosticsPanel } from './components/DiagnosticsPanel';
 import { GraphCanvas } from './components/GraphCanvas';
@@ -51,6 +52,7 @@ export function StudioPage({ initialPath = '', initialReport = null, initialGitH
   const [lexicalState, setLexicalState] = useState<{
     root: string | null; status: LexicalStatus | null; busy: boolean; version: number;
   }>({ root: null, status: null, busy: false, version: 0 });
+  const [browserSemantic, setBrowserSemantic] = useState<SharedBrowserSemanticState | null>(null);
   const impactRequestId = useRef(0);
   const analysisRequestId = useRef(0);
   const lexicalRequestId = useRef(0);
@@ -59,6 +61,17 @@ export function StudioPage({ initialPath = '', initialReport = null, initialGitH
   const activeLexicalStatus = activeReportRoot && lexicalState.root === activeReportRoot ? lexicalState.status : null;
   const activeLexicalBusy = Boolean(activeReportRoot && lexicalState.root === activeReportRoot && lexicalState.busy);
   const activeLexicalVersion = activeReportRoot && lexicalState.root === activeReportRoot ? lexicalState.version : 0;
+  const activeBrowserSemantic = activeReportRoot && browserSemantic?.root === activeReportRoot && browserSemantic.ready
+    ? browserSemantic : null;
+  const handleBrowserSemanticChange = useCallback((next: SharedBrowserSemanticState) => {
+    setBrowserSemantic((prev) => {
+      if (!next.ready && (!prev || prev.root === next.root) && prev?.ready === false) return prev;
+      if (prev && prev.root === next.root && prev.ready === next.ready && prev.count === next.count && prev.engine === next.engine) {
+        return prev;
+      }
+      return next;
+    });
+  }, []);
 
   function friendlySnapshotError(cause: unknown, fallback: string): string {
     const message = cause instanceof Error ? cause.message : fallback;
@@ -434,14 +447,16 @@ export function StudioPage({ initialPath = '', initialReport = null, initialGitH
             sharedLexicalStatus={activeLexicalStatus}
             sharedLexicalBusy={activeLexicalBusy}
             sharedLexicalVersion={activeLexicalVersion}
-            onRunLexicalIndex={runSharedLexicalIndex} /></Suspense></div>
+            onRunLexicalIndex={runSharedLexicalIndex}
+            onBrowserSemanticChange={handleBrowserSemanticChange} /></Suspense></div>
           <div id="studio-chat"><Suspense fallback={<PanelSkeleton label="Loading codebase chat…" lines={4} />}><CodebaseChat key={report.root} root={report.root} github={github}
             serverMode={serverMode} sourceFiles={report.files.map((file) => file.path)} onSelectFile={selectNode}
             sharedLexicalStatus={activeLexicalStatus}
             sharedLexicalBusy={activeLexicalBusy}
             sharedLexicalVersion={activeLexicalVersion}
             onRunLexicalIndex={runSharedLexicalIndex}
-            onLexicalStatusChange={updateSharedLexicalStatus} /></Suspense></div>
+            onLexicalStatusChange={updateSharedLexicalStatus}
+            browserSemantic={activeBrowserSemantic} /></Suspense></div>
           <div id="studio-diagnostics"><DiagnosticsPanel report={report} openSignal={combinedDiagSignal} /></div>
         </>}
         </>}

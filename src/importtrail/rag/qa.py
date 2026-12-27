@@ -897,7 +897,8 @@ def ask_codebase(
         repo_scope: str | None = None,
         expected_snapshot_id: str | None = None,
         expected_evidence_digest: str | None = None,
-        expected_consent_digest: str | None = None) -> AnswerReport:
+        expected_consent_digest: str | None = None,
+        require_preview_consent: bool = False) -> AnswerReport:
     """Retrieve local or GraphRAG evidence and request a cited answer from an explicit LLM.
 
     Remote providers receive source only when ``consent_remote_source=True``.
@@ -964,6 +965,20 @@ def ask_codebase(
 
     assert bundle.evidence_digest is not None and bundle.snapshot_id is not None
     # Strictly verify preview-bound consent BEFORE charging quota or calling the LLM.
+    provided_digests = (
+        expected_snapshot_id is not None,
+        expected_evidence_digest is not None,
+        expected_consent_digest is not None,
+    )
+    if any(provided_digests) and not all(provided_digests):
+        raise ConsentMismatchError(
+            "Complete preview consent digests (snapshot, evidence, and consent) are required; "
+            "preview again and re-confirm consent."
+        )
+    if require_preview_consent and not all(provided_digests):
+        raise ConsentMismatchError(
+            "Preview the code evidence and confirm consent before sending source to a remote provider."
+        )
     if expected_snapshot_id is not None and expected_snapshot_id != bundle.snapshot_id:
         raise ConsentMismatchError(
             "Repository index changed since preview; preview again and re-confirm consent."

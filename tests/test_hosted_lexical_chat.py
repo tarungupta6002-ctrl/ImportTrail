@@ -278,10 +278,19 @@ def test_hosted_chat_config_allowlists_quotas_and_api_endpoint(
     assert r_unrel.json()["status"] == "insufficient_evidence"
     assert len(mock_llm.calls) == 0
 
-    # Valid question succeeds and consumes session daily budget (limit=1).
+    # Valid question succeeds with preview-bound consent and consumes session daily budget (limit=1).
+    prev_ok = client.post("/api/lexical/chat/preview", json={
+        "path": str(repo), "question": "How does fetchHealthStatus work?",
+        "provider": "gemini", "model": "gemini-2.0-flash",
+    })
+    assert prev_ok.status_code == 200
+    prev_json = prev_ok.json()
     r_ok = client.post("/api/lexical/chat", json={
         "path": str(repo), "question": "How does fetchHealthStatus work?",
         "provider": "gemini", "model": "gemini-2.0-flash", "consent_remote_source": True,
+        "expected_snapshot_id": prev_json["snapshot_id"],
+        "expected_evidence_digest": prev_json["evidence_digest"],
+        "expected_consent_digest": prev_json["consent_digest"],
     })
     assert r_ok.status_code == 200
     assert r_ok.json()["status"] == "answered"

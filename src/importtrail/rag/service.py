@@ -257,6 +257,7 @@ def answer_codebase_lexical(root: Path | str, question: str, llm: LLMProvider, *
                             expected_snapshot_id: str | None = None,
                             expected_evidence_digest: str | None = None,
                             expected_consent_digest: str | None = None,
+                            require_preview_consent: bool = False,
                             exclude: Iterable[str] = (),
                             database_path: Path | str | None = None) -> AnswerReport:
     """Ask over lexical FTS5/BM25 or GraphRAG evidence without any embedding model."""
@@ -278,6 +279,7 @@ def answer_codebase_lexical(root: Path | str, question: str, llm: LLMProvider, *
             expected_snapshot_id=expected_snapshot_id,
             expected_evidence_digest=expected_evidence_digest,
             expected_consent_digest=expected_consent_digest,
+            require_preview_consent=require_preview_consent,
         )
 
 

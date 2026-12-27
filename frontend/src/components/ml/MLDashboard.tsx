@@ -46,6 +46,13 @@ import {
 } from '../../ml/hybridRank';
 
 type View = 'search' | 'similar' | 'clusters' | 'anomalies';
+export interface SharedBrowserSemanticState {
+  root: string;
+  ready: boolean;
+  count: number;
+  engine: BrowserSemanticEngine | null;
+}
+
 interface Props {
   root: string;
   github?: GitHubSnapshot | null;
@@ -55,6 +62,7 @@ interface Props {
   sharedLexicalBusy?: boolean;
   sharedLexicalVersion?: number;
   onRunLexicalIndex?: (root: string) => Promise<LexicalStatus>;
+  onBrowserSemanticChange?: (state: SharedBrowserSemanticState) => void;
 }
 const VIEWS: { id: View; label: string }[] = [
   { id: 'search', label: 'Semantic search' },
@@ -70,7 +78,10 @@ const ANOMALY_METRICS = ['all', 'lines', 'branches', 'nesting', 'parameters'] as
 export function MLDashboard({
   root, github, serverMode = 'local', onSelectFile,
   sharedLexicalStatus, sharedLexicalBusy = false, sharedLexicalVersion = 0, onRunLexicalIndex,
+  onBrowserSemanticChange,
 }: Props) {
+  const onBrowserSemanticChangeRef = useRef(onBrowserSemanticChange);
+  onBrowserSemanticChangeRef.current = onBrowserSemanticChange;
   const usesSharedLexical = Boolean(onRunLexicalIndex);
   const hosted = serverMode === 'hosted';
   const [view, setView] = useState<View>('similar');
@@ -164,6 +175,7 @@ export function MLDashboard({
       void old.unload();
     }
     setBrowserState('idle');
+    onBrowserSemanticChangeRef.current?.({ root, ready: false, count: 0, engine: null });
 
     if (!usesSharedLexical && typeof lexicalStatus === 'function') {
       void lexicalStatus(root).then((result) => {
@@ -209,13 +221,14 @@ export function MLDashboard({
       browserOpVersion.current += 1;
       chunksAbortRef.current?.abort();
       chunksAbortRef.current = null;
+      onBrowserSemanticChangeRef.current?.({ root, ready: false, count: 0, engine: null });
       if (engineRef.current) {
         const old = engineRef.current;
         engineRef.current = null;
         void old.unload();
       }
     };
-  }, []);
+  }, [root]);
 
   const modelReady = status ? status.model_ready !== false : false;
   const useLocalPythonML = !hosted && (status === null || modelReady);
@@ -255,6 +268,7 @@ export function MLDashboard({
       await engineRef.current?.invalidate();
       resetBrowserResults();
       setBrowserState('idle');
+      onBrowserSemanticChangeRef.current?.({ root, ready: false, count: 0, engine: null });
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Keyword indexing failed.');
     } finally {
@@ -372,6 +386,7 @@ export function MLDashboard({
       setBrowserProgress(100);
       setBrowserFile('');
       setBrowserStats(null);
+      onBrowserSemanticChangeRef.current?.({ root, ready: embedded > 0, count: embedded, engine: embedded > 0 ? engine : null });
     } catch (cause) {
       if (opVersion !== browserOpVersion.current) return;
       setBrowserState('error');
@@ -383,6 +398,7 @@ export function MLDashboard({
     browserOpVersion.current += 1;
     setBrowserState('idle');
     resetBrowserResults();
+    onBrowserSemanticChangeRef.current?.({ root, ready: false, count: 0, engine: null });
     const existing = engineRef.current;
     const target = existing ?? new BrowserSemanticEngine();
     try {
@@ -408,6 +424,7 @@ export function MLDashboard({
     setBrowserFile('');
     setBrowserStats(null);
     setBrowserError('Browser indexing cancelled.');
+    onBrowserSemanticChangeRef.current?.({ root, ready: false, count: 0, engine: null });
   }
 
   async function unloadBrowserModel() {
@@ -421,6 +438,7 @@ export function MLDashboard({
     }
     setBrowserState('idle');
     resetBrowserResults();
+    onBrowserSemanticChangeRef.current?.({ root, ready: false, count: 0, engine: null });
   }
 
   async function run(action: 'status' | 'index' | View) {

@@ -76,5 +76,5 @@ it('shows GitHub retry dates in local time for import and refresh', async () => 
   await expect(importGitHub('https://github.com/example/demo')).rejects.toThrow(expected);
   await expect(refreshGitHub('gh:demo')).rejects.toThrow(expected);
   headers.set('Retry-After', 'invalid');
-  await expect(refreshGitHub('gh:demo')).rejects.toThrow(new Error(detail));
+  await expect(refreshGitHub('gh:demo')).rejects.toThrow(detail);
 });

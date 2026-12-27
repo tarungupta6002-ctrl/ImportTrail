@@ -392,6 +392,60 @@ export interface AnswerCitation {
   chunk_id: string;
   reason: string;
   graph_evidence: GraphEvidence[];
+  symbol_name?: string | null;
+  symbol_kind?: string | null;
+  excerpt_ranges?: [number, number][];
+}
+
+export interface EvidenceCallEdge {
+  via_symbol: string;
+  line: number | null;
+  resolution: string;
+}
+
+export interface EvidenceSymbolDoc {
+  doc_source_path: string;
+  doc_line: number | null;
+  doc_text: string;
+}
+
+export interface EvidenceItem {
+  id: string;
+  data_trust?: string;
+  path: string;
+  symbol_name?: string | null;
+  symbol_kind?: string;
+  start_line: number;
+  end_line: number;
+  excerpt_ranges?: [number, number][];
+  code: string;
+  reason: string;
+  dependency_path?: string[];
+  graph_evidence?: GraphEvidence[];
+  symbol_docs?: EvidenceSymbolDoc[];
+  call_edges?: EvidenceCallEdge[];
+}
+
+export type RetrievalMode = 'graph' | 'hybrid' | 'lexical' | 'lexical_graph' | 'browser_hybrid_graph';
+export type TraversalDirection = 'dependencies' | 'dependents' | 'both';
+
+export interface EvidencePreviewResponse {
+  question: string;
+  status: 'ready' | 'insufficient_evidence' | 'retrieval_error';
+  retrieval: RetrievalMode;
+  direction: TraversalDirection | null;
+  effective_query: string;
+  snapshot_id: string | null;
+  evidence_digest: string | null;
+  consent_digest: string | null;
+  evidence: EvidenceItem[];
+  evidence_count: number;
+  hints_accepted: number;
+  hints_rejected: number;
+  stale_files: string[];
+  input_tokens_estimate: number;
+  abstention_reason: string | null;
+  message: string | null;
 }
 
 export interface AnswerResponse {
@@ -401,8 +455,14 @@ export interface AnswerResponse {
   citations: AnswerCitation[];
   provider: string;
   model: string;
-  retrieval: 'graph' | 'hybrid' | 'lexical';
+  retrieval: RetrievalMode;
   evidence_count: number;
   stale_files: string[];
   message: string | null;
+  evidence_digest?: string | null;
+  error_code?: string | null;
+  abstention_reason?: string | null;
+  effective_query?: string | null;
+  direction?: TraversalDirection | null;
+  input_tokens_estimate?: number;
 }

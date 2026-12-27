@@ -1,19 +1,74 @@
-import { act, render, screen } from '@testing-library/react';
+import { act, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { CodebaseChat } from './CodebaseChat';
 
 const api = vi.hoisted(() => ({
+  ApiError: class ApiError extends Error {
+    status: number;
+    constructor(message: string, status: number) {
+      super(message);
+      this.name = 'ApiError';
+      this.status = status;
+    }
+  },
   lexicalStatus: vi.fn(), lexicalIndex: vi.fn(), lexicalSearch: vi.fn(),
-  lexicalChatConfig: vi.fn(), lexicalAsk: vi.fn(),
+  lexicalChatConfig: vi.fn(), lexicalPreview: vi.fn(), lexicalAsk: vi.fn(),
   ragStatus: vi.fn(), providerStatus: vi.fn(), providerDetails: vi.fn(), ragIndex: vi.fn(),
   ragSearch: vi.fn(), ragAsk: vi.fn(), githubSource: vi.fn(),
 }));
 vi.mock('../api/client', () => api);
 const ROOT = String.raw`C:\repo`;
 
+const MOCK_PREVIEW = {
+  question: 'How does server health work?',
+  status: 'ready',
+  retrieval: 'lexical_graph',
+  direction: 'dependencies',
+  effective_query: 'How does server health work?',
+  snapshot_id: 'snap-11112222',
+  evidence_digest: 'evdig-aaaa1111',
+  consent_digest: 'csdig-bbbb2222',
+  evidence: [{
+    id: 'E1',
+    data_trust: 'untrusted_repository_code',
+    path: 'src/api/client.ts',
+    symbol_name: 'serverHealth',
+    symbol_kind: 'function',
+    start_line: 6,
+    end_line: 10,
+    excerpt_ranges: [[6, 10]],
+    code: 'export async function serverHealth() {\n  return fetch(\'/api/health\');\n}',
+    reason: 'hybrid_seed',
+    dependency_path: ['src/api/client.ts'],
+    graph_evidence: [{
+      from_path: 'src/RootApp.tsx',
+      to_path: 'src/api/client.ts',
+      direction: 'dependency',
+      dependency_source: 'src/RootApp.tsx',
+      dependency_target: 'src/api/client.ts',
+      line: 3,
+      specifier: './api/client',
+      kind: 'import',
+    }],
+    call_edges: [{ via_symbol: 'fetch', line: 7, resolution: 'external' }],
+  }],
+  evidence_count: 1,
+  hints_accepted: 0,
+  hints_rejected: 0,
+  stale_files: [],
+  input_tokens_estimate: 142,
+  abstention_reason: null,
+  message: null,
+};
+
 beforeEach(() => {
-  for (const mock of Object.values(api)) mock.mockReset();
+  for (const [key, value] of Object.entries(api)) {
+    if (key !== 'ApiError' && typeof (value as { mockReset?: () => void }).mockReset === 'function') {
+      (value as { mockReset: () => void }).mockReset();
+    }
+  }
+  api.lexicalPreview.mockResolvedValue(MOCK_PREVIEW);
   api.lexicalStatus.mockResolvedValue({
     indexed: false, state: 'missing', mode: 'lexical', lexical_ready: true,
     file_count: 0, chunk_count: 0, configuration_stale: false,
@@ -221,7 +276,7 @@ it('enables keyword search in hosted mode while keeping semantic and AI chat dis
   expect(await screen.findByText(/2 indexed files · 4 chunks/)).toBeInTheDocument();
   await user.type(screen.getByLabelText('Codebase question'), 'serverHealth');
   await user.click(screen.getByRole('button', { name: 'Search' }));
-  expect(api.lexicalSearch).toHaveBeenCalledWith('gh:demo', 'serverHealth');
+  expect(api.lexicalSearch).toHaveBeenCalledWith('gh:demo', 'serverHealth', 10, expect.any(AbortSignal));
   expect(await screen.findByText(/score 4\.25/)).toBeInTheDocument();
   expect(screen.getByRole('link', { name: 'src/api/client.ts:L6-L10 ↗' })).toHaveAttribute(
     'href',
@@ -235,13 +290,13 @@ it('enables keyword search in hosted mode while keeping semantic and AI chat dis
   await user.click(screen.getByRole('tab', { name: /^AI chat$/i }));
   expect(await screen.findByText(/Semantic embedding search is not enabled on this hosted server/)).toBeInTheDocument();
   expect(screen.getByText(/No hosted AI chat provider and model allowlist are currently configured/)).toBeInTheDocument();
-  expect(screen.getByRole('button', { name: 'Search' })).toBeDisabled();
+  expect(screen.queryByRole('button', { name: 'Search' })).not.toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'Ask AI' })).toBeDisabled();
   expect(screen.getByRole('option', { name: /ollama.*Local setup required/i })).toBeDisabled();
   expect(screen.getByRole('option', { name: /gemini.*Not configured/i })).toBeDisabled();
 });
 
-it('supports hosted lexical AI chat with allowlisted model, consent, citations, and retry', async () => {
+it('supports hosted lexical AI chat with preview, digest consent, citations, and retry', async () => {
   api.ragStatus.mockResolvedValue({
     indexed: false, state: 'empty', file_count: 0, chunk_count: 0,
     configuration_stale: false, model: 'fixture', revision: 'r1',
@@ -273,41 +328,66 @@ it('supports hosted lexical AI chat with allowlisted model, consent, citations, 
       question: 'How does server health work?', status: 'answered',
       answer: 'Checks /api/health [src/api/client.ts:L6-L10].',
       citations: [{ id: 'E1', path: 'src/api/client.ts', start_line: 6, end_line: 10,
-        chunk_id: 'lex-1', reason: 'lexical_match', graph_evidence: [] }],
-      provider: 'gemini', model: 'gemini-2.0-flash', retrieval: 'lexical',
-      evidence_count: 1, stale_files: [], message: null,
+        chunk_id: 'lex-1', reason: 'hybrid_seed', symbol_name: 'serverHealth',
+        graph_evidence: MOCK_PREVIEW.evidence[0].graph_evidence }],
+      provider: 'gemini', model: 'gemini-2.0-flash', retrieval: 'lexical_graph',
+      evidence_count: 1, stale_files: [], message: null, input_tokens_estimate: 142,
     });
+  const onSelectFile = vi.fn();
   const user = userEvent.setup();
-  render(<CodebaseChat root="gh:demo" sourceFiles={['src/api/client.ts']} onSelectFile={vi.fn()} serverMode="hosted"
+  render(<CodebaseChat root="gh:demo" sourceFiles={['src/api/client.ts']} onSelectFile={onSelectFile} serverMode="hosted"
     github={{ repository_id: 'gh:demo', owner: 'example', repo: 'demo', commit: 'b'.repeat(40),
       requested_ref: 'main', file_count: 1, source_url: 'https://github.com/example/demo' }} />);
   expect(await screen.findByText(/1 indexed files · 2 chunks/)).toBeInTheDocument();
   await user.click(screen.getByRole('tab', { name: /^AI chat$/i }));
   expect(await screen.findByRole('option', { name: 'gemini-2.0-flash' })).toBeInTheDocument();
   await user.type(screen.getByLabelText('Codebase question'), 'How does server health work?');
-  // Missing consent blocks call.
-  await user.click(screen.getByRole('button', { name: 'Ask AI' }));
-  expect(screen.getByRole('alert')).toHaveTextContent('Confirm source sharing');
-  expect(api.lexicalAsk).not.toHaveBeenCalled();
 
-  // Grant consent -> first call fails -> Retry succeeds after fresh consent.
-  await user.click(screen.getByRole('checkbox'));
-  await user.click(screen.getByRole('button', { name: 'Ask AI' }));
+  // Preview first -> zero LLM call, shows exact redacted excerpt + token estimate.
+  await user.click(screen.getByRole('button', { name: 'Preview evidence' }));
+  expect(api.lexicalPreview).toHaveBeenCalledTimes(1);
+  expect(api.lexicalAsk).not.toHaveBeenCalled();
+  expect(await screen.findByText('Review what will be shared')).toBeInTheDocument();
+  expect(screen.getByText(/~142 input tokens/)).toBeInTheDocument();
+  expect(screen.getByText('serverHealth')).toBeInTheDocument();
+  const sendBtn = screen.getByRole('button', { name: 'Send question to AI' });
+  expect(sendBtn).toBeDisabled();
+
+  // Grant consent -> first call fails -> Retry triggers fresh preview + consent.
+  await user.click(screen.getByRole('checkbox', { name: /I confirm sending/i }));
+  expect(sendBtn).toBeEnabled();
+  await user.click(sendBtn);
   expect(await screen.findByText('Temporary provider error')).toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'Retry question' })).toBeInTheDocument();
-  await user.click(screen.getByRole('checkbox'));
-  await user.click(screen.getByRole('button', { name: 'Retry question' }));
-  expect(await screen.findByText(/grounded on keyword search/i)).toBeInTheDocument();
+
+  // Wait for preview state to reset after failure -> Retry asks with fresh consent.
+  await user.click(screen.getByRole('checkbox', { name: /I confirm sending/i }));
+  await user.click(screen.getByRole('button', { name: 'Send question to AI' }));
+  expect(await screen.findByText(/AI answer · GraphRAG \(keyword \+ dependencies\)/i)).toBeInTheDocument();
   expect(screen.getByRole('link', { name: 'E1 ↗' })).toHaveAttribute(
     'href',
     `https://github.com/example/demo/blob/${'b'.repeat(40)}/src/api/client.ts#L6-L10`,
   );
+  // Expandable citation excerpt works from retained preview snapshot (no extra API call).
+  await user.click(screen.getByRole('button', { name: 'View excerpt' }));
+  expect(screen.getByText((_, node) =>
+    node?.tagName === 'CODE' && Boolean(node.textContent?.includes("return fetch('/api/health')"))
+  )).toBeInTheDocument();
   expect(api.lexicalAsk).toHaveBeenLastCalledWith(
-    'gh:demo', 'How does server health work?', 'gemini', 'gemini-2.0-flash', [], true,
+    'gh:demo', 'How does server health work?', 'gemini', 'gemini-2.0-flash', [], true, 6,
+    expect.objectContaining({
+      graph: true,
+      expectedSnapshotId: 'snap-11112222',
+      expectedEvidenceDigest: 'evdig-aaaa1111',
+      expectedConsentDigest: 'csdig-bbbb2222',
+    }),
   );
+  // Show in graph button selects the cited file.
+  await user.click(screen.getByRole('button', { name: 'Show in graph' }));
+  expect(onSelectFile).toHaveBeenCalledWith('src/api/client.ts');
 });
 
-it('clears conversation history, answers, and remote consent when repository changes', async () => {
+it('clears conversation history, preview, answers, and remote consent when repository changes', async () => {
   api.ragStatus.mockResolvedValue({
     indexed: false, state: 'empty', file_count: 0, chunk_count: 0,
     configuration_stale: false, model: 'fixture', revision: 'r1',
@@ -340,20 +420,21 @@ it('clears conversation history, answers, and remote consent when repository cha
   expect(await screen.findByText(/1 indexed files · 2 chunks/)).toBeInTheDocument();
   await user.click(screen.getByRole('tab', { name: /^AI chat$/i }));
   await user.type(screen.getByLabelText('Codebase question'), 'How does server health work?');
-  await user.click(screen.getByRole('checkbox'));
-  await user.click(screen.getByRole('button', { name: 'Ask AI' }));
+  await user.click(screen.getByRole('button', { name: 'Preview evidence' }));
+  await screen.findByText('Review what will be shared');
+  await user.click(screen.getByRole('checkbox', { name: /I confirm sending/i }));
+  await user.click(screen.getByRole('button', { name: 'Send question to AI' }));
   expect(await screen.findByText(/Checks \/api\/health/)).toBeInTheDocument();
-  await user.click(screen.getByRole('checkbox'));
-  expect(screen.getByRole('checkbox')).toBeChecked();
 
-  // Switching repository clears previous answers and resets consent.
+  // Switching repository clears previous answers, history, and preview/consent.
   rerender(
     <CodebaseChat root="gh:repo-b" sourceFiles={['src/api/client.ts']} onSelectFile={vi.fn()} serverMode="hosted" />,
   );
   expect(await screen.findByText(/1 indexed files · 2 chunks/)).toBeInTheDocument();
   await user.click(screen.getByRole('tab', { name: /^AI chat$/i }));
   expect(screen.queryByText(/Checks \/api\/health/)).not.toBeInTheDocument();
-  expect(screen.getByRole('checkbox')).not.toBeChecked();
+  expect(screen.queryByLabelText('Evidence preview')).not.toBeInTheDocument();
+  expect(screen.getByLabelText('Conversation history count')).toHaveTextContent('0/6');
 });
 
 it('requires remote consent, supports follow-up history and reset', async () => {
@@ -526,7 +607,7 @@ it('indexes and refreshes via lexical API on the AI chat tab in hosted mode (nev
   expect(api.ragIndex).not.toHaveBeenCalled();
 });
 
-it('guides re-consent before retrying a failed remote ask and clears stale model on provider switch', async () => {
+it('guides re-consent after preview when retrying a failed remote ask and clears stale model on provider switch', async () => {
   api.ragStatus.mockResolvedValue({
     indexed: false, state: 'missing', file_count: 0, chunk_count: 0,
     configuration_stale: false, model: 'fixture', revision: 'r1',
@@ -551,8 +632,8 @@ it('guides re-consent before retrying a failed remote ask and clears stale model
     .mockResolvedValueOnce({
       question: 'Where is health?', status: 'answered', answer: 'In client.ts [src/api/client.ts:L6-L10]',
       citations: [{ id: 'E1', path: 'src/api/client.ts', start_line: 6, end_line: 10,
-        chunk_id: 'lex-1', reason: 'lexical_match', graph_evidence: [] }],
-      provider: 'gemini', model: 'gemini-2.0-flash', retrieval: 'lexical',
+        chunk_id: 'lex-1', reason: 'hybrid_seed', graph_evidence: [] }],
+      provider: 'gemini', model: 'gemini-2.0-flash', retrieval: 'lexical_graph',
       evidence_count: 1, stale_files: [], message: null,
     });
 
@@ -568,11 +649,13 @@ it('guides re-consent before retrying a failed remote ask and clears stale model
   await user.selectOptions(screen.getByLabelText('Provider'), 'gemini');
   expect(screen.getByLabelText('Chat model')).toHaveValue('gemini-2.0-flash');
 
-  // Fail remote ask -> consent auto-resets and Retry asks user to re-confirm consent first!
-  const consentBox = screen.getByRole('checkbox');
-  await user.click(consentBox);
+  // Preview -> consent -> fail -> consent resets and Retry asks for fresh consent.
   await user.type(screen.getByLabelText('Codebase question'), 'Where is health?');
-  await user.click(screen.getByRole('button', { name: 'Ask AI' }));
+  await user.click(screen.getByRole('button', { name: 'Preview evidence' }));
+  await screen.findByText('Review what will be shared');
+  const consentBox = screen.getByRole('checkbox', { name: /I confirm sending/i });
+  await user.click(consentBox);
+  await user.click(screen.getByRole('button', { name: 'Send question to AI' }));
   expect(await screen.findByRole('alert')).toHaveTextContent('Upstream timeout');
   expect(consentBox).not.toBeChecked();
 
@@ -581,10 +664,250 @@ it('guides re-consent before retrying a failed remote ask and clears stale model
   expect(consentBox).toHaveFocus();
   expect(screen.getByRole('alert')).toHaveTextContent('Please re-confirm source sharing');
 
-  // Re-check consent -> Retry succeeds with explicit per-question consent!
   await user.click(consentBox);
-  await user.click(screen.getByRole('button', { name: 'Retry question' }));
+  await user.click(screen.getByRole('button', { name: 'Send question to AI' }));
   expect(await screen.findByText(/In client\.ts/)).toBeInTheDocument();
   expect(api.lexicalAsk).toHaveBeenCalledTimes(2);
   expect(api.lexicalAsk.mock.calls[1][5]).toBe(true);
+});
+
+it('handles HTTP 409 by clearing consent and automatically refreshing preview', async () => {
+  api.ragStatus.mockResolvedValue({
+    indexed: false, state: 'missing', file_count: 0, chunk_count: 0,
+    configuration_stale: false, model: 'fixture', revision: 'r1',
+    ml_extra_installed: false, model_cached: false, model_ready: false,
+    availability_reason: 'Hosted server disables ML.',
+  });
+  api.lexicalStatus.mockResolvedValue({
+    indexed: true, state: 'ready', mode: 'lexical', lexical_ready: true,
+    file_count: 2, chunk_count: 6, configuration_stale: false,
+  });
+  api.lexicalChatConfig.mockResolvedValue({
+    hosted: true, enabled: true,
+    providers: [
+      { id: 'ollama', state: 'local_only', models: [], remote: false, requires_allowlist: true },
+      { id: 'gemini', state: 'configured', models: ['gemini-2.0-flash'], remote: true, requires_allowlist: true },
+    ],
+    limits: { max_context_chars: 8000, max_history_turns: 6, max_question_chars: 1000 },
+  });
+  api.lexicalPreview
+    .mockResolvedValueOnce(MOCK_PREVIEW)
+    .mockResolvedValueOnce({
+      ...MOCK_PREVIEW,
+      snapshot_id: 'snap-refreshed-2',
+      evidence_digest: 'evdig-refreshed-2',
+      consent_digest: 'csdig-refreshed-2',
+      input_tokens_estimate: 168,
+    });
+  api.lexicalAsk.mockRejectedValueOnce(new api.ApiError('Evidence changed since preview', 409));
+
+  const user = userEvent.setup();
+  render(<CodebaseChat root="gh:hosted" sourceFiles={['src/api/client.ts']} onSelectFile={vi.fn()} serverMode="hosted" />);
+  await user.click(screen.getByRole('tab', { name: 'AI chat' }));
+  await screen.findByText(/2 indexed files/);
+  await user.type(screen.getByLabelText('Codebase question'), 'How does server health work?');
+  await user.click(screen.getByRole('button', { name: 'Preview evidence' }));
+  await screen.findByText(/~142 input tokens/);
+  await user.click(screen.getByRole('checkbox', { name: /I confirm sending/i }));
+  await user.click(screen.getByRole('button', { name: 'Send question to AI' }));
+
+  // 409 auto-refreshes preview, displays warning banner, and clears consent!
+  expect(await screen.findByRole('alert')).toHaveTextContent(/changed since your preview/i);
+  expect(screen.getByText(/~168 input tokens/)).toBeInTheDocument();
+  expect(screen.getByRole('checkbox', { name: /I confirm sending/i })).not.toBeChecked();
+  expect(api.lexicalPreview).toHaveBeenCalledTimes(2);
+});
+
+it('forwards browser hybrid chunk hints, invalidates consent on input changes, and discloses history', async () => {
+  api.ragStatus.mockResolvedValue({
+    indexed: false, state: 'missing', file_count: 0, chunk_count: 0,
+    configuration_stale: false, model: 'fixture', revision: 'r1',
+    ml_extra_installed: false, model_cached: false, model_ready: false,
+    availability_reason: 'Hosted server disables ML.',
+  });
+  api.lexicalStatus.mockResolvedValue({
+    indexed: true, state: 'ready', mode: 'lexical', lexical_ready: true,
+    file_count: 2, chunk_count: 6, configuration_stale: false,
+  });
+  api.lexicalChatConfig.mockResolvedValue({
+    hosted: true, enabled: true,
+    providers: [
+      { id: 'ollama', state: 'local_only', models: [], remote: false, requires_allowlist: true },
+      { id: 'gemini', state: 'configured', models: ['gemini-2.0-flash', 'gemini-2.5-flash'], remote: true, requires_allowlist: true },
+    ],
+    limits: { max_context_chars: 8000, max_history_turns: 6, max_question_chars: 1000 },
+  });
+  const fakeEngine = {
+    search: vi.fn().mockResolvedValue({
+      query: 'How does server health work?', model: 'm', revision: 'r', stale_files: [],
+      hits: [{
+        chunk: { id: 'hint-chunk-1', path: 'src/api/client.ts', kind: 'function', name: 'serverHealth',
+          start_line: 6, end_line: 10, text: 'export async function serverHealth() {}' },
+        score: 0.91, graph_context: { imports: [], dependents: [] },
+      }],
+    }),
+  };
+  api.lexicalSearch.mockResolvedValue({
+    query: 'How does server health work?', mode: 'lexical', stale_files: [], configuration_stale: false, missing_embeddings: 0,
+    hits: [{
+      chunk: { id: 'hint-chunk-1', path: 'src/api/client.ts', kind: 'function', name: 'serverHealth',
+        start_line: 6, end_line: 10, text: 'export async function serverHealth() {}' },
+      rank: 1, score: 0.5, lexical_rank: 1, lexical_score: 5.0, semantic_rank: null, semantic_score: null,
+    }],
+  });
+  api.lexicalPreview.mockResolvedValue({
+    ...MOCK_PREVIEW,
+    retrieval: 'browser_hybrid_graph',
+    hints_accepted: 1,
+    hints_rejected: 0,
+  });
+  api.lexicalAsk.mockResolvedValue({
+    question: 'How does server health work?', status: 'answered',
+    answer: 'Checks health [src/api/client.ts:L6-L10].',
+    citations: [{ id: 'E1', path: 'src/api/client.ts', start_line: 6, end_line: 10,
+      chunk_id: 'hint-chunk-1', reason: 'hybrid_seed', graph_evidence: [] }],
+    provider: 'gemini', model: 'gemini-2.0-flash', retrieval: 'browser_hybrid_graph',
+    evidence_count: 1, stale_files: [], message: null,
+  });
+
+  const user = userEvent.setup();
+  render(<CodebaseChat
+    root="gh:hosted"
+    sourceFiles={['src/api/client.ts']}
+    onSelectFile={vi.fn()}
+    serverMode="hosted"
+    browserSemantic={{ root: 'gh:hosted', ready: true, count: 12, engine: fakeEngine as never }}
+  />);
+  await user.click(screen.getByRole('tab', { name: 'AI chat' }));
+  expect(await screen.findByText(/Browser hybrid \+ GraphRAG/)).toBeInTheDocument();
+
+  const input = screen.getByLabelText('Codebase question');
+  await user.type(input, 'How does server health work?');
+  await user.click(screen.getByRole('button', { name: 'Preview evidence' }));
+  expect(await screen.findByText(/1 browser hint used/i)).toBeInTheDocument();
+  expect(api.lexicalPreview).toHaveBeenCalledWith(expect.objectContaining({
+    hintChunkIds: ['hint-chunk-1'],
+    graph: true,
+  }));
+
+  // Consent resets immediately when user changes model or edits question!
+  const consentBox = screen.getByRole('checkbox', { name: /I confirm sending/i });
+  await user.click(consentBox);
+  expect(consentBox).toBeChecked();
+  await user.selectOptions(screen.getByLabelText('Chat model'), 'gemini-2.5-flash');
+  expect(consentBox).not.toBeChecked();
+  expect(screen.getByText(/Inputs changed since this preview/i)).toBeInTheDocument();
+  await user.selectOptions(screen.getByLabelText('Chat model'), 'gemini-2.0-flash');
+
+  // Send first turn -> follow-up preview discloses shared conversation history!
+  await user.click(consentBox);
+  await user.click(screen.getByRole('button', { name: 'Send question to AI' }));
+  expect(await screen.findByText(/Checks health/)).toBeInTheDocument();
+  expect(screen.getByLabelText('Conversation history count')).toHaveTextContent('2/6');
+
+  await user.type(input, 'And what calls it?');
+  await user.click(screen.getByRole('button', { name: 'Preview evidence' }));
+  expect(await screen.findByRole('button', { name: /Also sharing 2 prior conversation turns/i })).toBeInTheDocument();
+  await user.click(screen.getByRole('button', { name: /Also sharing 2 prior conversation turns/i }));
+  expect(within(screen.getByLabelText('Evidence preview')).getByText(/Checks health \[src\/api\/client\.ts:L6-L10\]\./)).toBeInTheDocument();
+});
+
+it('falls back gracefully when browser semantic engine throws, and renders honest insufficient evidence & provider errors', async () => {
+  api.ragStatus.mockResolvedValue({
+    indexed: false, state: 'missing', file_count: 0, chunk_count: 0,
+    configuration_stale: false, model: 'fixture', revision: 'r1',
+    ml_extra_installed: false, model_cached: false, model_ready: false,
+    availability_reason: 'Hosted server disables ML.',
+  });
+  api.lexicalStatus.mockResolvedValue({
+    indexed: true, state: 'ready', mode: 'lexical', lexical_ready: true,
+    file_count: 2, chunk_count: 6, configuration_stale: false,
+  });
+  api.lexicalChatConfig.mockResolvedValue({
+    hosted: true, enabled: true,
+    providers: [
+      { id: 'ollama', state: 'local_only', models: [], remote: false, requires_allowlist: true },
+      { id: 'gemini', state: 'configured', models: ['gemini-2.0-flash'], remote: true, requires_allowlist: true },
+    ],
+    limits: { max_context_chars: 8000, max_history_turns: 6, max_question_chars: 1000 },
+  });
+  const brokenEngine = { search: vi.fn().mockRejectedValue(new Error('Worker died')) };
+  api.lexicalPreview
+    .mockResolvedValueOnce({
+      ...MOCK_PREVIEW,
+      status: 'insufficient_evidence',
+      evidence: [],
+      evidence_count: 0,
+      abstention_reason: 'no_evidence',
+      message: null,
+    })
+    .mockResolvedValueOnce(MOCK_PREVIEW);
+  api.lexicalAsk.mockResolvedValueOnce({
+    question: 'How does server health work?', status: 'provider_error', answer: '',
+    citations: [], provider: 'gemini', model: 'gemini-2.0-flash', retrieval: 'lexical_graph',
+    evidence_count: 1, stale_files: [], message: 'HTTP 502 Bad Gateway', error_code: 'provider_unavailable',
+  });
+
+  const user = userEvent.setup();
+  render(<CodebaseChat
+    root="gh:hosted"
+    sourceFiles={['src/api/client.ts']}
+    onSelectFile={vi.fn()}
+    serverMode="hosted"
+    browserSemantic={{ root: 'gh:hosted', ready: true, count: 5, engine: brokenEngine as never }}
+  />);
+  await user.click(screen.getByRole('tab', { name: 'AI chat' }));
+  await screen.findByText(/2 indexed files/);
+  await user.type(screen.getByLabelText('Codebase question'), 'credit cards?');
+  await user.click(screen.getByRole('button', { name: 'Preview evidence' }));
+
+  // Graceful fallback message + honest insufficient evidence (no Send button shown!).
+  expect(await screen.findByText(/fell back to keyword GraphRAG/i)).toBeInTheDocument();
+  expect(screen.getByText('Not enough code evidence found')).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Send question to AI' })).not.toBeInTheDocument();
+
+  // Provider 502/503/504 error explains uncertain execution status plainly.
+  await user.clear(screen.getByLabelText('Codebase question'));
+  await user.type(screen.getByLabelText('Codebase question'), 'How does server health work?');
+  await user.click(screen.getByRole('button', { name: 'Refresh preview' }));
+  await screen.findByText('Review what will be shared');
+  await user.click(screen.getByRole('checkbox', { name: /I confirm sending/i }));
+  await user.click(screen.getByRole('button', { name: 'Send question to AI' }));
+  expect(await screen.findByText(/may or may not have processed this request/i)).toBeInTheDocument();
+  expect(screen.getByText('Could not answer')).toBeInTheDocument();
+});
+
+it('supports cancelling an in-flight evidence preview without losing the question', async () => {
+  api.ragStatus.mockResolvedValue({
+    indexed: false, state: 'missing', file_count: 0, chunk_count: 0,
+    configuration_stale: false, model: 'fixture', revision: 'r1',
+    ml_extra_installed: false, model_cached: false, model_ready: false,
+    availability_reason: 'Hosted server disables ML.',
+  });
+  api.lexicalStatus.mockResolvedValue({
+    indexed: true, state: 'ready', mode: 'lexical', lexical_ready: true,
+    file_count: 2, chunk_count: 6, configuration_stale: false,
+  });
+  api.lexicalChatConfig.mockResolvedValue({
+    hosted: true, enabled: true,
+    providers: [
+      { id: 'ollama', state: 'local_only', models: [], remote: false, requires_allowlist: true },
+      { id: 'gemini', state: 'configured', models: ['gemini-2.0-flash'], remote: true, requires_allowlist: true },
+    ],
+    limits: { max_context_chars: 8000, max_history_turns: 6, max_question_chars: 1000 },
+  });
+  api.lexicalPreview.mockImplementation(() => new Promise(() => {}));
+
+  const user = userEvent.setup();
+  render(<CodebaseChat root="gh:hosted" sourceFiles={['src/api/client.ts']} onSelectFile={vi.fn()} serverMode="hosted" />);
+  await user.click(screen.getByRole('tab', { name: 'AI chat' }));
+  await screen.findByText(/2 indexed files/);
+  const input = screen.getByLabelText('Codebase question');
+  await user.type(input, 'How does auth work?');
+  await user.click(screen.getByRole('button', { name: 'Preview evidence' }));
+  expect(await screen.findByRole('button', { name: 'Cancel' })).toBeInTheDocument();
+  await user.click(screen.getByRole('button', { name: 'Cancel' }));
+  expect(await screen.findByRole('alert')).toHaveTextContent('Request cancelled.');
+  expect(input).toHaveValue('How does auth work?');
+  expect(input).toBeEnabled();
 });

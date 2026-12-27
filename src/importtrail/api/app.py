@@ -457,6 +457,7 @@ async def lexical_chat(request: LexicalChatRequest, http_request: Request) -> di
                         expected_snapshot_id=request.expected_snapshot_id,
                         expected_evidence_digest=request.expected_evidence_digest,
                         expected_consent_digest=request.expected_consent_digest,
+                        require_preview_consent=bool(hosted and llm.is_remote),
                     )
                     return report.to_dict()
         return await run_in_threadpool(_run)

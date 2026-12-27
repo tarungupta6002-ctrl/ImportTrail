@@ -1,8 +1,19 @@
 /** Fetch real analysis data from the local FastAPI backend. */
-import type { AnalysisResponse, AnswerResponse, ChatConfig, ChatProvider, ChatTurn, GitHubSnapshot,
+import type { AnalysisResponse, AnswerResponse, ChatConfig, ChatProvider, ChatTurn,
+  EvidencePreviewResponse, GitHubSnapshot,
   LexicalChunksResult, LexicalSearchResponse, LexicalStatus,
   MLAnomalyResult, MLClusterResult, MLSearchResult, MLSimilarResult, MLStatus,
-  ImpactResponse, IndexStatus, ProviderDetail, SearchResponse, ServerHealth } from './types';
+  ImpactResponse, IndexStatus, ProviderDetail, SearchResponse, ServerHealth,
+  TraversalDirection } from './types';
+
+export class ApiError extends Error {
+  status: number;
+  constructor(message: string, status: number) {
+    super(message);
+    this.name = 'ApiError';
+    this.status = status;
+  }
+}
 
 export async function serverHealth(signal?: AbortSignal): Promise<ServerHealth> {
   const response = await fetch('/api/health', { signal });
@@ -100,8 +111,10 @@ export function lexicalIndex(path: string): Promise<LexicalStatus> {
   return postJson('/api/lexical/index', { path });
 }
 
-export function lexicalSearch(path: string, query: string, limit = 10): Promise<LexicalSearchResponse> {
-  return postJson('/api/lexical/search', { path, query, limit });
+export function lexicalSearch(
+  path: string, query: string, limit = 10, signal?: AbortSignal,
+): Promise<LexicalSearchResponse> {
+  return postJson('/api/lexical/search', { path, query, limit }, signal);
 }
 
 export async function lexicalChatConfig(): Promise<ChatConfig> {
@@ -110,10 +123,63 @@ export async function lexicalChatConfig(): Promise<ChatConfig> {
   return (await response.json()) as ChatConfig;
 }
 
+export interface LexicalPreviewOptions {
+  path: string;
+  question: string;
+  provider?: ChatProvider;
+  model?: string;
+  limit?: number;
+  graph?: boolean;
+  direction?: TraversalDirection | null;
+  hintChunkIds?: string[];
+  history?: ChatTurn[];
+  signal?: AbortSignal;
+}
+
+export function lexicalPreview(options: LexicalPreviewOptions): Promise<EvidencePreviewResponse> {
+  return postJson(
+    '/api/lexical/chat/preview',
+    {
+      path: options.path,
+      question: options.question,
+      provider: options.provider ?? null,
+      model: options.model || null,
+      limit: options.limit ?? 6,
+      graph: options.graph ?? true,
+      direction: options.direction ?? null,
+      hint_chunk_ids: options.hintChunkIds ?? [],
+      history: options.history ?? [],
+    },
+    options.signal,
+  );
+}
+
+export interface LexicalAskOptions {
+  graph?: boolean;
+  direction?: TraversalDirection | null;
+  hintChunkIds?: string[];
+  expectedSnapshotId?: string | null;
+  expectedEvidenceDigest?: string | null;
+  expectedConsentDigest?: string | null;
+  signal?: AbortSignal;
+}
+
 export function lexicalAsk(path: string, question: string, provider: ChatProvider, model: string,
-  history: ChatTurn[], consentRemoteSource: boolean, limit = 6): Promise<AnswerResponse> {
-  return postJson('/api/lexical/chat', { path, question, provider, model, history,
-    consent_remote_source: consentRemoteSource, limit });
+  history: ChatTurn[], consentRemoteSource: boolean, limit = 6,
+  options?: LexicalAskOptions): Promise<AnswerResponse> {
+  const payload: Record<string, unknown> = {
+    path, question, provider, model, history,
+    consent_remote_source: consentRemoteSource, limit,
+    graph: options?.graph ?? true,
+  };
+  if (options?.direction) payload.direction = options.direction;
+  if (options?.hintChunkIds && options.hintChunkIds.length > 0) {
+    payload.hint_chunk_ids = options.hintChunkIds;
+  }
+  if (options?.expectedSnapshotId) payload.expected_snapshot_id = options.expectedSnapshotId;
+  if (options?.expectedEvidenceDigest) payload.expected_evidence_digest = options.expectedEvidenceDigest;
+  if (options?.expectedConsentDigest) payload.expected_consent_digest = options.expectedConsentDigest;
+  return postJson('/api/lexical/chat', payload, options?.signal);
 }
 
 export function ragStatus(path: string): Promise<IndexStatus> {
@@ -169,7 +235,7 @@ async function postJson<T>(url: string, body: object, signal?: AbortSignal): Pro
         }
       }
     }
-    throw new Error(message);
+    throw new ApiError(message, response.status);
   }
   return (await response.json()) as T;
 }

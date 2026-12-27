@@ -83,6 +83,35 @@ def _configure_hosted(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, repo: Pat
         monkeypatch.setattr(api_app, "_validate_root", lambda _p, _r: repo.resolve())
 
 
+def _preview_and_chat(client: TestClient, *, path: str, question: str,
+                      provider: str = "gemini", model: str = "gemini-2.0-flash",
+                      graph: bool = True, history: list[dict[str, str]] | None = None,
+                      consent_remote_source: bool = True):
+    hist = history or []
+    prev_resp = client.post("/api/lexical/chat/preview", json={
+        "path": path,
+        "question": question,
+        "provider": provider,
+        "model": model,
+        "graph": graph,
+        "history": hist,
+    })
+    assert prev_resp.status_code == 200, prev_resp.text
+    prev = prev_resp.json()
+    return client.post("/api/lexical/chat", json={
+        "path": path,
+        "question": question,
+        "provider": provider,
+        "model": model,
+        "graph": graph,
+        "history": hist,
+        "consent_remote_source": consent_remote_source,
+        "expected_snapshot_id": prev["snapshot_id"],
+        "expected_evidence_digest": prev["evidence_digest"],
+        "expected_consent_digest": prev["consent_digest"],
+    })
+
+
 def test_hosted_chat_defaults_to_graphrag_and_preserves_flat_lexical(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -96,13 +125,9 @@ def test_hosted_chat_defaults_to_graphrag_and_preserves_flat_lexical(
     client = TestClient(api_app.app)
 
     # Omitting `graph` defaults to SQLite GraphRAG (`lexical_graph`).
-    r_graph = client.post("/api/lexical/chat", json={
-        "path": str(repo),
-        "question": "How does handleCheckout work?",
-        "provider": "gemini",
-        "model": "gemini-2.0-flash",
-        "consent_remote_source": True,
-    })
+    r_graph = _preview_and_chat(
+        client, path=str(repo), question="How does handleCheckout work?",
+    )
     assert r_graph.status_code == 200
     body_g = r_graph.json()
     assert body_g["retrieval"] == "lexical_graph"
@@ -112,18 +137,75 @@ def test_hosted_chat_defaults_to_graphrag_and_preserves_flat_lexical(
     assert "src/entry.ts" in sent_paths_g and "src/pricing.ts" in sent_paths_g
 
     # Passing `graph: false` preserves flat lexical retrieval.
-    r_flat = client.post("/api/lexical/chat", json={
+    r_flat = _preview_and_chat(
+        client, path=str(repo), question="How does handleCheckout work?", graph=False,
+    )
+    assert r_flat.status_code == 200
+    body_f = r_flat.json()
+    assert body_f["retrieval"] == "lexical"
+    assert body_f["status"] == "answered"
+
+
+def test_hosted_remote_chat_blocks_missing_or_partial_preview_digests(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    repo = tmp_path / "repo"
+    _make_repo(repo)
+    _configure_hosted(monkeypatch, tmp_path, repo)
+    index_repository_lexical(repo)
+
+    llm = _MockLLM()
+    monkeypatch.setattr(api_app, "chat_provider", lambda *_a, **_kw: llm)
+    charged = {"count": 0}
+    orig_consume = api_app._chat_guard.check_and_consume
+    monkeypatch.setattr(api_app._chat_guard, "check_and_consume",
+                        lambda **kw: (charged.__setitem__("count", charged["count"] + 1), orig_consume(**kw))[1])
+    client = TestClient(api_app.app)
+
+    # Missing all three digests in hosted remote mode -> HTTP 409, zero LLM calls/quota.
+    r_none = client.post("/api/lexical/chat", json={
         "path": str(repo),
         "question": "How does handleCheckout work?",
         "provider": "gemini",
         "model": "gemini-2.0-flash",
         "consent_remote_source": True,
-        "graph": False,
     })
-    assert r_flat.status_code == 200
-    body_f = r_flat.json()
-    assert body_f["retrieval"] == "lexical"
-    assert body_f["status"] == "answered"
+    assert r_none.status_code == 409
+    assert len(llm.calls) == 0
+    assert charged["count"] == 0
+
+    # Partial digests bypass attempt -> HTTP 409, zero LLM calls/quota.
+    prev = client.post("/api/lexical/chat/preview", json={
+        "path": str(repo),
+        "question": "How does handleCheckout work?",
+        "provider": "gemini",
+        "model": "gemini-2.0-flash",
+    }).json()
+    r_partial = client.post("/api/lexical/chat", json={
+        "path": str(repo),
+        "question": "How does handleCheckout work?",
+        "provider": "gemini",
+        "model": "gemini-2.0-flash",
+        "consent_remote_source": True,
+        "expected_snapshot_id": prev["snapshot_id"],
+        "expected_evidence_digest": prev["evidence_digest"],
+    })
+    assert r_partial.status_code == 409
+    assert len(llm.calls) == 0
+    assert charged["count"] == 0
+
+    # Unrelated question (no evidence) still returns 200 insufficient_evidence without LLM call.
+    r_unrel = client.post("/api/lexical/chat", json={
+        "path": str(repo),
+        "question": "quantum rocket propulsion telemetry",
+        "provider": "gemini",
+        "model": "gemini-2.0-flash",
+        "consent_remote_source": True,
+    })
+    assert r_unrel.status_code == 200
+    assert r_unrel.json()["status"] == "insufficient_evidence"
+    assert len(llm.calls) == 0
+    assert charged["count"] == 0
 
 
 def test_preview_matches_generation_payload_and_enforces_digest_consent(
@@ -300,14 +382,21 @@ def test_cross_session_snapshot_isolation_and_preview_rate_limit(
 
     # Exhaust preview bucket (30 RPM).
     for _ in range(30):
-        resp = client.post("/api/lexical/chat/preview", json={"path": str(repo), "question": "handleCheckout"})
+        resp = client.post("/api/lexical/chat/preview", json={
+            "path": str(repo), "question": "How does handleCheckout work?",
+            "provider": "gemini", "model": "gemini-2.0-flash",
+        })
         assert resp.status_code == 200
+        last_prev = resp.json()
     assert client.post("/api/lexical/chat/preview", json={"path": str(repo), "question": "handleCheckout"}).status_code == 429
 
     # /api/lexical/chat still succeeds because it uses its own rate-limit bucket!
     r_chat = client.post("/api/lexical/chat", json={
         "path": str(repo), "question": "How does handleCheckout work?",
         "provider": "gemini", "model": "gemini-2.0-flash", "consent_remote_source": True,
+        "expected_snapshot_id": last_prev["snapshot_id"],
+        "expected_evidence_digest": last_prev["evidence_digest"],
+        "expected_consent_digest": last_prev["consent_digest"],
     })
     assert r_chat.status_code == 200
 
