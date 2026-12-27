@@ -15,11 +15,14 @@ from importtrail.rag.llm import LLMMessage, LLMProviderError, UrllibTransport
 from importtrail.rag.qa import (
     ConversationTurn,
     _condense_followup_query,
+    _estimate_tokens,
     _infer_direction,
+    _pack_chunk_excerpts,
     _redact_secrets,
     ask_codebase,
 )
-from importtrail.rag.service import answer_codebase_lexical
+from importtrail.ml.models import Chunk
+from importtrail.rag.service import answer_codebase_lexical, preview_codebase_lexical
 
 
 class _MockLLM:
@@ -405,3 +408,124 @@ def test_redact_secrets_handles_common_formats() -> None:
     out = _redact_secrets(raw)
     assert "AIza" not in out and fake_aws not in out and "gsk_" not in out
     assert out.count("[REDACTED]") == 3
+
+
+def test_pack_chunk_excerpts_uses_available_budget_for_multiple_code_regions() -> None:
+    lines = ["'use strict';", "const helperA = require('./a');", "const helperB = require('./b');"]
+    for i in range(4, 240):
+        if i == 40:
+            lines.append("const orchestrate = (x) => { const first = runPhaseAlpha(x); return runPhaseBeta(first); };")
+        elif i == 110:
+            lines.append("/** Example: orchestrate runPhaseAlpha runPhaseBeta doc note */")
+        elif i == 165:
+            lines.append("exports.runPhaseAlpha = (x) => String(x).trim();")
+        elif i == 205:
+            lines.append("exports.runPhaseBeta = (x) => String(x).toUpperCase();")
+        else:
+            lines.append(f"const padValue_{i} = {i} * 2; // neutral filler line {i}")
+    lines.append("module.exports = orchestrate;")
+    text = "\n".join(lines)
+    chunk = Chunk(id="mod.js:0-1:module", path="mod.js", kind="module", name=None,
+                  start_line=1, end_line=len(lines), text=text)
+
+    packed = _pack_chunk_excerpts(chunk, {"orchestrate", "runphasealpha", "runphasebeta", "alpha", "beta"}, 2_200)
+    assert packed is not None
+    excerpt, ranges = packed
+    assert len(excerpt) <= 2_200
+    assert len(excerpt) > 1_200  # must use available budget, not collapse to ~16 lines
+    assert "const orchestrate = (x)" in excerpt
+    assert "exports.runPhaseAlpha =" in excerpt
+    assert "exports.runPhaseBeta =" in excerpt
+    assert "module.exports = orchestrate;" in excerpt
+    assert "omitted" in excerpt
+    # Every claimed line range must correspond to actual lines present in the excerpt.
+    assert ranges[0][0] == 1 and ranges[-1][1] == len(lines)
+    for s, e in ranges:
+        assert 1 <= s <= e <= len(lines)
+        assert lines[s - 1] in excerpt
+        assert lines[e - 1] in excerpt
+
+
+def test_pack_chunk_excerpts_honors_doc_query_intent() -> None:
+    lines = ["const init = () => true;"]
+    for i in range(2, 120):
+        if i == 50:
+            lines.append("/** Special jsdoc comment explaining widget lifecycle */")
+        elif i == 90:
+            lines.append("export function renderWidget() { return 1; }")
+        else:
+            lines.append(f"const spacer_{i} = {i};")
+    text = "\n".join(lines)
+    chunk = Chunk(id="w.js:0-1:module", path="w.js", kind="module", name=None,
+                  start_line=1, end_line=len(lines), text=text)
+
+    packed = _pack_chunk_excerpts(chunk, {"jsdoc", "comment", "widget", "lifecycle"}, 900)
+    assert packed is not None
+    excerpt, ranges = packed
+    assert len(excerpt) <= 900
+    assert "Special jsdoc comment explaining widget lifecycle" in excerpt
+    assert any(s <= 50 <= e for s, e in ranges)
+
+
+def test_estimate_tokens_accounts_for_symbol_and_digit_density() -> None:
+    assert _estimate_tokens("") == 0
+    prose = "This module coordinates simple helper functions across repository files. " * 20
+    dense_code = r'{"rx":"/^([\\s\\0]*[\\w+.-]{2,}:)?\\/\\/([^/@]+@)?(.*)/","n":[123,456,789]}' * 20
+    # Trim both to identical character lengths so only character-class density differs.
+    n = min(len(prose), len(dense_code))
+    est_prose = _estimate_tokens(prose[:n])
+    est_dense = _estimate_tokens(dense_code[:n])
+    assert est_dense > est_prose
+    assert est_dense == _estimate_tokens(dense_code[:n])  # deterministic
+
+
+def test_multifunction_module_retains_implementations_and_preview_parity(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "cache"))
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    body = ["'use strict';", "const scanMod = require('./scan');", "const parseMod = require('./parse');"]
+    for i in range(4, 220):
+        if i == 35:
+            body.append("function entryMatcher(x) { return parseMod.run(x); }")
+        elif i == 115:
+            body.append("/** example: entryMatcher.parsePart(x) */")
+        elif i == 155:
+            body.append("entryMatcher.parsePart = (x) => parseMod.run(x);")
+        elif i == 175:
+            body.append("entryMatcher.scanPart = (x) => scanMod.run(x);")
+        else:
+            body.append(f"const filler_{i} = 'line_{i}_padding_text_value';")
+    body.append("module.exports = entryMatcher;")
+    (repo / "main.js").write_text("\n".join(body) + "\n", encoding="utf-8")
+    (repo / "scan.js").write_text("exports.run = (x) => x.split('/');\n", encoding="utf-8")
+    (repo / "parse.js").write_text("exports.run = (x) => new RegExp(x);\n", encoding="utf-8")
+    index_repository_lexical(repo)
+
+    prev = preview_codebase_lexical(
+        repo,
+        "How does entryMatcher combine scanPart and parsePart?",
+        max_context_chars=5_000,
+    )
+    assert prev.status == "ready"
+    assert sum(len(item["code"]) for item in prev.evidence) <= 5_000
+    combined_code = "\n".join(item["code"] for item in prev.evidence)
+    assert "function entryMatcher(x)" in combined_code
+    assert "entryMatcher.parsePart =" in combined_code
+    assert "entryMatcher.scanPart =" in combined_code
+
+    llm = _MockLLM()
+    report = answer_codebase_lexical(
+        repo,
+        "How does entryMatcher combine scanPart and parsePart?",
+        llm,
+        retrieval="lexical_graph",
+        max_context_chars=5_000,
+        consent_remote_source=True,
+    )
+    assert report.status == "answered"
+    assert report.evidence_digest == prev.evidence_digest
+    sent = json.loads(llm.calls[0][-1].content)["evidence"]
+    assert sent == list(prev.evidence)

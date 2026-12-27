@@ -281,7 +281,7 @@ def preview_codebase_lexical(root: Path | str, question: str, *,
 
 
 def answer_codebase_lexical(root: Path | str, question: str, llm: LLMProvider, *,
-                            retrieval: Literal["lexical", "lexical_graph"] = "lexical",
+                            retrieval: Literal["lexical", "lexical_graph"] = "lexical_graph",
                             direction: TraversalDirection | None = None,
                             max_hops: int = 2,
                             seed_limit: int = 5,

@@ -98,6 +98,9 @@ report = answer_codebase_lexical(
 print(report.to_dict())
 ```
 
-Pass `database_path` to isolate an index per test or job. Any mismatch between
-the live index, evidence, history, provider/model, or supplied `expected_*`
-digests raises `ConsentMismatchError` before invoking the provider.
+Pass `database_path` to isolate an index per test or job. Both
+`preview_codebase_lexical` and `answer_codebase_lexical` default to
+`retrieval="lexical_graph"` (pass `retrieval="lexical"` explicitly on both for
+flat lexical retrieval). Any mismatch between the live index, evidence, history,
+provider/model, or supplied `expected_*` digests raises `ConsentMismatchError`
+before invoking the provider.

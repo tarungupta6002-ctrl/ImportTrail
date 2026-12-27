@@ -323,3 +323,75 @@ def test_sdk_lexical_search_validates_bounds(tmp_path: Path, monkeypatch: pytest
         importtrail.search_codebase_lexical(repo, "tax", graph=True, max_hops=5)
     with pytest.raises(ValueError, match="limit"):
         importtrail.search_codebase_lexical(repo, "tax", graph=False, limit=0)
+
+
+def test_sdk_preview_and_answer_default_retrieval_parity_and_mismatch_guard(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Omitting retrieval= on both preview and answer uses lexical_graph identically."""
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "cache"))
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+    repo = tmp_path / "parity_repo"
+    _make_ts_esm_repo(repo)
+    importtrail.index_codebase_lexical(repo)
+    query = "How does finalizeOrder call computeTax?"
+
+    # 1. Default omitted retrieval= matches across preview and answer (both lexical_graph).
+    preview = importtrail.preview_codebase_lexical(
+        repo, query, provider="gemini", model="gemini-2.0-flash",
+    )
+    assert preview.status == "ready"
+    assert preview.retrieval == "lexical_graph"
+
+    llm_default = _MockLLM()
+    ans_default = importtrail.answer_codebase_lexical(
+        repo, query, llm_default,
+        consent_remote_source=True,
+        require_preview_consent=True,
+        expected_snapshot_id=preview.snapshot_id,
+        expected_evidence_digest=preview.evidence_digest,
+        expected_consent_digest=preview.consent_digest,
+    )
+    assert ans_default.status == "answered"
+    assert ans_default.retrieval == preview.retrieval == "lexical_graph"
+    assert ans_default.evidence_digest == preview.evidence_digest
+    assert json.loads(llm_default.calls[0][-1].content)["evidence"] == [
+        dict(e) for e in preview.evidence
+    ]
+
+    # 2. Explicit flat retrieval="lexical" still matches symmetrically for backward compatibility.
+    flat_preview = importtrail.preview_codebase_lexical(
+        repo, query, retrieval="lexical", provider="gemini", model="gemini-2.0-flash",
+    )
+    assert flat_preview.status == "ready"
+    assert flat_preview.retrieval == "lexical"
+    llm_flat = _MockLLM()
+    ans_flat = importtrail.answer_codebase_lexical(
+        repo, query, llm_flat,
+        retrieval="lexical",
+        consent_remote_source=True,
+        require_preview_consent=True,
+        expected_snapshot_id=flat_preview.snapshot_id,
+        expected_evidence_digest=flat_preview.evidence_digest,
+        expected_consent_digest=flat_preview.consent_digest,
+    )
+    assert ans_flat.status == "answered"
+    assert ans_flat.retrieval == "lexical"
+    assert ans_flat.evidence_digest == flat_preview.evidence_digest
+
+    # 3. Cross-mode mismatch (flat preview vs default GraphRAG answer) raises before LLM call.
+    if flat_preview.evidence_digest != preview.evidence_digest:
+        llm_blocked = _MockLLM()
+        with pytest.raises(ConsentMismatchError):
+            importtrail.answer_codebase_lexical(
+                repo, query, llm_blocked,
+                consent_remote_source=True,
+                expected_snapshot_id=flat_preview.snapshot_id,
+                expected_evidence_digest=flat_preview.evidence_digest,
+                expected_consent_digest=flat_preview.consent_digest,
+            )
+        assert len(llm_blocked.calls) == 0
+
+    # 4. Missing remote consent is still refused on default lexical_graph path.
+    with pytest.raises(PermissionError):
+        importtrail.answer_codebase_lexical(repo, query, _MockLLM(), consent_remote_source=False)

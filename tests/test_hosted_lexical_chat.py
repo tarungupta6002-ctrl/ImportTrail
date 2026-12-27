@@ -62,10 +62,11 @@ def test_real_frontend_natural_language_queries_and_insufficient_evidence(
     frontend = Path(__file__).resolve().parents[1] / "frontend"
     index_repository_lexical(frontend)
 
-    # 1. Server health question finds serverHealth in client.ts.
+    # 1. Server health question finds serverHealth in client.ts (explicit flat lexical mode).
     llm1 = _MockLLM()
     ans1 = answer_codebase_lexical(
-        frontend, "How does the application check server health?", llm1, consent_remote_source=True
+        frontend, "How does the application check server health?", llm1,
+        retrieval="lexical", consent_remote_source=True,
     )
     assert ans1.status == "answered", ans1.message
     assert ans1.retrieval == "lexical"

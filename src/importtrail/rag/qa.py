@@ -95,11 +95,29 @@ _SYSTEM = (
 )
 
 
+_DOC_QUERY_TERMS = frozenset({"doc", "docs", "docstring", "jsdoc", "comment", "comments", "readme"})
+_IMPL_LINE_RE = re.compile(
+    r"^\s*(?:export\s+|module\.exports\b|exports\.|function\s+|async\s+function\s+|"
+    r"class\s+|def\s+|const\s+|let\s+|var\s+|return\s+|[A-Za-z_$][\w$.]*\s*=\s*(?:async\s*)?(?:\(|function\b))"
+)
+_DIGIT_RE = re.compile(r"[0-9]")
+_ALPHA_RE = re.compile(r"[A-Za-z]")
+_WS_RE = re.compile(r"\s")
+
+
 def _estimate_tokens(text: str) -> int:
-    """Deterministic code-aware token estimator (~3.5 chars/token, zero tokenizer dep)."""
+    """Deterministic character-class token estimator with zero tokenizer dependency.
+
+    Approximates BPE/SentencePiece splitting across code and JSON payloads, where
+    digits and punctuation/escapes split more densely than identifier/prose text.
+    """
     if not text:
         return 0
-    return max(1, math.ceil(len(text) / 3.5))
+    alpha = len(_ALPHA_RE.findall(text))
+    digits = len(_DIGIT_RE.findall(text))
+    ws = len(_WS_RE.findall(text))
+    symbols = len(text) - alpha - digits - ws
+    return max(1, math.ceil(alpha / 4.0 + ws / 4.0 + digits / 1.5 + symbols / 1.8))
 
 
 def _sanitize_prompt_text(value: str, *, multiline: bool = False) -> str:
@@ -205,15 +223,44 @@ def _merge_line_ranges(ranges: list[tuple[int, int]]) -> list[tuple[int, int]]:
     return merged
 
 
+def _is_comment_line(line: str) -> bool:
+    stripped = line.lstrip()
+    return (
+        stripped.startswith("//")
+        or stripped.startswith("/*")
+        or stripped.startswith("*/")
+        or stripped.startswith("* ")
+        or stripped == "*"
+        or stripped.startswith("# ")
+    )
+
+
+def _line_relevance_score(line: str, qterms: set[str], wants_docs: bool) -> float:
+    if not qterms:
+        return 0.0
+    hits = len(_query_terms_set(line) & qterms)
+    if hits == 0:
+        return 0.0
+    if _is_comment_line(line) and not wants_docs:
+        return hits * 0.4
+    score = hits * 2.0
+    if _IMPL_LINE_RE.match(line):
+        score += 0.5
+    return score
+
+
 def _pack_chunk_excerpts(
     chunk: Any,
     qterms: set[str],
     budget_chars: int,
 ) -> tuple[str, tuple[tuple[int, int], ...]] | None:
-    """Pack a chunk inside budget_chars, preserving head, query-relevant middle, and tail.
+    """Pack a chunk inside budget_chars, preserving head, query-relevant code, and tail.
 
-    Returns exact line-aligned ``excerpt_ranges`` for non-contiguous spans so citations
-    never claim omitted lines were sent to the model.
+    Uses available budget to include multiple distinct matching implementation regions
+    and surrounding context (preferring code over comments unless the query asks for
+    docs) rather than collapsing long files to fixed 16-line snippets. Returns exact
+    line-aligned ``excerpt_ranges`` for non-contiguous spans so citations never claim
+    omitted lines were sent to the model.
     """
     text = chunk.text
     start_line = int(chunk.start_line)
@@ -226,20 +273,21 @@ def _pack_chunk_excerpts(
     if not lines:
         return None
     n = len(lines)
-    # Build three candidate windows (0-indexed inclusive line ranges): head, best middle, tail.
+    wants_docs = bool(qterms & _DOC_QUERY_TERMS)
+    line_scores = [_line_relevance_score(line, qterms, wants_docs) for line in lines]
+
+    # Seed windows (0-indexed inclusive line ranges): head, best middle code line, tail.
     head_end = min(n - 1, 5)
     tail_start = max(0, n - 5)
     best_mid_idx = n // 2
-    best_mid_score = -1
+    best_mid_score = 0.0
     if qterms and n > 12:
         for i in range(head_end + 1, tail_start):
-            score = len(_query_terms_set(lines[i]) & qterms)
-            if score > best_mid_score:
-                best_mid_score = score
+            if line_scores[i] > best_mid_score:
+                best_mid_score = line_scores[i]
                 best_mid_idx = i
     mid_start = max(0, best_mid_idx - 2)
     mid_end = min(n - 1, best_mid_idx + 2)
-    # Always prioritize head + tail + middle when budget permits; merge adjacent ranges.
     windows = [(0, head_end), (tail_start, n - 1)]
     if n > 12:
         windows.insert(1, (mid_start, mid_end))
@@ -258,24 +306,85 @@ def _pack_chunk_excerpts(
         return "\n".join(parts)
 
     rendered = _render(selected)
-    # If three windows still exceed budget, trim middle first, then shrink head/tail symmetrically.
+    # If seed windows exceed budget, trim middle first, then shrink longest window.
     if len(rendered) > budget_chars and len(selected) > 2:
         selected = _merge_line_ranges([(0, min(n - 1, 3)), (max(0, n - 4), n - 1)])
         rendered = _render(selected)
-    while len(rendered) > budget_chars and selected:
-        # Shrink the longest window by 1 line until it fits.
-        idx = max(range(len(selected)), key=lambda i: selected[i][1] - selected[i][0])
-        s, e = selected[idx]
-        if e <= s:
-            if len(selected) == 1:
-                clipped = lines[s][:budget_chars]
-                return clipped, ((start_line + s, start_line + s),)
-            selected.pop(idx)
-        elif idx == len(selected) - 1:
-            selected[idx] = (s + 1, e)
-        else:
-            selected[idx] = (s, e - 1)
-        rendered = _render(selected)
+    if len(rendered) > budget_chars:
+        while len(rendered) > budget_chars and selected:
+            idx = max(range(len(selected)), key=lambda i: selected[i][1] - selected[i][0])
+            s, e = selected[idx]
+            if e <= s:
+                if len(selected) == 1:
+                    clipped = lines[s][:budget_chars]
+                    return clipped, ((start_line + s, start_line + s),)
+                selected.pop(idx)
+            elif idx == len(selected) - 1:
+                selected[idx] = (s + 1, e)
+            else:
+                selected[idx] = (s, e - 1)
+            rendered = _render(selected)
+    else:
+        # Budget has remaining headroom: add distinct high-scoring uncovered regions first.
+        def _is_covered(line_idx: int, ranges: list[tuple[int, int]]) -> bool:
+            return any(s <= line_idx <= e for s, e in ranges)
+
+        if qterms and n > 12:
+            ranked_indices = sorted(
+                (i for i in range(n) if line_scores[i] > 0.0),
+                key=lambda i: (-line_scores[i], i),
+            )
+            added_regions = 0
+            picked_centers: list[int] = [best_mid_idx] if best_mid_score > 0.0 else []
+            for idx in ranked_indices:
+                if added_regions >= 4:
+                    break
+                if _is_covered(idx, selected):
+                    continue
+                if any(abs(idx - c) < 5 for c in picked_centers):
+                    continue
+                cand = _merge_line_ranges([*selected, (max(0, idx - 1), min(n - 1, idx + 4))])
+                cand_rendered = _render(cand)
+                if len(cand_rendered) <= budget_chars:
+                    selected = cand
+                    rendered = cand_rendered
+                    picked_centers.append(idx)
+                    added_regions += 1
+
+        # Grow existing windows outward using remaining budget, highest-relevance spans first.
+        # Keep the chunk bounded to budget_chars and avoid runaway loops on tiny lines.
+        if len(selected) > 1 or selected[0] != (0, n - 1):
+            for _ in range(n):
+                if len(selected) == 1 and selected[0] == (0, n - 1):
+                    break
+                grew = False
+                # Rank spans by their peak line relevance score, preferring head/interior context.
+                span_order = sorted(
+                    range(len(selected)),
+                    key=lambda k: (
+                        -max((line_scores[i] for i in range(selected[k][0], selected[k][1] + 1)), default=0.0),
+                        k,
+                    ),
+                )
+                for span_idx in span_order:
+                    if span_idx >= len(selected):
+                        continue
+                    s, e = selected[span_idx]
+                    for ns, ne in ((s, min(n - 1, e + 1)), (max(0, s - 1), e)):
+                        if (ns, ne) == (s, e):
+                            continue
+                        cand = _merge_line_ranges([*selected[:span_idx], (ns, ne), *selected[span_idx + 1:]])
+                        cand_rendered = _render(cand)
+                        if len(cand_rendered) <= budget_chars:
+                            selected = cand
+                            rendered = cand_rendered
+                            grew = True
+                            break
+                    if grew:
+                        break
+                if not grew:
+                    break
+
     if not rendered:
         return None
     exact_ranges = tuple((start_line + s, start_line + e) for s, e in selected)
@@ -731,13 +840,13 @@ def _build_evidence_bundle(
             _estimate_tokens(t.content) + 16 for t in history
         ) + 64
         allowed_evidence_tokens = max(0, max_input_tokens - overhead_tokens)
-        remaining = min(remaining, int(allowed_evidence_tokens * 3.5))
+        remaining = min(remaining, int(allowed_evidence_tokens * 3.0))
 
     for slot_idx, (chunk, reason, steps, path, sym_docs, call_edges) in enumerate(candidates):
         if remaining < 180:
             break
         if slot_idx == 0 and len(candidates) >= 2:
-            per_chunk_budget = min(remaining, max(600, int(max_context_chars * 0.60)))
+            per_chunk_budget = min(remaining, max(600, int(max_context_chars * 0.50)))
         else:
             per_chunk_budget = remaining
         packed = _pack_chunk_excerpts(chunk, qterms, per_chunk_budget)
