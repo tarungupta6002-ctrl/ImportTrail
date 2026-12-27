@@ -198,3 +198,71 @@ def test_graph_evaluation_rejects_mid_run_index_change(tmp_path: Path) -> None:
         with pytest.raises(RuntimeError, match="Index changed during evaluation"):
             evaluate_graph_retrieval(index, (RetrievalExample("handleRequest", target),),
                                      provider, seed_limit=1)
+
+
+def test_retrieve_graph_preserves_seeds_caps_neighbor_chunks_and_avoids_alpha_bias(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Regression for mf-12 seed eviction: large neighbor files must never drop seeds,
+    and verified called targets beat alphabetically earlier unrelated dependencies.
+    """
+    from importtrail.rag.indexing import index_repository_lexical, open_lexical_index
+
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "cache"))
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+    root = tmp_path / "repo"
+    root.mkdir()
+
+    # Alphabetically first noisy dependency with 8 unrelated functions.
+    noisy_body = "\n".join(
+        f"export function aaaFiller{i}(n: number) {{ return n + {i}; }}" for i in range(8)
+    )
+    (root / "aaa_noisy.ts").write_text(noisy_body + "\n", encoding="utf-8")
+
+    # Alphabetically later dependency whose symbol IS actually called by entry.ts.
+    (root / "zzz_worker.ts").write_text(
+        "export function helperOne(n: number) { return n + 1; }\n"
+        "export function helperTwo(n: number) { return n + 2; }\n"
+        "export function helperThree(n: number) { return n + 3; }\n"
+        "export function zzzCompute(n: number) { return n * 42; }\n",
+        encoding="utf-8",
+    )
+    # Seed #1 imports both aaa_noisy (uncalled filler) and zzz_worker (actually called).
+    (root / "entry.ts").write_text(
+        "import type { Missing } from './aaa_noisy';\n"
+        "import { aaaFiller0 } from './aaa_noisy';\n"
+        "import { zzzCompute } from './zzz_worker';\n"
+        "export const _unusedRef = aaaFiller0;\n"
+        "export function hybridDashboardPipeline(x: number) {\n"
+        "  return zzzCompute(x);\n"
+        "}\n",
+        encoding="utf-8",
+    )
+    # Additional lexical seed matching "hybrid" that previously got evicted by aaa_noisy chunks.
+    (root / "ranker.ts").write_text(
+        "export function hybridScoreEngine(a: number) { return a + 10; }\n",
+        encoding="utf-8",
+    )
+
+    index_repository_lexical(root)
+    with open_lexical_index(root) as idx:
+        rep = retrieve_graph(
+            idx, "hybrid dashboard pipeline", provider=None,
+            direction="dependencies", max_hops=1, seed_limit=3,
+            context_limit=10, limit=5, max_chunks_per_neighbor=2,
+        )
+        paths = [h.chunk.path for h in rep.hits]
+        # Both relevant original seeds must be retained (never evicted by neighbor chunk dumps).
+        assert "entry.ts" in paths
+        assert "ranker.ts" in paths
+        # Verified called chunk zzzCompute must outrank alphabetical aaa_noisy filler chunks.
+        ctx_hits = [h for h in rep.hits if h.reason == "graph_context"]
+        assert ctx_hits
+        assert ctx_hits[0].chunk.path == "zzz_worker.ts"
+        assert ctx_hits[0].chunk.name == "zzzCompute"
+        # Per-file diversity cap holds strictly.
+        from collections import Counter
+        ctx_counts = Counter(h.chunk.path for h in ctx_hits)
+        assert all(count <= 2 for count in ctx_counts.values())
+        assert rep.seed_count == sum(h.reason == "hybrid_seed" for h in rep.hits)
+

@@ -2,7 +2,9 @@
 
 from collections import defaultdict, deque
 from dataclasses import dataclass, replace
+import math
 from pathlib import Path
+import re
 from typing import Any, Literal
 
 import networkx as nx
@@ -172,6 +174,74 @@ def _sql_step(
                      rec.line, rec.specifier, rec.kind)
 
 
+_QUERY_TOKEN_RE = re.compile(r"[A-Za-z0-9_]+")
+_CAMEL_RE = re.compile(r"([a-z0-9])([A-Z])|([A-Z]+)([A-Z][a-z])")
+_STOP = frozenset({
+    "a", "an", "and", "are", "as", "at", "be", "by", "can", "do", "does", "for",
+    "from", "how", "in", "is", "it", "of", "on", "or", "the", "this", "to", "what",
+    "where", "which", "with", "work", "works",
+})
+
+
+def _query_terms(text: str) -> set[str]:
+    out: set[str] = set()
+    for raw in _QUERY_TOKEN_RE.findall(text):
+        low = raw.lower()
+        if len(low) >= 2 and low not in _STOP:
+            out.add(low)
+        spaced = _CAMEL_RE.sub(lambda m: f"{m.group(1) or m.group(3)} {m.group(2) or m.group(4)}", raw)
+        for piece in spaced.replace("_", " ").split():
+            pl = piece.lower()
+            if len(pl) >= 2 and pl not in _STOP:
+                out.add(pl)
+    return out
+
+
+def _hub_damp(degree: int) -> float:
+    # Do not penalize normal 1-3 importer modules behind isolated 1-importer leaves;
+    # apply logarithmic damping once a file becomes a real multi-caller hub.
+    if degree <= 3:
+        return 1.0
+    return 1.0 / math.log2(2.0 + (degree - 3))
+
+
+_IMPORT_START_RE = re.compile(r"^\s*(?:import\s|export\s+(?:type\s+)?(?:\*|\{))")
+_FROM_SPEC_RE = re.compile(r"\bfrom\s+['\"]")
+
+
+def _non_import_body(text: str) -> str:
+    """Exclude import and re-export statement lines so importing a symbol doesn't masquerade as implementing it."""
+    lines: list[str] = []
+    in_import = False
+    for line in text[:2000].splitlines():
+        if in_import:
+            if _FROM_SPEC_RE.search(line) or ";" in line:
+                in_import = False
+            continue
+        if _IMPORT_START_RE.match(line):
+            stripped = line.lstrip()
+            if stripped.startswith("import "):
+                if not _FROM_SPEC_RE.search(line) and "{" in line and "}" not in line:
+                    in_import = True
+                continue
+            if _FROM_SPEC_RE.search(line):
+                continue
+            if "{" in line and "}" not in line:
+                # Could be a multiline re-export block; keep lines if it never closes with `from`.
+                in_import = True
+                continue
+        lines.append(line)
+    return "\n".join(lines)
+
+
+def _chunk_overlap(chunk: Chunk, qterms: set[str]) -> tuple[int, int]:
+    if not qterms:
+        return 0, 0
+    name_hits = len(_query_terms(chunk.name or "") & qterms)
+    body_hits = len(_query_terms(_non_import_body(chunk.text)) & qterms)
+    return name_hits, body_hits
+
+
 def _candidate_key(hit: GraphRetrievalHit) -> tuple[Any, ...]:
     return (-hit.score, len(hit.evidence), hit.seed_rank, hit.dependency_path, hit.chunk.id)
 
@@ -179,16 +249,19 @@ def _candidate_key(hit: GraphRetrievalHit) -> tuple[Any, ...]:
 def retrieve_graph(index: SQLiteIndex, query: str, provider: EmbeddingProvider | None = None, *,
                    direction: TraversalDirection = "both", max_hops: int = 2,
                    seed_limit: int = 5, context_limit: int = 20,
-                   file_limit: int = 50, limit: int = 10) -> GraphRetrievalReport:
+                   file_limit: int = 50, limit: int = 10,
+                   max_chunks_per_neighbor: int = 2) -> GraphRetrievalReport:
     """Expand hybrid or lexical seeds through SQLite-persisted local dependencies and dependents.
 
-    When ``provider`` is ``None`` (hosted mode / no server ML), uses lexical seeds
-    directly. ``file_limit`` bounds visited related files per seed and
-    ``context_limit`` bounds returned graph chunks. Never re-analyzes the repo.
+    Preserves relevant original seed results ahead of expansion context, ranks
+    neighbor files by verified call/link relevance with hub damping (no alphabetical
+    bias), selects top called/relevant chunks per neighbor, and enforces per-file
+    diversity. Works in hosted mode when ``provider`` is ``None``.
     """
     if direction not in ("dependencies", "dependents", "both"):
         raise ValueError("Unsupported graph traversal direction")
-    if max_hops < 0 or seed_limit < 1 or context_limit < 0 or file_limit < 0 or limit < 1:
+    if (max_hops < 0 or seed_limit < 1 or context_limit < 0
+            or file_limit < 0 or limit < 1 or max_chunks_per_neighbor < 1):
         raise ValueError("Graph retrieval limits are invalid")
     token = index.change_token()
     if provider is None:
@@ -219,6 +292,7 @@ def retrieve_graph(index: SQLiteIndex, query: str, provider: EmbeddingProvider |
     stale.update(base.stale_files)
     deps, rev, best_edge = _adjacency_from_index(imports_by_file, valid_paths)
     # Enrich file adjacency with schema v3 derived links (reexport_of, test_of, dts_doc_of).
+    link_kinds: dict[tuple[str, str], set[str]] = defaultdict(set)
     for row in file_links:
         src = str(row["source_path"])
         tgt = str(row["target_path"])
@@ -226,13 +300,17 @@ def retrieve_graph(index: SQLiteIndex, query: str, provider: EmbeddingProvider |
             continue
         deps[src].add(tgt)
         rev[tgt].add(src)
+        kind = str(row["kind"])
+        link_kinds[(src, tgt)].add(kind)
+        link_kinds[(tgt, src)].add(kind)
         key = (src, tgt)
         if key not in best_edge:
             best_edge[key] = ImportRecord(
                 src, int(row["line"]), tgt,
-                "reexport" if row["kind"] == "reexport_of" else "import",
+                "reexport" if kind == "reexport_of" else "import",
                 "local", tgt, (tgt,),
             )
+    file_in_deg = {path: len(importers) for path, importers in rev.items()}
     # Index verified .d.ts docs by (runtime_path, symbol_name) and call edges by chunk id.
     docs_by_sym: dict[tuple[str, str], list[dict[str, Any]]] = defaultdict(list)
     for row in symbol_docs_rows:
@@ -261,6 +339,65 @@ def retrieve_graph(index: SQLiteIndex, query: str, provider: EmbeddingProvider |
         calls_from[caller_id].append(edge)
         calls_to[callee_id].append(edge)
 
+    qterms = _query_terms(query)
+    wants_test = bool(qterms & {"test", "tests", "spec", "specs", "mock", "fixture"})
+    wants_type = bool(qterms & {"type", "types", "dts", "declaration", "interface", "signature"})
+
+    def _direct_called_ids(seed_chunk_id: str) -> set[str]:
+        ids: set[str] = set()
+        if direction in ("dependencies", "both"):
+            ids.update(e["callee_chunk_id"] for e in calls_from.get(seed_chunk_id, ()))
+        if direction in ("dependents", "both"):
+            ids.update(e["caller_chunk_id"] for e in calls_to.get(seed_chunk_id, ()))
+        return ids
+
+    def _neighbor_rank_key(
+        current: str,
+        neighbor: str,
+        movement: Literal["dependency", "dependent"],
+        seed_direct_paths: set[str],
+    ) -> tuple[Any, ...]:
+        score = 0.0
+        if neighbor in seed_direct_paths:
+            score += 4.0
+        kinds = link_kinds.get((current, neighbor), set())
+        if "reexport_of" in kinds:
+            score += 1.5
+        if "dts_doc_of" in kinds:
+            score += 1.2 if not wants_type else 1.8
+        if "test_of" in kinds:
+            score += 1.5 if wants_test else 0.5
+        path_hits = len(_query_terms(neighbor.replace("/", " ").replace(".", " ")) & qterms)
+        score += 1.2 * min(3, path_hits)
+        best_chunk_overlap = 0.0
+        for ch in chunks_by_path.get(neighbor, ()):
+            nh, bh = _chunk_overlap(ch, qterms)
+            val = nh * 1.0 + bh * 0.25
+            if val > best_chunk_overlap:
+                best_chunk_overlap = val
+        score += min(3.0, best_chunk_overlap)
+        score *= _hub_damp(file_in_deg.get(neighbor, 0))
+        return (-round(score, 6), neighbor, movement)
+
+    def _select_neighbor_chunks(
+        neighbor: str,
+        seed_direct_ids: set[str],
+        seed_ids: set[str],
+    ) -> list[tuple[Chunk, float]]:
+        candidates: list[tuple[tuple[Any, ...], Chunk, float]] = []
+        for ch in chunks_by_path.get(neighbor, ()):
+            if ch.id in seed_ids:
+                continue
+            is_direct = ch.id in seed_direct_ids
+            nh, bh = _chunk_overlap(ch, qterms)
+            kind_bonus = 0.8 if ch.kind in ("function", "method") else 0.4 if ch.kind == "class" else 0.0
+            rel = (5.0 if is_direct else 0.0) + nh * 2.0 + min(3.0, bh * 0.5) + kind_bonus
+            # Normalized multiplier keeps context chunks ranked by call/query relevance.
+            mult = 1.0 + min(0.6, rel * 0.08)
+            candidates.append(((-rel, ch.start_line, ch.id), ch, mult))
+        candidates.sort(key=lambda item: item[0])
+        return [(ch, mult) for _k, ch, mult in candidates[:max_chunks_per_neighbor]]
+
     def _attach_v3_meta(hit: GraphRetrievalHit) -> GraphRetrievalHit:
         sym_docs = tuple(docs_by_sym.get((hit.chunk.path, hit.chunk.name or ""), ()))
         edges: list[dict[str, Any]] = []
@@ -279,13 +416,20 @@ def retrieve_graph(index: SQLiteIndex, query: str, provider: EmbeddingProvider |
     context: dict[str, GraphRetrievalHit] = {}
     if max_hops and context_limit and file_limit:
         for seed in seeds:
+            seed_direct_ids = _direct_called_ids(seed.chunk.id)
+            seed_direct_paths = {chunks_by_id[cid].path for cid in seed_direct_ids if cid in chunks_by_id}
             queue = deque([(seed.chunk.path, (seed.chunk.path,), ())])
             visited = {seed.chunk.path}
             while queue:
                 current, route, steps = queue.popleft()
                 if len(steps) >= max_hops:
                     continue
-                for neighbor, movement in _sql_neighbors(current, direction, deps, rev, valid_paths):
+                raw_neighbors = _sql_neighbors(current, direction, deps, rev, valid_paths)
+                ordered_neighbors = sorted(
+                    raw_neighbors,
+                    key=lambda item: _neighbor_rank_key(current, item[0], item[1], seed_direct_paths),
+                )
+                for neighbor, movement in ordered_neighbors:
                     if neighbor in visited or len(visited) - 1 >= file_limit:
                         continue
                     step = _sql_step(current, neighbor, movement, best_edge)
@@ -295,11 +439,12 @@ def retrieve_graph(index: SQLiteIndex, query: str, provider: EmbeddingProvider |
                     next_route = (*route, neighbor)
                     next_steps = (*steps, step)
                     queue.append((neighbor, next_route, next_steps))
-                    for chunk in chunks_by_path.get(neighbor, ()):
-                        if chunk.id in seed_ids:
-                            continue
+                    hop_direct = seed_direct_ids if len(next_steps) == 1 else set()
+                    damp = _hub_damp(file_in_deg.get(neighbor, 0))
+                    for chunk, rel_mult in _select_neighbor_chunks(neighbor, hop_direct, seed_ids):
+                        ctx_score = (seed.score / (len(next_steps) + 1)) * rel_mult * (0.65 + 0.35 * damp)
                         candidate = GraphRetrievalHit(
-                            chunk, 0, seed.score / (len(next_steps) + 1),
+                            chunk, 0, ctx_score,
                             "graph_context", seed.chunk.id, seed.rank, seed.score,
                             next_route, next_steps)
                         old = context.get(chunk.id)
@@ -309,10 +454,23 @@ def retrieve_graph(index: SQLiteIndex, query: str, provider: EmbeddingProvider |
     stale.update(newly_stale)
     fresh_seeds = [hit for hit in seed_hits
                    if all(path in fresh_at_end for path in hit.dependency_path)]
-    ranked_context = sorted((hit for hit in context.values()
-                             if all(path in fresh_at_end for path in hit.dependency_path)),
-                            key=_candidate_key)[:context_limit]
-    ranked = sorted([*fresh_seeds, *ranked_context], key=_candidate_key)[:limit]
+    # Preserve relevant original seeds first so neighbor expansion never evicts a matched seed.
+    kept_seeds = sorted(fresh_seeds, key=lambda h: (h.seed_rank, h.chunk.id))[:limit]
+    remaining_slots = max(0, limit - len(kept_seeds))
+    # Enforce per-file diversity across final graph_context results deterministically.
+    ranked_context_all = sorted((hit for hit in context.values()
+                                 if all(path in fresh_at_end for path in hit.dependency_path)),
+                                key=_candidate_key)
+    diverse_context: list[GraphRetrievalHit] = []
+    per_file_count: dict[str, int] = defaultdict(int)
+    for hit in ranked_context_all:
+        if len(diverse_context) >= min(context_limit, remaining_slots):
+            break
+        if per_file_count[hit.chunk.path] >= max_chunks_per_neighbor:
+            continue
+        diverse_context.append(hit)
+        per_file_count[hit.chunk.path] += 1
+    ranked = [*kept_seeds, *diverse_context]
     hits = tuple(_attach_v3_meta(replace(hit, rank=rank)) for rank, hit in enumerate(ranked, 1))
     return GraphRetrievalReport(query, direction, max_hops, hits, tuple(sorted(stale)),
                                 False, sum(hit.reason == "hybrid_seed" for hit in hits),
