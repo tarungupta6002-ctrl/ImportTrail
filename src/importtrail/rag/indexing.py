@@ -18,7 +18,11 @@ from importtrail.parser import extract_source, extract_source_with_symbols, pars
 
 _DEFAULT_EXTRACT_SOURCE = extract_source
 _DEFAULT_CHUNK_BYTES = _chunk_bytes
-from importtrail.rag.graph_index import materialize_graph_index
+from importtrail.rag.graph_index import (
+    FileGraphFacts,
+    extract_file_graph_facts,
+    materialize_graph_index,
+)
 from importtrail.rag.models import EmbeddingRecord, FileMetadata, IndexedFile, IndexMetadata
 from importtrail.rag.storage import LEXICAL_MODEL, LEXICAL_REVISION, SQLiteIndex
 from importtrail.resolver import resolve_asset_import, resolve_import
@@ -218,6 +222,7 @@ def _index_repository(root: Path | str, provider: EmbeddingProvider | None, *,
         total_changed = len(changed_paths)
         chunks_embedded = 0
         reresolved = 0
+        extracted_file_facts: dict[str, FileGraphFacts] = {}
         for batch_start in range(0, total_changed, _INDEX_BATCH_SIZE):
             _check_cancelled(cancel_event)
             batch = changed_paths[batch_start: batch_start + _INDEX_BATCH_SIZE]
@@ -244,6 +249,9 @@ def _index_repository(root: Path | str, provider: EmbeddingProvider | None, *,
                         file_chunks, _chunk_diags = _chunk_bytes(relative, source, tree=parsed_tree)
                     else:
                         file_chunks, _chunk_diags = _chunk_bytes(relative, source)
+                    extracted_file_facts[relative] = extract_file_graph_facts(
+                        relative, source, parsed_tree, file_chunks
+                    )
                 else:
                     raw_imports, exports, _diagnostics = extract_source(relative, source)
                     raw_symbols = ()
@@ -335,9 +343,17 @@ def _index_repository(root: Path | str, provider: EmbeddingProvider | None, *,
         if frozenset(path.as_posix() for path in scan_repository(repository, exclusions)) != available:
             raise RuntimeError("Repository source inventory changed during indexing")
         # Rebuild derived schema v3 graph tables whenever any file changed, moved, was deleted,
-        # or on configuration rebuild — skipped on warm no-op passes to preserve fast warm speed.
+        # or on configuration rebuild — reusing already-parsed AST facts and updating only
+        # affected files incrementally when inventory is unchanged.
         if inventory_changed or changed_paths or deleted_paths:
-            materialize_graph_index(index, repository)
+            materialize_graph_index(
+                index,
+                repository,
+                changed_paths=changed_paths,
+                deleted_paths=deleted_paths,
+                inventory_changed=inventory_changed,
+                file_facts=extracted_file_facts,
+            )
         reused = 0
         if provider is not None and unchanged_paths:
             total_emb = index.count_embeddings(identity.embedding_model, identity.embedding_revision)

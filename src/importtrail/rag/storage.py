@@ -926,6 +926,55 @@ class SQLiteIndex:
                 chunk_calls,
             )
 
+    def replace_graph_edges_for_files(
+        self,
+        affected_paths: set[str],
+        file_links: list[tuple[str, str, str, int, int]],
+        symbol_docs: list[tuple[str, str, str, int, str]],
+        chunk_calls: list[tuple[str, str, int, str, str]],
+    ) -> None:
+        """Incrementally replace schema v3 graph rows owned by ``affected_paths``."""
+        self._require_transaction()
+        if self._db_schema_version < 3 or not affected_paths:
+            return
+        ordered = sorted(affected_paths)
+        batch_size = 400
+        for start in range(0, len(ordered), batch_size):
+            batch = ordered[start: start + batch_size]
+            placeholders = ",".join("?" for _ in batch)
+            self._connection.execute(
+                f"DELETE FROM chunk_calls WHERE caller_chunk_id IN "
+                f"(SELECT id FROM chunks WHERE file_path IN ({placeholders}))",
+                batch,
+            )
+            self._connection.execute(
+                f"DELETE FROM file_links WHERE source_path IN ({placeholders})",
+                batch,
+            )
+            self._connection.execute(
+                f"DELETE FROM symbol_docs WHERE runtime_path IN ({placeholders}) "
+                f"OR doc_source_path IN ({placeholders})",
+                (*batch, *batch),
+            )
+        if file_links:
+            self._connection.executemany(
+                "INSERT OR REPLACE INTO file_links(source_path, target_path, kind, depth, line) "
+                "VALUES (?, ?, ?, ?, ?)",
+                file_links,
+            )
+        if symbol_docs:
+            self._connection.executemany(
+                "INSERT OR REPLACE INTO symbol_docs(runtime_path, symbol_name, doc_source_path, doc_line, doc_text) "
+                "VALUES (?, ?, ?, ?, ?)",
+                symbol_docs,
+            )
+        if chunk_calls:
+            self._connection.executemany(
+                "INSERT OR REPLACE INTO chunk_calls(caller_chunk_id, callee_chunk_id, line, via_symbol, resolution) "
+                "VALUES (?, ?, ?, ?, ?)",
+                chunk_calls,
+            )
+
     def get_embeddings_map(self, model: str, revision: str) -> dict[str, tuple[float, ...]]:
         """Load all matching vectors for ``(model, revision)`` in one query (no N+1)."""
         vectors: dict[str, tuple[float, ...]] = {}

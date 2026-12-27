@@ -233,3 +233,94 @@ def test_sqlite_graph_retrieval_hosted_no_ml_and_incremental_matches_clean(
     assert _graph_snapshot(root, inc_db)["calls"] == []
     assert _graph_snapshot(root, inc_db)["docs"] == []
     assert _graph_snapshot(root, inc_db)["links"] == []
+
+
+def test_commonjs_require_exports_split_alias_curried_and_loop_shadowing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "cache"))
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+    root = tmp_path / "repo"
+    (root / "lib").mkdir(parents=True)
+    (root / "lib" / "parse.js").write_text(
+        "function parse(input) { return input; }\n"
+        "parse.fast = (input) => parse(input);\n"
+        "module.exports = parse;\n",
+        encoding="utf-8",
+    )
+    (root / "lib" / "utils.js").write_text(
+        "exports.hasChars = (s) => Boolean(s);\n"
+        "exports.isChar = (s) => s.length === 1 && exports.hasChars(s);\n"
+        "exports.clean = (s) => s.trim();\n",
+        encoding="utf-8",
+    )
+    (root / "lib" / "main.js").write_text(
+        "const parse = require('./parse');\n"
+        "const { clean } = require('./utils');\n"
+        "const utils = require('./utils');\n"
+        "const main = (items) => {\n"
+        "  const fns = [() => 1];\n"
+        "  for (const isMatch of fns) { if (isMatch()) return true; }\n"
+        "  return main.make(items);\n"
+        "};\n"
+        "main.make = (v) => parse.fast(utils.isChar(clean(v))) || parse(v);\n"
+        "main.parse = (v) => v;\n"
+        "main.isMatch = (v) => main(v)(v);\n"
+        "module.exports = main;\n",
+        encoding="utf-8",
+    )
+
+    index_repository_lexical(root)
+    snap = _graph_snapshot(root)
+    edges = set(snap["calls"])
+    # Cross-file CJS default, static prop, destructured require, and namespace member calls.
+    assert (("lib/main.js", "function", "make"), ("lib/parse.js", "function", "parse"), "parse", "imported") in edges
+    assert (("lib/main.js", "function", "make"), ("lib/parse.js", "function", "fast"), "parse.fast", "imported") in edges
+    assert (("lib/main.js", "function", "make"), ("lib/utils.js", "function", "isChar"), "utils.isChar", "imported") in edges
+    assert (("lib/main.js", "function", "make"), ("lib/utils.js", "function", "clean"), "clean", "imported") in edges
+    # Self exports call, self static call, and curried call.
+    assert (("lib/utils.js", "function", "isChar"), ("lib/utils.js", "function", "hasChars"), "exports.hasChars", "local") in edges
+    assert (("lib/main.js", "function", "main"), ("lib/main.js", "function", "make"), "main.make", "local") in edges
+    assert (("lib/main.js", "function", "isMatch"), ("lib/main.js", "function", "main"), "main", "local") in edges
+    # Must NOT fall back to same-file main.parse or emit shadowed loop variable isMatch.
+    assert (("lib/main.js", "function", "make"), ("lib/main.js", "function", "parse"), "parse", "local") not in edges
+    assert not any(c[0] == ("lib/main.js", "function", "main") and c[1][2] == "isMatch" for c in edges)
+
+
+def test_esm_default_object_one_char_key_and_alias_and_v3_graph_retrieval(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "cache"))
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+    root = tmp_path / "repo"
+    root.mkdir()
+    (root / "utils.js").write_text(
+        "function isUndefined(v) {\n  return v === undefined;\n}\n"
+        "export default { u: isUndefined };\n",
+        encoding="utf-8",
+    )
+    (root / "utils.d.ts").write_text(
+        "/** Returns true when value is undefined. */\n"
+        "export declare function isUndefined(v: unknown): boolean;\n",
+        encoding="utf-8",
+    )
+    (root / "entry.js").write_text(
+        "import U from './utils';\n"
+        "const Utils = U;\n"
+        "export function checkVal(x) { return Utils.u(x); }\n",
+        encoding="utf-8",
+    )
+
+    index_repository_lexical(root)
+    snap = _graph_snapshot(root)
+    assert (("entry.js", "function", "checkVal"), ("utils.js", "function", "isUndefined"), "Utils.u", "imported") in set(snap["calls"])
+
+    # retrieve_graph in hosted mode (provider=None) surfaces v3 symbol_docs & call_edges.
+    with open_lexical_index(root) as idx:
+        rep = retrieve_graph(idx, "checkVal", provider=None, direction="dependencies", max_hops=1, seed_limit=1)
+        by_path = {h.chunk.path: h for h in rep.hits if h.chunk.kind == "function"}
+        assert by_path["entry.js"].call_edges
+        assert by_path["entry.js"].call_edges[0]["via_symbol"] == "Utils.u"
+        assert by_path["utils.js"].symbol_docs
+        assert by_path["utils.js"].symbol_docs[0]["doc_source_path"] == "utils.d.ts"
+

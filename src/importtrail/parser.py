@@ -179,6 +179,87 @@ def _imported_symbols_from_reexport(path: str, line: int, specifier: str, node: 
     return bindings
 
 
+def _collect_destructuring_bindings(
+    pattern: Node, path: str, line: int, specifier: str
+) -> list[ImportedSymbol]:
+    """Extract named/aliased bindings from a CommonJS object destructuring pattern."""
+    bindings: list[ImportedSymbol] = []
+    for child in pattern.named_children:
+        if child.type == "shorthand_property_identifier_pattern" and child.text:
+            name = child.text.decode("utf-8")
+            bindings.append(ImportedSymbol(path, line, specifier, name, name, False))
+        elif child.type == "pair_pattern":
+            key = child.child_by_field_name("key")
+            value = child.child_by_field_name("value")
+            if key is None or not key.text or value is None:
+                continue
+            imported = key.text.decode("utf-8").strip("'\"")
+            if value.type == "identifier" and value.text:
+                bindings.append(ImportedSymbol(path, line, specifier, imported, value.text.decode("utf-8"), False))
+            elif value.type == "assignment_pattern":
+                left = value.child_by_field_name("left")
+                if left is not None and left.type == "identifier" and left.text:
+                    bindings.append(ImportedSymbol(path, line, specifier, imported, left.text.decode("utf-8"), False))
+    return bindings
+
+
+def _imported_symbols_from_require(
+    path: str, line: int, specifier: str, call_node: Node
+) -> list[ImportedSymbol]:
+    """Extract local or destructured bindings from ``const x = require('...')``."""
+    parent = call_node.parent
+    if parent is None or parent.type != "variable_declarator":
+        return []
+    name_node = parent.child_by_field_name("name")
+    if name_node is None:
+        return []
+    if name_node.type == "identifier" and name_node.text:
+        return [ImportedSymbol(path, line, specifier, "default", name_node.text.decode("utf-8"), False)]
+    if name_node.type == "object_pattern":
+        return _collect_destructuring_bindings(name_node, path, line, specifier)
+    return []
+
+
+def _cjs_export_record(path: str, line: int, node: Node) -> ExportRecord | None:
+    """Extract CommonJS ``module.exports = ...`` and ``exports.foo = ...`` records."""
+    left = node.child_by_field_name("left")
+    right = node.child_by_field_name("right")
+    if left is None or right is None or left.type != "member_expression":
+        return None
+    obj = left.child_by_field_name("object")
+    prop = left.child_by_field_name("property")
+    if obj is None or prop is None or not prop.text:
+        return None
+    obj_text = obj.text.decode("utf-8", errors="replace") if obj.text else ""
+    prop_text = prop.text.decode("utf-8", errors="replace")
+    if obj_text == "module" and prop_text == "exports":
+        if right.type == "object":
+            names: list[str] = []
+            for child in right.named_children:
+                if child.type == "shorthand_property_identifier" and child.text:
+                    names.append(child.text.decode("utf-8"))
+                elif child.type == "pair":
+                    key = child.child_by_field_name("key")
+                    if key is not None and key.text:
+                        names.append(key.text.decode("utf-8").strip("'\""))
+            return ExportRecord(path, line, "declaration", tuple(names) or ("default",), None)
+        # Check direct CommonJS re-export `module.exports = require('./x')`.
+        if right.type == "call_expression":
+            fn = right.child_by_field_name("function")
+            args = right.child_by_field_name("arguments")
+            vals = args.named_children if args is not None else []
+            if fn is not None and fn.text == b"require" and len(vals) == 1:
+                spec = _string_value(vals[0])
+                if spec is not None:
+                    return ExportRecord(path, line, "reexport", ("default",), spec)
+        return ExportRecord(path, line, "default", ("default",), None)
+    if obj_text == "exports":
+        return ExportRecord(path, line, "declaration", (prop_text,), None)
+    if obj_text == "module.exports":
+        return ExportRecord(path, line, "declaration", (prop_text,), None)
+    return None
+
+
 def parse_source_tree(path: str, source: bytes) -> Tree:
     """Parse JS/TS source bytes once with the matching Tree-sitter grammar."""
     return Parser(_language(path)).parse(source)
@@ -244,6 +325,10 @@ def extract_source_with_symbols(
                 if child is not value:
                     visit(child)
             return
+        if node.type == "assignment_expression":
+            cjs_exp = _cjs_export_record(path, line, node)
+            if cjs_exp is not None:
+                exports.append(cjs_exp)
         if node.type == "call_expression":
             function = node.child_by_field_name("function")
             if function is not None and function.text in (b"require", b"import"):
@@ -259,6 +344,7 @@ def extract_source_with_symbols(
                     ))
                 elif function.text == b"require":
                     imports.append(RawImport(line, specifier, "require"))
+                    imported_symbols.extend(_imported_symbols_from_require(path, line, specifier, node))
                 else:
                     imports.append(RawImport(line, specifier, "dynamic_import", dynamic=True))
                 return

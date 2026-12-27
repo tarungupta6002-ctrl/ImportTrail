@@ -50,14 +50,23 @@ class GraphRetrievalHit:
     hybrid_score: float
     dependency_path: tuple[str, ...]
     evidence: tuple[GraphStep, ...]
+    symbol_docs: tuple[dict[str, Any], ...] = ()
+    call_edges: tuple[dict[str, Any], ...] = ()
 
     def to_dict(self) -> dict[str, Any]:
         """Return chunk source location, ranking, and graph evidence as JSON data."""
-        return {"chunk": self.chunk.to_dict(), "rank": self.rank, "score": self.score,
-                "reason": self.reason, "seed_chunk_id": self.seed_chunk_id,
-                "seed_rank": self.seed_rank, "hybrid_score": self.hybrid_score,
-                "dependency_path": list(self.dependency_path),
-                "evidence": [step.to_dict() for step in self.evidence]}
+        payload: dict[str, Any] = {
+            "chunk": self.chunk.to_dict(), "rank": self.rank, "score": self.score,
+            "reason": self.reason, "seed_chunk_id": self.seed_chunk_id,
+            "seed_rank": self.seed_rank, "hybrid_score": self.hybrid_score,
+            "dependency_path": list(self.dependency_path),
+            "evidence": [step.to_dict() for step in self.evidence],
+        }
+        if self.symbol_docs:
+            payload["symbol_docs"] = list(self.symbol_docs)
+        if self.call_edges:
+            payload["call_edges"] = list(self.call_edges)
+        return payload
 
 
 @dataclass(frozen=True, slots=True)
@@ -196,14 +205,73 @@ def retrieve_graph(index: SQLiteIndex, query: str, provider: EmbeddingProvider |
         files = index.list_files()
         valid_paths, stale = _fresh_paths(root, files)
         imports_by_file = index.list_all_imports()
+        file_links = index.list_all_file_links()
+        symbol_docs_rows = index.list_all_symbol_docs()
+        chunk_calls_rows = index.list_all_chunk_calls()
         chunks_by_path: dict[str, list[Chunk]] = {}
+        chunks_by_id: dict[str, Chunk] = {}
         for chunk in index.list_chunks():
             if chunk.path in valid_paths:
                 chunks_by_path.setdefault(chunk.path, []).append(chunk)
+                chunks_by_id[chunk.id] = chunk
     if index.change_token() != token:
         raise RuntimeError("Index changed during graph retrieval; retry")
     stale.update(base.stale_files)
     deps, rev, best_edge = _adjacency_from_index(imports_by_file, valid_paths)
+    # Enrich file adjacency with schema v3 derived links (reexport_of, test_of, dts_doc_of).
+    for row in file_links:
+        src = str(row["source_path"])
+        tgt = str(row["target_path"])
+        if src not in valid_paths or tgt not in valid_paths:
+            continue
+        deps[src].add(tgt)
+        rev[tgt].add(src)
+        key = (src, tgt)
+        if key not in best_edge:
+            best_edge[key] = ImportRecord(
+                src, int(row["line"]), tgt,
+                "reexport" if row["kind"] == "reexport_of" else "import",
+                "local", tgt, (tgt,),
+            )
+    # Index verified .d.ts docs by (runtime_path, symbol_name) and call edges by chunk id.
+    docs_by_sym: dict[tuple[str, str], list[dict[str, Any]]] = defaultdict(list)
+    for row in symbol_docs_rows:
+        rt = str(row["runtime_path"])
+        doc_src = str(row["doc_source_path"])
+        if rt in valid_paths and doc_src in valid_paths:
+            docs_by_sym[(rt, str(row["symbol_name"]))].append({
+                "doc_source_path": doc_src,
+                "doc_line": int(row["doc_line"]),
+                "doc_text": str(row["doc_text"]),
+            })
+    calls_from: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    calls_to: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    for row in chunk_calls_rows:
+        caller_id = str(row["caller_chunk_id"])
+        callee_id = str(row["callee_chunk_id"])
+        if caller_id not in chunks_by_id or callee_id not in chunks_by_id:
+            continue
+        edge = {
+            "caller_chunk_id": caller_id,
+            "callee_chunk_id": callee_id,
+            "line": int(row["line"]),
+            "via_symbol": str(row["via_symbol"]),
+            "resolution": str(row["resolution"]),
+        }
+        calls_from[caller_id].append(edge)
+        calls_to[callee_id].append(edge)
+
+    def _attach_v3_meta(hit: GraphRetrievalHit) -> GraphRetrievalHit:
+        sym_docs = tuple(docs_by_sym.get((hit.chunk.path, hit.chunk.name or ""), ()))
+        edges: list[dict[str, Any]] = []
+        if direction in ("dependencies", "both"):
+            edges.extend(calls_from.get(hit.chunk.id, ()))
+        if direction in ("dependents", "both"):
+            edges.extend(calls_to.get(hit.chunk.id, ()))
+        if not sym_docs and not edges:
+            return hit
+        return replace(hit, symbol_docs=sym_docs, call_edges=tuple(edges))
+
     seeds = [hit for hit in base.hits if hit.chunk.path in valid_paths]
     seed_ids = {hit.chunk.id for hit in seeds}
     seed_hits = [GraphRetrievalHit(hit.chunk, 0, hit.score, "hybrid_seed", hit.chunk.id,
@@ -245,7 +313,7 @@ def retrieve_graph(index: SQLiteIndex, query: str, provider: EmbeddingProvider |
                              if all(path in fresh_at_end for path in hit.dependency_path)),
                             key=_candidate_key)[:context_limit]
     ranked = sorted([*fresh_seeds, *ranked_context], key=_candidate_key)[:limit]
-    hits = tuple(replace(hit, rank=rank) for rank, hit in enumerate(ranked, 1))
+    hits = tuple(_attach_v3_meta(replace(hit, rank=rank)) for rank, hit in enumerate(ranked, 1))
     return GraphRetrievalReport(query, direction, max_hops, hits, tuple(sorted(stale)),
                                 False, sum(hit.reason == "hybrid_seed" for hit in hits),
                                 sum(hit.reason == "graph_context" for hit in hits))
