@@ -134,7 +134,7 @@ async function handle(message: Request, token: number): Promise<void> {
     if (message.persistent) {
       try {
         const snapshot = await readVectorCache(identity);
-        for (const [key, value] of snapshot?.entries.slice(-4096) ?? []) if (validVector(value)) vectors.set(key, value);
+        for (const [key, value] of snapshot?.entries.slice(-5000) ?? []) if (validVector(value)) vectors.set(key, value);
       } catch { cacheWarning = 'Persistent cache unavailable; using browser memory only.'; }
     }
     check(token);

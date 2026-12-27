@@ -62,7 +62,8 @@ const VIEWS: { id: View; label: string }[] = [
   { id: 'clusters', label: 'Clusters' },
   { id: 'anomalies', label: 'Anomalies' },
 ];
-const MAX_BROWSER_CHUNKS = 2000;
+const PAGE_CHUNK_LIMIT = 2000;
+const MAX_TOTAL_BROWSER_CHUNKS = 5000;
 const ANOMALIES_PER_PAGE = 25;
 const ANOMALY_METRICS = ['all', 'lines', 'branches', 'nesting', 'parameters'] as const;
 
@@ -206,6 +207,8 @@ export function MLDashboard({
   useEffect(() => {
     return () => {
       browserOpVersion.current += 1;
+      chunksAbortRef.current?.abort();
+      chunksAbortRef.current = null;
       if (engineRef.current) {
         const old = engineRef.current;
         engineRef.current = null;
@@ -305,8 +308,8 @@ export function MLDashboard({
       let dirsTotal = 0;
       let hasMore = true;
       const MAX_PAGES = 16;
-      for (let pageIndex = 0; hasMore && pageIndex < MAX_PAGES && collected.length < MAX_BROWSER_CHUNKS; pageIndex += 1) {
-        const remaining = MAX_BROWSER_CHUNKS - collected.length;
+      for (let pageIndex = 0; hasMore && pageIndex < MAX_PAGES && collected.length < MAX_TOTAL_BROWSER_CHUNKS; pageIndex += 1) {
+        const remaining = Math.min(PAGE_CHUNK_LIMIT, MAX_TOTAL_BROWSER_CHUNKS - collected.length);
         const page = await mlLexicalChunks(root, remaining, offset, pageIndex === 0, abortController.signal);
         if (opVersion !== browserOpVersion.current) return;
         if (pageIndex === 0) {

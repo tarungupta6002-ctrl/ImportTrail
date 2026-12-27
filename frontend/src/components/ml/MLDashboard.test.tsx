@@ -339,10 +339,28 @@ it('loads paginated lexical chunks across multiple pages and rejects mid-paginat
 
   expect(await screen.findByText(/2\/2 chunks/i)).toBeInTheDocument();
   expect(api.mlLexicalChunks).toHaveBeenNthCalledWith(1, 'gh:paged', 2000, 0, true, expect.any(AbortSignal));
-  expect(api.mlLexicalChunks).toHaveBeenNthCalledWith(2, 'gh:paged', 1999, 1, false, expect.any(AbortSignal));
+  expect(api.mlLexicalChunks).toHaveBeenNthCalledWith(2, 'gh:paged', 2000, 1, false, expect.any(AbortSignal));
   expect(browserEngineMock.indexChunks).toHaveBeenCalledTimes(1);
   // Defensive deduplication kept exact 2 unique chunks (chunk + other).
   expect((browserEngineMock.indexChunks.mock.calls[0][1] as unknown[]).length).toBe(2);
+
+  // Verify repositories exceeding 2,000 eligible chunks paginate past the per-page limit.
+  const pageA = Array.from({ length: 2000 }, (_, i) => ({ ...chunk, id: `p0:${i}`, start_line: i + 1, end_line: i + 1 }));
+  const pageB = Array.from({ length: 400 }, (_, i) => ({ ...other, id: `p1:${i}`, start_line: i + 1, end_line: i + 1 }));
+  api.mlLexicalChunks.mockReset();
+  browserEngineMock.indexChunks.mockClear();
+  api.mlLexicalChunks
+    .mockResolvedValueOnce({
+      chunks: pageA, stale_files: [], truncated: true, has_more: true,
+      offset: 0, next_offset: 2000, snapshot_id: 'snap-big', total_available: 2400,
+    })
+    .mockResolvedValueOnce({
+      chunks: pageB, stale_files: [], truncated: false, has_more: false,
+      offset: 2000, next_offset: null, snapshot_id: 'snap-big', total_available: 2400,
+    });
+  await user.click(screen.getByRole('button', { name: 'Refresh' }));
+  expect(await screen.findByText(/2400\/2400 chunks/i)).toBeInTheDocument();
+  expect((browserEngineMock.indexChunks.mock.calls[0][1] as unknown[]).length).toBe(2400);
 
   // Now simulate snapshot_id changing mid-pagination -> must surface retry error cleanly.
   api.mlLexicalChunks.mockReset();

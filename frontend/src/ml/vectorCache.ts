@@ -33,8 +33,8 @@ export async function readVectorCache(identity: string): Promise<VectorSnapshot 
   return value?.identity === identity && Array.isArray(value.entries) ? value : null;
 }
 export async function writeVectorCache(snapshot: VectorSnapshot): Promise<void> {
-  // A single repository, at most 4,096 x 384 floats (~6 MiB plus keys).
-  await transaction('readwrite', store => store.put({ ...snapshot, entries: snapshot.entries.slice(-4096) }, 'latest'));
+  // A single repository, at most 5,000 x 384 floats (~7.5 MiB plus keys).
+  await transaction('readwrite', store => store.put({ ...snapshot, entries: snapshot.entries.slice(-5000) }, 'latest'));
 }
 export async function clearVectorCache(): Promise<void> {
   await transaction('readwrite', store => store.clear());
