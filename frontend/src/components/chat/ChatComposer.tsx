@@ -80,7 +80,7 @@ export function ChatComposer({
               if (!busy && !disabled && value.trim()) onSubmit();
             }
           }}
-          placeholder="Ask a question about this codebase… (Enter to submit, Shift+Enter for new line)"
+          placeholder="Ask a question about this codebase…"
           className="input chat-composer-input"
         />
         <div className="chat-composer-footer">
