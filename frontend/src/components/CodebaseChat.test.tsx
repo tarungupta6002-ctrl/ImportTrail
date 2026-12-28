@@ -445,7 +445,7 @@ it('requires remote consent, supports follow-up history and reset', async () => 
   const user = userEvent.setup();
   render(<CodebaseChat root={ROOT} sourceFiles={['a.ts']} onSelectFile={vi.fn()} />);
   await screen.findByText(/1 indexed files/);
-  await user.selectOptions(screen.getByLabelText('Provider'), 'openai');
+  await user.selectOptions(await screen.findByLabelText('Provider'), 'openai');
   await user.type(screen.getByLabelText('Chat model'), 'remote-model');
   await user.type(screen.getByLabelText('Codebase question'), 'main');
   await user.click(screen.getByRole('button', { name: 'Ask' }));
