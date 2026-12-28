@@ -63,7 +63,7 @@ export function EvidencePreviewDrawer({
               <span>~{preview.input_tokens_estimate.toLocaleString()} input tokens</span>
               <InfoTooltip
                 label="About input tokens"
-                text="Rough size estimate of the code and context sent to the AI (~4 characters per token). Smaller previews are faster and use less quota."
+                text="Conservative size estimate (with a safety margin, not a guaranteed provider tokenizer count). Actual billed tokens may differ slightly by model."
               />
             </span>
             {preview.hints_accepted > 0 && (

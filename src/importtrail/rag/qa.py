@@ -108,6 +108,13 @@ _IMPL_LINE_RE = re.compile(
 _DIGIT_RE = re.compile(r"[0-9]")
 _ALPHA_RE = re.compile(r"[A-Za-z]")
 _WS_RE = re.compile(r"\s")
+# Conservative safety factor applied when enforcing ``max_input_tokens`` without a
+# provider-specific tokenizer. Real BPE/SentencePiece counts on dense TypeScript
+# and JSON payloads can exceed character-class heuristics by ~12%, so enforcing
+# ``ceil(estimate * 1.20) <= max_input_tokens`` preserves headroom. This remains a
+# conservative estimate, NOT a guaranteed provider tokenizer count.
+_TOKEN_BUDGET_SAFETY_FACTOR = 1.20
+_TOKEN_LIMIT_MODE: Literal["estimated_conservative"] = "estimated_conservative"
 
 
 def _estimate_tokens(text: str) -> int:
@@ -115,6 +122,7 @@ def _estimate_tokens(text: str) -> int:
 
     Approximates BPE/SentencePiece splitting across code and JSON payloads, where
     digits and punctuation/escapes split more densely than identifier/prose text.
+    Note: this returns an *estimated* count, not a guaranteed provider token count.
     """
     if not text:
         return 0
@@ -123,6 +131,11 @@ def _estimate_tokens(text: str) -> int:
     ws = len(_WS_RE.findall(text))
     symbols = len(text) - alpha - digits - ws
     return max(1, math.ceil(alpha / 4.0 + ws / 4.0 + digits / 1.5 + symbols / 1.8))
+
+
+def _budgeted_tokens(raw_estimate: int) -> int:
+    """Apply the conservative safety margin used to enforce ``max_input_tokens``."""
+    return math.ceil(raw_estimate * _TOKEN_BUDGET_SAFETY_FACTOR) if raw_estimate > 0 else 0
 
 
 def _sanitize_prompt_text(value: str, *, multiline: bool = False) -> str:
@@ -456,6 +469,7 @@ class AnswerReport:
     effective_query: str | None = None
     direction: str | None = None
     input_tokens_estimate: int = 0
+    token_limit_mode: Literal["estimated_conservative"] = _TOKEN_LIMIT_MODE
 
     def to_dict(self) -> dict[str, Any]:
         """Return a deterministic JSON-safe report without prompts or keys."""
@@ -478,6 +492,7 @@ class AnswerReport:
             payload["direction"] = self.direction
         if self.input_tokens_estimate:
             payload["input_tokens_estimate"] = self.input_tokens_estimate
+            payload["token_limit_mode"] = self.token_limit_mode
         return payload
 
 
@@ -581,6 +596,7 @@ class EvidencePreview:
     hints_rejected: int
     stale_files: tuple[str, ...]
     input_tokens_estimate: int
+    token_limit_mode: Literal["estimated_conservative"] = _TOKEN_LIMIT_MODE
     abstention_reason: AbstentionReason | None = None
     message: str | None = None
 
@@ -601,6 +617,7 @@ class EvidencePreview:
             "hints_rejected": self.hints_rejected,
             "stale_files": list(self.stale_files),
             "input_tokens_estimate": self.input_tokens_estimate,
+            "token_limit_mode": self.token_limit_mode,
             "abstention_reason": self.abstention_reason,
             "message": self.message,
         }
@@ -683,18 +700,27 @@ def _compute_evidence_digest(repo_scope: str, evidence: list[dict[str, Any]]) ->
 def _order_multifile_candidates(
     candidates: list[tuple[Any, str, tuple[GraphStep, ...], tuple[str, ...], tuple[dict[str, Any], ...], tuple[dict[str, Any], ...]]],
 ) -> list[tuple[Any, str, tuple[GraphStep, ...], tuple[str, ...], tuple[dict[str, Any], ...], tuple[dict[str, Any], ...]]]:
-    """Promote a different-file seed into slot 2 without evicting seeds past the limit."""
+    """Promote a different-file core declaration seed into slot 2 without evicting seeds.
+
+    Prefer ``function``/``method``/``class`` implementations over verbose ``module``
+    barrel/wrapper chunks so a re-export entrypoint never displaces core logic when
+    context budgets are constrained.
+    """
     if len(candidates) <= 1:
         return candidates
     first_path = candidates[0][0].path
     second_file_idx = next(
         (
             i for i, item in enumerate(candidates[1:], 1)
-            if item[0].path != first_path and item[1] in ("hybrid_seed", "lexical_match")
+            if item[0].path != first_path
+            and item[1] in ("hybrid_seed", "lexical_match")
+            and getattr(item[0], "kind", None) != "module"
         ),
         None,
     )
-    if second_file_idx is None or second_file_idx <= 2:
+    if second_file_idx is None:
+        return candidates
+    if second_file_idx <= 2:
         return candidates
     reordered = list(candidates)
     promoted = reordered.pop(second_file_idx)
@@ -904,23 +930,42 @@ def _build_evidence_bundle(
             ]
         return item_payload
 
+    # Preserve core declaration chunks ahead of secondary module wrappers/helpers
+    # when packing under a tight context budget, while keeping slot 0 (#1 hit) intact.
+    if len(candidates) >= 3:
+        primary = candidates[0]
+        rest = candidates[1:]
+        core_rest = [item for item in rest if getattr(item[0], "kind", None) in ("function", "method", "class")]
+        wrapper_rest = [item for item in rest if getattr(item[0], "kind", None) not in ("function", "method", "class")]
+        candidates = [primary, *core_rest, *wrapper_rest]
+
     for slot_idx, (chunk, reason, steps, path, sym_docs, call_edges) in enumerate(candidates):
         if remaining < 180:
             break
+        has_more_core = any(
+            getattr(later[0], "kind", None) in ("function", "method", "class")
+            for later in candidates[slot_idx + 1:]
+        )
+        is_wrapper = getattr(chunk, "kind", None) not in ("function", "method", "class")
         if slot_idx == 0 and len(candidates) >= 2:
             per_chunk_budget = min(remaining, max(600, int(max_context_chars * 0.50)))
+        elif is_wrapper and has_more_core:
+            per_chunk_budget = min(remaining, max(500, int(max_context_chars * 0.25)))
+        elif has_more_core:
+            per_chunk_budget = min(remaining, max(600, int(max_context_chars * 0.40)))
         else:
             per_chunk_budget = remaining
         if max_input_tokens is not None:
-            headroom_tokens = max_input_tokens - _calc_total_tokens(evidence)
+            used_budgeted = _budgeted_tokens(_calc_total_tokens(evidence))
+            headroom_tokens = max_input_tokens - used_budgeted
             if headroom_tokens <= 40:
                 break
-            per_chunk_budget = min(per_chunk_budget, max(180, int(headroom_tokens * 2.2)))
+            per_chunk_budget = min(per_chunk_budget, max(180, int(headroom_tokens * 2.0)))
 
         identifier = f"E{len(evidence) + 1}"
         accepted_pair: tuple[dict[str, Any], tuple[tuple[int, int], ...], str] | None = None
         budget_try = per_chunk_budget
-        for _attempt in range(4):
+        for _attempt in range(5):
             if budget_try < 180:
                 break
             packed = _pack_chunk_excerpts(chunk, qterms, budget_try)
@@ -934,14 +979,15 @@ def _build_evidence_bundle(
             if max_input_tokens is None:
                 accepted_pair = (item_payload, exact_ranges, safe_code)
                 break
-            cand_tokens = _calc_total_tokens([*evidence, item_payload])
-            if cand_tokens <= max_input_tokens:
+            cand_raw = _calc_total_tokens([*evidence, item_payload])
+            cand_budgeted = _budgeted_tokens(cand_raw)
+            if cand_budgeted <= max_input_tokens:
                 accepted_pair = (item_payload, exact_ranges, safe_code)
                 break
-            overflow = cand_tokens - max_input_tokens
-            next_budget = min(int(budget_try * 0.72), max(180, len(safe_code) - int(overflow * 2.5) - 64))
+            overflow = cand_budgeted - max_input_tokens
+            next_budget = min(int(budget_try * 0.72), max(180, len(safe_code) - int(overflow * 2.2) - 64))
             if next_budget >= budget_try:
-                next_budget = budget_try - max(64, int(overflow * 2.5))
+                next_budget = budget_try - max(64, int(overflow * 2.2))
             budget_try = next_budget
 
         if accepted_pair is None:

@@ -292,7 +292,7 @@ export function ChatMessageThread({
                     {answer.input_tokens_estimate ? (
                       <InfoTooltip
                         label="About token estimate"
-                        text="Rough size of the shared code and context (~4 characters per token) sent to the AI provider for this answer."
+                        text="Conservative size estimate (not a guaranteed provider tokenizer count) of the shared code and context sent to the AI provider."
                       />
                     ) : null}
                   </span>
