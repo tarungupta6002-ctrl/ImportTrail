@@ -1,0 +1,1013 @@
+{
+ "description": "Holdout frozen from hand-read source before any retrieval ran on these repositories. Not tuned against.",
+ "frozen_at": "2026-12-28",
+ "repos": {
+  "koa": {
+   "root": "koa",
+   "url": "https://github.com/koajs/koa",
+   "commit": "4ddb07826fa0c8af5c171f89c2420d8a31c9c07b"
+  },
+  "node-jsonwebtoken": {
+   "root": "node-jsonwebtoken",
+   "url": "https://github.com/auth0/node-jsonwebtoken",
+   "commit": "b924272f29192e12926b5414546f7c5bfcc9579d"
+  },
+  "passport": {
+   "root": "passport",
+   "url": "https://github.com/jaredhanson/passport",
+   "commit": "217018dbc46dcd4118dd6f2c60c8d97010c587f8"
+  },
+  "keyv": {
+   "root": "keyv",
+   "url": "https://github.com/jaredwray/keyv",
+   "commit": "8c520950402fcc94a7b0d07be58d053cdd8d6070"
+  },
+  "bee-queue": {
+   "root": "bee-queue",
+   "url": "https://github.com/bee-queue/bee-queue",
+   "commit": "31337aca81446859070d07f1e8b73df1d2fbc97a"
+  },
+  "chokidar": {
+   "root": "chokidar",
+   "url": "https://github.com/paulmillr/chokidar",
+   "commit": "612b133c09d688d61a2663cbfdf437893eca6d51"
+  },
+  "jotai": {
+   "root": "jotai",
+   "url": "https://github.com/pmndrs/jotai",
+   "commit": "40d93a0f7dcbc61a46da86ba7c3de16bd6c5d152"
+  },
+  "react-hook-form": {
+   "root": "react-hook-form",
+   "url": "https://github.com/react-hook-form/react-hook-form",
+   "commit": "9fa4c156dd123de498b413db2d3b4d838d14a980"
+  },
+  "hono": {
+   "root": "hono",
+   "url": "https://github.com/honojs/hono",
+   "commit": "e5918fd32b515eae9fdc6660b2213e301ff51aaf"
+  },
+  "node-express-realworld-example-app": {
+   "root": "node-express-realworld-example-app",
+   "url": "https://github.com/gothinkster/node-express-realworld-example-app",
+   "commit": "30b68e1e881462b2f4164ea09ab4c4f5699c7b0b"
+  },
+  "react-redux-realworld-example-app": {
+   "root": "react-redux-realworld-example-app",
+   "url": "https://github.com/gothinkster/react-redux-realworld-example-app",
+   "commit": "ee72eba4056392c95a27bc48d385d3f54ba38a18"
+  },
+  "commerce": {
+   "root": "commerce",
+   "url": "https://github.com/vercel/commerce",
+   "commit": "f7521d57d29f0eb3d23c1399cf9bb299d61fcd21"
+  }
+ },
+ "cases": [
+  {
+   "id": "koa-1",
+   "repo": "koa",
+   "category": "error",
+   "q": "How are errors thrown by middleware turned into an HTTP response for the client?",
+   "expected_paths": [
+    "src/context.ts"
+   ],
+   "essential": [
+    {
+     "path": "src/context.ts",
+     "start": 40,
+     "end": 60
+    }
+   ]
+  },
+  {
+   "id": "koa-2",
+   "repo": "koa",
+   "category": "request",
+   "q": "What happens to an incoming request from the moment the server receives it until the middleware runs?",
+   "expected_paths": [
+    "src/application.ts"
+   ],
+   "essential": [
+    {
+     "path": "src/application.ts",
+     "start": 111,
+     "end": 127
+    },
+    {
+     "path": "src/application.ts",
+     "start": 133,
+     "end": 157
+    }
+   ]
+  },
+  {
+   "id": "koa-3",
+   "repo": "koa",
+   "category": "algorithm",
+   "q": "How does the framework decide what to write to the socket for strings, buffers, streams and JSON bodies?",
+   "expected_paths": [
+    "src/application.ts"
+   ],
+   "essential": [
+    {
+     "path": "src/application.ts",
+     "start": 281,
+     "end": 299
+    }
+   ]
+  },
+  {
+   "id": "koa-4",
+   "repo": "koa",
+   "category": "error",
+   "q": "Which errors get logged to the console by default and which are silently skipped?",
+   "expected_paths": [
+    "src/application.ts"
+   ],
+   "essential": [
+    {
+     "path": "src/application.ts",
+     "start": 176,
+     "end": 184
+    }
+   ]
+  },
+  {
+   "id": "koa-5",
+   "repo": "koa",
+   "category": "behaviour",
+   "q": "What is sent back when a handler leaves the body empty?",
+   "expected_paths": [
+    "src/application.ts"
+   ],
+   "essential": [
+    {
+     "path": "src/application.ts",
+     "start": 263,
+     "end": 279
+    }
+   ]
+  },
+  {
+   "id": "node-jsonwebtoken-1",
+   "repo": "node-jsonwebtoken",
+   "category": "auth",
+   "q": "How is the signature of a token checked and which algorithms are allowed when none are specified?",
+   "expected_paths": [
+    "verify.js"
+   ],
+   "essential": [
+    {
+     "path": "verify.js",
+     "start": 132,
+     "end": 172
+    }
+   ]
+  },
+  {
+   "id": "node-jsonwebtoken-2",
+   "repo": "node-jsonwebtoken",
+   "category": "behaviour",
+   "q": "How does the library detect that a token has expired or is not active yet?",
+   "expected_paths": [
+    "verify.js"
+   ],
+   "essential": [
+    {
+     "path": "verify.js",
+     "start": 174,
+     "end": 192
+    }
+   ]
+  },
+  {
+   "id": "node-jsonwebtoken-3",
+   "repo": "node-jsonwebtoken",
+   "category": "algorithm",
+   "q": "How are durations such as '2 days' converted into an absolute timestamp?",
+   "expected_paths": [
+    "lib/timespan.js"
+   ],
+   "essential": [
+    {
+     "path": "lib/timespan.js",
+     "start": 3,
+     "end": 18
+    }
+   ]
+  },
+  {
+   "id": "node-jsonwebtoken-4",
+   "repo": "node-jsonwebtoken",
+   "category": "validation",
+   "q": "How does it make sure an asymmetric key type matches the chosen algorithm?",
+   "expected_paths": [
+    "lib/validateAsymmetricKey.js"
+   ],
+   "essential": [
+    {
+     "path": "lib/validateAsymmetricKey.js",
+     "start": 16,
+     "end": 66
+    }
+   ]
+  },
+  {
+   "id": "passport-1",
+   "repo": "passport",
+   "category": "auth",
+   "q": "How is a user's login persisted across requests?",
+   "expected_paths": [
+    "lib/sessionmanager.js"
+   ],
+   "essential": [
+    {
+     "path": "lib/sessionmanager.js",
+     "start": 14,
+     "end": 55
+    }
+   ]
+  },
+  {
+   "id": "passport-2",
+   "repo": "passport",
+   "category": "auth",
+   "q": "How does the application restore the logged in user from the session on later requests?",
+   "expected_paths": [
+    "lib/strategies/session.js"
+   ],
+   "essential": [
+    {
+     "path": "lib/strategies/session.js",
+     "start": 96,
+     "end": 128
+    }
+   ]
+  },
+  {
+   "id": "passport-3",
+   "repo": "passport",
+   "category": "security",
+   "q": "How does logging out protect against session fixation?",
+   "expected_paths": [
+    "lib/sessionmanager.js"
+   ],
+   "essential": [
+    {
+     "path": "lib/sessionmanager.js",
+     "start": 57,
+     "end": 93
+    }
+   ]
+  },
+  {
+   "id": "passport-4",
+   "repo": "passport",
+   "category": "algorithm",
+   "q": "How are the registered functions tried one after another when turning a stored session value back into a user?",
+   "expected_paths": [
+    "lib/authenticator.js"
+   ],
+   "essential": [
+    {
+     "path": "lib/authenticator.js",
+     "start": 330,
+     "end": 378
+    }
+   ]
+  },
+  {
+   "id": "keyv-1",
+   "repo": "keyv",
+   "category": "storage",
+   "q": "What happens when a value is stored with a time to live?",
+   "expected_paths": [
+    "core/keyv/src/keyv.ts"
+   ],
+   "essential": [
+    {
+     "path": "core/keyv/src/keyv.ts",
+     "start": 948,
+     "end": 1004
+    }
+   ]
+  },
+  {
+   "id": "keyv-2",
+   "repo": "keyv",
+   "category": "storage",
+   "q": "How is a single value read back and what happens if the storage backend throws?",
+   "expected_paths": [
+    "core/keyv/src/keyv.ts"
+   ],
+   "essential": [
+    {
+     "path": "core/keyv/src/keyv.ts",
+     "start": 688,
+     "end": 736
+    }
+   ]
+  },
+  {
+   "id": "keyv-3",
+   "repo": "keyv",
+   "category": "caching",
+   "q": "How are expired entries detected and removed when reading?",
+   "expected_paths": [
+    "core/keyv/src/keyv.ts"
+   ],
+   "essential": [
+    {
+     "path": "core/keyv/src/keyv.ts",
+     "start": 1498,
+     "end": 1526
+    }
+   ]
+  },
+  {
+   "id": "keyv-4",
+   "repo": "keyv",
+   "category": "storage",
+   "q": "How are values serialized, compressed and encrypted before being written to the backend?",
+   "expected_paths": [
+    "core/keyv/src/keyv.ts"
+   ],
+   "essential": [
+    {
+     "path": "core/keyv/src/keyv.ts",
+     "start": 1411,
+     "end": 1433
+    }
+   ]
+  },
+  {
+   "id": "bee-queue-1",
+   "repo": "bee-queue",
+   "category": "behaviour",
+   "q": "How does the queue recover jobs whose worker died while processing them?",
+   "expected_paths": [
+    "lib/queue.js"
+   ],
+   "essential": [
+    {
+     "path": "lib/queue.js",
+     "start": 756,
+     "end": 771
+    },
+    {
+     "path": "lib/queue.js",
+     "start": 791,
+     "end": 804
+    }
+   ]
+  },
+  {
+   "id": "bee-queue-2",
+   "repo": "bee-queue",
+   "category": "error",
+   "q": "What happens to a job when its handler fails, including retries and backoff?",
+   "expected_paths": [
+    "lib/queue.js"
+   ],
+   "essential": [
+    {
+     "path": "lib/queue.js",
+     "start": 604,
+     "end": 642
+    }
+   ]
+  },
+  {
+   "id": "bee-queue-3",
+   "repo": "bee-queue",
+   "category": "algorithm",
+   "q": "How is the waiting time between retries calculated?",
+   "expected_paths": [
+    "lib/job.js",
+    "lib/backoff.js"
+   ],
+   "essential": [
+    {
+     "path": "lib/job.js",
+     "start": 232,
+     "end": 241
+    },
+    {
+     "path": "lib/backoff.js",
+     "start": 5,
+     "end": 14
+    }
+   ]
+  },
+  {
+   "id": "bee-queue-4",
+   "repo": "bee-queue",
+   "category": "behaviour",
+   "q": "How are long running jobs prevented from being considered stuck, and how are timeouts enforced?",
+   "expected_paths": [
+    "lib/queue.js"
+   ],
+   "essential": [
+    {
+     "path": "lib/queue.js",
+     "start": 541,
+     "end": 585
+    }
+   ]
+  },
+  {
+   "id": "chokidar-1",
+   "repo": "chokidar",
+   "category": "algorithm",
+   "q": "How does polling notice that a file was modified?",
+   "expected_paths": [
+    "src/backend.ts"
+   ],
+   "essential": [
+    {
+     "path": "src/backend.ts",
+     "start": 602,
+     "end": 651
+    },
+    {
+     "path": "src/backend.ts",
+     "start": 566,
+     "end": 576
+    }
+   ]
+  },
+  {
+   "id": "chokidar-2",
+   "repo": "chokidar",
+   "category": "behaviour",
+   "q": "How are quick delete-then-recreate saves from editors reported as a single modification?",
+   "expected_paths": [
+    "src/policy.ts"
+   ],
+   "essential": [
+    {
+     "path": "src/policy.ts",
+     "start": 142,
+     "end": 167
+    }
+   ]
+  },
+  {
+   "id": "chokidar-3",
+   "repo": "chokidar",
+   "category": "behaviour",
+   "q": "What does stopping a watcher clean up?",
+   "expected_paths": [
+    "src/index.ts"
+   ],
+   "essential": [
+    {
+     "path": "src/index.ts",
+     "start": 447,
+     "end": 479
+    }
+   ]
+  },
+  {
+   "id": "chokidar-4",
+   "repo": "chokidar",
+   "category": "config",
+   "q": "How are the ignore rules given by the user turned into a matching function?",
+   "expected_paths": [
+    "src/runtime.ts"
+   ],
+   "essential": [
+    {
+     "path": "src/runtime.ts",
+     "start": 199,
+     "end": 214
+    },
+    {
+     "path": "src/runtime.ts",
+     "start": 215,
+     "end": 222
+    }
+   ]
+  },
+  {
+   "id": "jotai-1",
+   "repo": "jotai",
+   "category": "storage",
+   "q": "How does state get saved to and loaded from the browser's local storage?",
+   "expected_paths": [
+    "src/vanilla/utils/atomWithStorage.ts"
+   ],
+   "essential": [
+    {
+     "path": "src/vanilla/utils/atomWithStorage.ts",
+     "start": 119,
+     "end": 145
+    },
+    {
+     "path": "src/vanilla/utils/atomWithStorage.ts",
+     "start": 233,
+     "end": 262
+    }
+   ]
+  },
+  {
+   "id": "jotai-2",
+   "repo": "jotai",
+   "category": "behaviour",
+   "q": "How do changes made in another browser tab show up in the state?",
+   "expected_paths": [
+    "src/vanilla/utils/atomWithStorage.ts"
+   ],
+   "essential": [
+    {
+     "path": "src/vanilla/utils/atomWithStorage.ts",
+     "start": 172,
+     "end": 190
+    }
+   ]
+  },
+  {
+   "id": "jotai-3",
+   "repo": "jotai",
+   "category": "async",
+   "q": "How can a promise-based atom be read synchronously with a fallback while it is pending?",
+   "expected_paths": [
+    "src/vanilla/utils/unwrap.ts"
+   ],
+   "essential": [
+    {
+     "path": "src/vanilla/utils/unwrap.ts",
+     "start": 64,
+     "end": 112
+    }
+   ]
+  },
+  {
+   "id": "jotai-4",
+   "repo": "jotai",
+   "category": "algorithm",
+   "q": "How is a list atom broken into one atom per item?",
+   "expected_paths": [
+    "src/vanilla/utils/splitAtom.ts"
+   ],
+   "essential": [
+    {
+     "path": "src/vanilla/utils/splitAtom.ts",
+     "start": 64,
+     "end": 136
+    }
+   ]
+  },
+  {
+   "id": "react-hook-form-1",
+   "repo": "react-hook-form",
+   "category": "algorithm",
+   "q": "How does the form determine which fields the user has changed from their default values?",
+   "expected_paths": [
+    "src/logic/getDirtyFields.ts"
+   ],
+   "essential": [
+    {
+     "path": "src/logic/getDirtyFields.ts",
+     "start": 35,
+     "end": 63
+    },
+    {
+     "path": "src/logic/getDirtyFields.ts",
+     "start": 65,
+     "end": 121
+    }
+   ]
+  },
+  {
+   "id": "react-hook-form-2",
+   "repo": "react-hook-form",
+   "category": "validation",
+   "q": "How are the minimum and maximum rules checked for an input?",
+   "expected_paths": [
+    "src/logic/validateField.ts"
+   ],
+   "essential": [
+    {
+     "path": "src/logic/validateField.ts",
+     "start": 99,
+     "end": 192
+    }
+   ]
+  },
+  {
+   "id": "react-hook-form-3",
+   "repo": "react-hook-form",
+   "category": "error",
+   "q": "How are errors produced by an external schema resolver matched to nested field names?",
+   "expected_paths": [
+    "src/logic/schemaErrorLookup.ts"
+   ],
+   "essential": [
+    {
+     "path": "src/logic/schemaErrorLookup.ts",
+     "start": 5,
+     "end": 61
+    }
+   ]
+  },
+  {
+   "id": "react-hook-form-4",
+   "repo": "react-hook-form",
+   "category": "behaviour",
+   "q": "What happens when a field is removed from the form?",
+   "expected_paths": [
+    "src/logic/createFormControl.ts"
+   ],
+   "essential": [
+    {
+     "path": "src/logic/createFormControl.ts",
+     "start": 2206,
+     "end": 2273
+    }
+   ]
+  },
+  {
+   "id": "hono-1",
+   "repo": "hono",
+   "category": "security",
+   "q": "How are cross-site request forgery attacks blocked?",
+   "expected_paths": [
+    "src/middleware/csrf/index.ts"
+   ],
+   "essential": [
+    {
+     "path": "src/middleware/csrf/index.ts",
+     "start": 106,
+     "end": 150
+    }
+   ]
+  },
+  {
+   "id": "hono-2",
+   "repo": "hono",
+   "category": "caching",
+   "q": "When does the response cache middleware serve a stored response instead of calling the handler?",
+   "expected_paths": [
+    "src/middleware/cache/index.ts"
+   ],
+   "essential": [
+    {
+     "path": "src/middleware/cache/index.ts",
+     "start": 260,
+     "end": 300
+    }
+   ]
+  },
+  {
+   "id": "hono-3",
+   "repo": "hono",
+   "category": "caching",
+   "q": "How are unchanged responses answered with 304 Not Modified?",
+   "expected_paths": [
+    "src/middleware/etag/index.ts"
+   ],
+   "essential": [
+    {
+     "path": "src/middleware/etag/index.ts",
+     "start": 85,
+     "end": 125
+    },
+    {
+     "path": "src/middleware/etag/index.ts",
+     "start": 32,
+     "end": 35
+    }
+   ]
+  },
+  {
+   "id": "hono-4",
+   "repo": "hono",
+   "category": "security",
+   "q": "How are signed cookies created and verified?",
+   "expected_paths": [
+    "src/utils/cookie.ts"
+   ],
+   "essential": [
+    {
+     "path": "src/utils/cookie.ts",
+     "start": 50,
+     "end": 59
+    },
+    {
+     "path": "src/utils/cookie.ts",
+     "start": 61,
+     "end": 80
+    }
+   ]
+  },
+  {
+   "id": "hono-5",
+   "repo": "hono",
+   "category": "algorithm",
+   "q": "How does the server choose between gzip and deflate for a response?",
+   "expected_paths": [
+    "src/middleware/compress/index.ts"
+   ],
+   "essential": [
+    {
+     "path": "src/middleware/compress/index.ts",
+     "start": 24,
+     "end": 44
+    }
+   ]
+  },
+  {
+   "id": "hono-6",
+   "repo": "hono",
+   "category": "request",
+   "q": "How is the chain of middleware executed and how are thrown errors routed to the error handler?",
+   "expected_paths": [
+    "src/compose.ts"
+   ],
+   "essential": [
+    {
+     "path": "src/compose.ts",
+     "start": 18,
+     "end": 80
+    }
+   ]
+  },
+  {
+   "id": "node-express-realworld-example-app-1",
+   "repo": "node-express-realworld-example-app",
+   "category": "auth",
+   "q": "How does a user sign in and how is the password verified?",
+   "expected_paths": [
+    "src/app/routes/auth/auth.service.ts"
+   ],
+   "essential": [
+    {
+     "path": "src/app/routes/auth/auth.service.ts",
+     "start": 84,
+     "end": 129
+    }
+   ]
+  },
+  {
+   "id": "node-express-realworld-example-app-2",
+   "repo": "node-express-realworld-example-app",
+   "category": "storage",
+   "q": "How are the filters for listing posts by tag, author or favourites translated to a database query?",
+   "expected_paths": [
+    "src/app/routes/article/article.service.ts"
+   ],
+   "essential": [
+    {
+     "path": "src/app/routes/article/article.service.ts",
+     "start": 8,
+     "end": 67
+    }
+   ]
+  },
+  {
+   "id": "node-express-realworld-example-app-3",
+   "repo": "node-express-realworld-example-app",
+   "category": "storage",
+   "q": "What checks run before an article can be deleted?",
+   "expected_paths": [
+    "src/app/routes/article/article.service.ts"
+   ],
+   "essential": [
+    {
+     "path": "src/app/routes/article/article.service.ts",
+     "start": 385,
+     "end": 414
+    }
+   ]
+  },
+  {
+   "id": "node-express-realworld-example-app-4",
+   "repo": "node-express-realworld-example-app",
+   "category": "auth",
+   "q": "Where is the access token read from the request and how is it generated?",
+   "expected_paths": [
+    "src/app/routes/auth/auth.ts",
+    "src/app/routes/auth/token.utils.ts"
+   ],
+   "essential": [
+    {
+     "path": "src/app/routes/auth/auth.ts",
+     "start": 4,
+     "end": 12
+    },
+    {
+     "path": "src/app/routes/auth/token.utils.ts",
+     "start": 3,
+     "end": 6
+    }
+   ]
+  },
+  {
+   "id": "node-express-realworld-example-app-5",
+   "repo": "node-express-realworld-example-app",
+   "category": "validation",
+   "q": "How are duplicate accounts prevented at registration?",
+   "expected_paths": [
+    "src/app/routes/auth/auth.service.ts"
+   ],
+   "essential": [
+    {
+     "path": "src/app/routes/auth/auth.service.ts",
+     "start": 9,
+     "end": 36
+    }
+   ]
+  },
+  {
+   "id": "react-redux-realworld-example-app-1",
+   "repo": "react-redux-realworld-example-app",
+   "category": "behaviour",
+   "q": "How are API calls that return promises handled when an action is dispatched?",
+   "expected_paths": [
+    "src/middleware.js"
+   ],
+   "essential": [
+    {
+     "path": "src/middleware.js",
+     "start": 10,
+     "end": 47
+    }
+   ]
+  },
+  {
+   "id": "react-redux-realworld-example-app-2",
+   "repo": "react-redux-realworld-example-app",
+   "category": "auth",
+   "q": "Where is the login token kept in the browser and when is it cleared?",
+   "expected_paths": [
+    "src/middleware.js"
+   ],
+   "essential": [
+    {
+     "path": "src/middleware.js",
+     "start": 49,
+     "end": 61
+    }
+   ]
+  },
+  {
+   "id": "react-redux-realworld-example-app-3",
+   "repo": "react-redux-realworld-example-app",
+   "category": "state",
+   "q": "How does the list of articles in the store change when a post is liked or a page is selected?",
+   "expected_paths": [
+    "src/reducers/articleList.js"
+   ],
+   "essential": [
+    {
+     "path": "src/reducers/articleList.js",
+     "start": 15,
+     "end": 86
+    }
+   ]
+  },
+  {
+   "id": "commerce-1",
+   "repo": "commerce",
+   "category": "state",
+   "q": "How is the shopping cart updated instantly in the browser before the server responds?",
+   "expected_paths": [
+    "components/cart/cart-context.tsx"
+   ],
+   "essential": [
+    {
+     "path": "components/cart/cart-context.tsx",
+     "start": 39,
+     "end": 66
+    },
+    {
+     "path": "components/cart/cart-context.tsx",
+     "start": 133,
+     "end": 191
+    }
+   ]
+  },
+  {
+   "id": "commerce-2",
+   "repo": "commerce",
+   "category": "algorithm",
+   "q": "How are the total price and quantity of the basket computed?",
+   "expected_paths": [
+    "components/cart/cart-context.tsx"
+   ],
+   "essential": [
+    {
+     "path": "components/cart/cart-context.tsx",
+     "start": 99,
+     "end": 117
+    }
+   ]
+  },
+  {
+   "id": "commerce-3",
+   "repo": "commerce",
+   "category": "request",
+   "q": "How are requests sent to the store backend and how are API errors surfaced?",
+   "expected_paths": [
+    "lib/shopify/index.ts"
+   ],
+   "essential": [
+    {
+     "path": "lib/shopify/index.ts",
+     "start": 71,
+     "end": 123
+    }
+   ]
+  },
+  {
+   "id": "commerce-4",
+   "repo": "commerce",
+   "category": "caching",
+   "q": "How does the site refresh cached product pages when something changes in the store admin?",
+   "expected_paths": [
+    "lib/shopify/index.ts"
+   ],
+   "essential": [
+    {
+     "path": "lib/shopify/index.ts",
+     "start": 506,
+     "end": 543
+    }
+   ]
+  },
+  {
+   "id": "commerce-5",
+   "repo": "commerce",
+   "category": "storage",
+   "q": "How does the site remember which cart belongs to a visitor?",
+   "expected_paths": [
+    "components/cart/actions.ts",
+    "lib/shopify/index.ts"
+   ],
+   "essential": [
+    {
+     "path": "components/cart/actions.ts",
+     "start": 103,
+     "end": 106
+    },
+    {
+     "path": "lib/shopify/index.ts",
+     "start": 270,
+     "end": 292
+    }
+   ]
+  }
+ ],
+ "unsupported": [
+  {
+   "repo": "koa",
+   "q": "How does the GraphQL subscription resolver authenticate websocket clients?"
+  },
+  {
+   "repo": "node-jsonwebtoken",
+   "q": "How are video thumbnails generated and uploaded to S3?"
+  },
+  {
+   "repo": "passport",
+   "q": "How does the image resizing pipeline crop avatars?"
+  },
+  {
+   "repo": "keyv",
+   "q": "How does the drag and drop kanban board reorder columns?"
+  },
+  {
+   "repo": "bee-queue",
+   "q": "How are PDF invoices rendered and emailed to customers?"
+  },
+  {
+   "repo": "chokidar",
+   "q": "How does the recommendation engine train its neural network?"
+  },
+  {
+   "repo": "jotai",
+   "q": "How are Stripe webhook payments reconciled with orders?"
+  },
+  {
+   "repo": "react-hook-form",
+   "q": "How does the Kubernetes operator scale database replicas?"
+  },
+  {
+   "repo": "hono",
+   "q": "How is speech transcribed to text with a language model?"
+  },
+  {
+   "repo": "node-express-realworld-example-app",
+   "q": "How are GPU shaders compiled for the terrain renderer?"
+  },
+  {
+   "repo": "react-redux-realworld-example-app",
+   "q": "How does the blockchain consensus protocol elect a leader?"
+  },
+  {
+   "repo": "commerce",
+   "q": "How are satellite images segmented into land cover classes?"
+  }
+ ]
+}
