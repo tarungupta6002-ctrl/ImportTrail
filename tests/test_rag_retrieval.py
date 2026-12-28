@@ -118,13 +118,13 @@ def test_labeled_fixture_evaluates_all_three_methods(tmp_path: Path) -> None:
                          for item in data["queries"])
         evaluation = evaluate_hybrid(index, examples, provider, k=1)
         assert evaluation.count == 3
-        # Phase 3.1 split camelCase FTS5 indexing matches "numbers" inside sumNumbers,
-        # genuinely improving lexical recall@1 and MRR from 1/3 to 2/3.
-        assert evaluation.lexical.recall_at_k == pytest.approx(2 / 3)
+        # Phase 3.1 split camelCase FTS5 indexing lifted lexical recall@1 to 2/3, and
+        # P1 general-purpose morphology (e.g. parsing/parse/parser) lifts it to 1.0.
+        assert evaluation.lexical.recall_at_k == pytest.approx(1.0)
         assert evaluation.semantic.recall_at_k == 1.0
         assert evaluation.hybrid.recall_at_k == 1.0
         assert evaluation.hybrid.mrr == 1.0
-        assert evaluation.lexical.mrr == pytest.approx(2 / 3)
+        assert evaluation.lexical.mrr == pytest.approx(1.0)
         assert json.loads(json.dumps(evaluation.to_dict()))["k"] == 1
         with pytest.raises(ValueError):
             evaluate_hybrid(index, (), provider)

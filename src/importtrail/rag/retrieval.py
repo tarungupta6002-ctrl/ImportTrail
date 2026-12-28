@@ -18,16 +18,62 @@ MatchConfidence = Literal["strong", "moderate", "weak"]
 _QUERY_TERMS = re.compile(r"\w+", re.UNICODE)
 _CAMEL_BOUNDARY = re.compile(r"([a-z0-9])([A-Z])|([A-Z]+)([A-Z][a-z])")
 _STOP_WORDS = frozenset({
-    "a", "about", "an", "and", "app", "application", "are", "as", "at", "be",
-    "been", "being", "by", "can", "code", "codebase", "could", "did", "do",
-    "does", "done", "file", "files", "find", "for", "from", "get", "got",
-    "had", "has", "have", "how", "if", "implemented", "in", "into", "is", "it",
-    "its", "make", "makes", "me", "not", "of", "on", "or", "our", "repo",
-    "repository", "should", "show", "so", "tell", "that", "the", "these", "this",
-    "those", "to", "up", "us", "used", "using", "was", "we", "were", "what",
-    "when", "where", "which", "who", "why", "will", "with", "work", "works",
-    "would", "you", "your",
+    "a", "about", "across", "an", "and", "app", "application", "are", "as", "at",
+    "be", "been", "being", "by", "can", "code", "codebase", "could", "did", "do",
+    "does", "done", "during", "execute", "executed", "executes", "execution",
+    "file", "files", "find", "for", "from", "get", "got", "had", "has", "have",
+    "how", "if", "implemented", "in", "into", "is", "it", "its", "make", "makes",
+    "me", "mechanism", "module", "modules", "not", "of", "on", "or", "our",
+    "overview", "perform", "performed", "performs", "repo", "repository", "should",
+    "show", "so", "tell", "that", "the", "these", "this", "those", "to", "up",
+    "us", "used", "using", "was", "we", "were", "what", "when", "where", "which",
+    "who", "why", "will", "with", "work", "works", "would", "you", "your",
 })
+# Strictly domain-general software-engineering derivational & abbreviation equivalents.
+# Expanded inside a single concept group so coverage requirements are never relaxed.
+_CONCEPT_EQUIVALENTS: dict[str, tuple[str, ...]] = {
+    "authentication": ("auth", "authenticate", "authenticated"),
+    "authenticate": ("auth", "authentication", "authenticated"),
+    "authenticated": ("auth", "authentication", "authenticate"),
+    "auth": ("authentication", "authenticate", "authenticated"),
+    "authorization": ("auth", "authorize", "authorized", "authz"),
+    "authorize": ("authorization", "authorized", "authz"),
+    "authz": ("authorization", "authorize"),
+    "initialization": ("init", "initialize", "initialized"),
+    "initialize": ("init", "initialization", "initialized"),
+    "init": ("initialize", "initialization"),
+    "configuration": ("config", "configure", "configured"),
+    "configure": ("config", "configuration", "configured"),
+    "config": ("configuration", "configure"),
+    "validation": ("valid", "validate", "validated", "validator"),
+    "validate": ("validation", "validated", "validator"),
+    "validator": ("validate", "validation"),
+    "normalization": ("normalize", "normalized", "normalizer"),
+    "normalize": ("normalization", "normalized", "normalizer"),
+    "optimization": ("optimize", "optimized", "optimizer"),
+    "optimize": ("optimization", "optimized"),
+    "serialization": ("serialize", "serialized", "serializer"),
+    "serialize": ("serialization", "serialized", "serializer"),
+    "deserialization": ("deserialize", "deserialized", "deserializer"),
+    "deserialize": ("deserialization", "deserialized", "deserializer"),
+    "tokenization": ("tokenize", "tokenized", "tokenizer"),
+    "tokenize": ("tokenization", "tokenized", "tokenizer"),
+    "routing": ("route", "router", "routes"),
+    "router": ("route", "routes", "routing"),
+    "route": ("router", "routes", "routing"),
+    "caching": ("cache", "cached"),
+    "cache": ("caching", "cached"),
+    "handling": ("handle", "handler", "handlers"),
+    "handler": ("handle", "handling", "handlers"),
+    "handle": ("handler", "handling"),
+    "parsing": ("parse", "parser", "parsed"),
+    "parser": ("parse", "parsing"),
+    "parse": ("parser", "parsing"),
+    "management": ("manage", "managed", "manager"),
+    "managed": ("manage", "management", "manager"),
+    "manager": ("manage", "managed", "management"),
+    "manage": ("managed", "management", "manager"),
+}
 _TEST_INTENT_WORDS = frozenset({"tests", "testing", "spec", "specs", "mock", "mocks", "fixture", "fixtures", "assert", "vitest", "pytest", "jest"})
 _TEST_VERB_RE = re.compile(r"\b(?:function|method|helper|matcher|to|can|will|should|would|does|did|do)\s+test\b|\btest\s+(?:whether|if|that|against)\b", re.IGNORECASE)
 _SCRIPT_INTENT_WORDS = frozenset({
@@ -50,6 +96,12 @@ def _stem_token(word: str) -> str:
     """Tiny, deterministic English suffix stemmer for code queries (no external NLP)."""
     if len(word) <= 3:
         return word
+    if word.endswith(("ization", "isation")) and len(word) > 8:
+        return word[:-5]
+    if word.endswith("ation") and len(word) > 6:
+        return word[:-3]
+    if word.endswith(("ition", "ution", "etion")) and len(word) > 6:
+        return word[:-3]
     if word.endswith("ies") and len(word) > 4:
         return word[:-3] + "y"
     if word.endswith("izer") and len(word) > 5:
@@ -92,6 +144,7 @@ def extract_query_terms(query: str) -> tuple[str, ...]:
         return ()
     ordered: list[str] = []
     seen: set[str] = set()
+    is_single_ident = bool(re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", query.strip()))
     for token in raw:
         low = token.lower()
         if low in _STOP_WORDS:
@@ -107,6 +160,15 @@ def extract_query_terms(query: str) -> tuple[str, ...]:
             if stem != part and stem not in _STOP_WORDS and len(stem) >= 3 and stem not in seen:
                 seen.add(stem)
                 ordered.append(stem)
+            if not is_single_ident:
+                for eq in _CONCEPT_EQUIVALENTS.get(part, ()):
+                    if eq not in _STOP_WORDS and eq not in seen:
+                        seen.add(eq)
+                        ordered.append(eq)
+                        if len(ordered) >= 32:
+                            break
+            if len(ordered) >= 32:
+                break
         if len(ordered) >= 32:
             break
     if not ordered:
@@ -120,14 +182,23 @@ def _concept_groups(query: str) -> tuple[list[frozenset[str]], list[str]]:
         tok.lower() for tok in _QUERY_TERMS.findall(query)
         if tok.lower() not in _STOP_WORDS and len(tok) >= 2
     ))
+    is_single_ident = bool(re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", query.strip()))
     groups: list[frozenset[str]] = []
     labels: list[str] = []
     for tok in raw_concepts:
         variants: set[str] = {tok, _stem_token(tok)}
+        if not is_single_ident:
+            for eq in _CONCEPT_EQUIVALENTS.get(tok, ()):
+                variants.add(eq)
+                variants.add(_stem_token(eq))
         for part in _split_identifier(tok):
             if part not in _STOP_WORDS and len(part) >= 2:
                 variants.add(part)
                 variants.add(_stem_token(part))
+                if not is_single_ident:
+                    for eq in _CONCEPT_EQUIVALENTS.get(part, ()):
+                        variants.add(eq)
+                        variants.add(_stem_token(eq))
         variants -= _STOP_WORDS
         if variants:
             groups.append(frozenset(variants))
