@@ -159,6 +159,93 @@ export function styleFlowLayout(
   };
 }
 
+/** Pick a meaningful initial focus node for large, sparse, or disconnected graphs.
+ *
+ * Strategy (repository-independent, deterministic):
+ * 1. Find connected components over rendered undirected edges.
+ * 2. Select the largest component (tie-break: more edges, then more file nodes, then smallest ID).
+ * 3. Inside that component, prefer a file node bridging callers & callees (in > 0 && out > 0),
+ *    then highest total degree, then highest in-degree, then lexicographical ID.
+ * 4. If all nodes are isolated, fall back to the first file node alphabetically.
+ */
+export function pickInitialFocusNode(layout: FlowLayout): string | null {
+  if (layout.nodes.length === 0) return null;
+  if (layout.nodes.length === 1) return layout.nodes[0].raw.id;
+
+  const byId = new Map<string, PositionedNode>();
+  const inDeg = new Map<string, number>();
+  const outDeg = new Map<string, number>();
+  for (const node of layout.nodes) {
+    byId.set(node.raw.id, node);
+    inDeg.set(node.raw.id, 0);
+    outDeg.set(node.raw.id, 0);
+  }
+  for (const edge of layout.edges) {
+    if (!byId.has(edge.source) || !byId.has(edge.target)) continue;
+    outDeg.set(edge.source, (outDeg.get(edge.source) ?? 0) + 1);
+    inDeg.set(edge.target, (inDeg.get(edge.target) ?? 0) + 1);
+  }
+
+  const visited = new Set<string>();
+  const components: { ids: string[]; edgeSum: number; fileCount: number; minId: string }[] = [];
+
+  for (const node of layout.nodes) {
+    const startId = node.raw.id;
+    if (visited.has(startId)) continue;
+    const queue = [startId];
+    visited.add(startId);
+    const ids: string[] = [];
+    let degSum = 0;
+    let fileCount = 0;
+    let minId = startId;
+
+    while (queue.length > 0) {
+      const cur = queue.shift()!;
+      ids.push(cur);
+      if (cur < minId) minId = cur;
+      if (byId.get(cur)?.raw.kind === 'file') fileCount += 1;
+      degSum += (inDeg.get(cur) ?? 0) + (outDeg.get(cur) ?? 0);
+      const adj = layout.neighbors.get(cur);
+      if (!adj) continue;
+      for (const next of adj) {
+        if (!visited.has(next) && byId.has(next)) {
+          visited.add(next);
+          queue.push(next);
+        }
+      }
+    }
+    components.push({ ids, edgeSum: Math.floor(degSum / 2), fileCount, minId });
+  }
+
+  components.sort((a, b) =>
+    b.ids.length - a.ids.length ||
+    b.edgeSum - a.edgeSum ||
+    b.fileCount - a.fileCount ||
+    a.minId.localeCompare(b.minId),
+  );
+
+  const chosen = components[0];
+  const fileIds = chosen.ids.filter((id) => byId.get(id)?.raw.kind === 'file');
+  const candidates = fileIds.length > 0 ? fileIds : chosen.ids;
+
+  candidates.sort((a, b) => {
+    const aIn = inDeg.get(a) ?? 0;
+    const aOut = outDeg.get(a) ?? 0;
+    const bIn = inDeg.get(b) ?? 0;
+    const bOut = outDeg.get(b) ?? 0;
+    const aBridge = aIn > 0 && aOut > 0 ? 1 : 0;
+    const bBridge = bIn > 0 && bOut > 0 ? 1 : 0;
+    return (
+      bBridge - aBridge ||
+      (bIn + bOut) - (aIn + aOut) ||
+      bIn - aIn ||
+      a.localeCompare(b)
+    );
+  });
+
+  return candidates[0] ?? null;
+}
+
 /** Convenience helper combining layout computation and styling. */
 export function toFlow(report: AnalysisResponse, options: FlowOptions = {}): { nodes: Node<FlowNodeData>[]; edges: Edge[] } {
   return styleFlowLayout(computeFlowLayout(report, options), options);

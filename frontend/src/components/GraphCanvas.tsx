@@ -6,7 +6,7 @@ import {
 } from '@xyflow/react';
 import type { Node, NodeProps } from '@xyflow/react';
 import type { AnalysisResponse, ImpactResponse } from '../api/types';
-import { computeFlowLayout, styleFlowLayout } from '../graph/layout';
+import { computeFlowLayout, pickInitialFocusNode, styleFlowLayout } from '../graph/layout';
 import type { FlowNodeData } from '../graph/layout';
 import { FitViewIcon, FocusIcon, MaximizeIcon, MinimizeIcon, ZoomInIcon, ZoomOutIcon } from './Icons';
 
@@ -252,26 +252,33 @@ function GraphCanvasInner({ report, onSelect, onClearSelection, selectedId, impa
     return () => window.removeEventListener('keydown', onKeyDown, true);
   }, [fullscreen]);
 
-  // Keep file names practically readable on mobile while Fit All always shows the full overview.
+  // Keep file names readable and avoid empty whitespace on large, sparse, or disconnected graphs.
+  // Preserves Fit All, manual zoom/pan, and node selection.
+  const initialFocusId = useMemo(() => pickInitialFocusNode(baseLayout), [baseLayout]);
+
   useEffect(() => {
     if (!baseLayout.nodes.length) return;
     const frame = window.requestAnimationFrame(() => {
       if (selectedId && baseLayout.nodes.some((item) => item.raw.id === selectedId)) {
         focusNode(selectedId, compactViewport ? 0.8 : 0.82);
-      } else if (compactViewport) {
-        if (baseLayout.nodes.length <= 18 || activeConnectedTo || onlyCycles || trimmedQuery) {
-          void fitView({ padding: 0.14, maxZoom: 1.05, minZoom: 0.65, duration: 0 });
-        } else {
-          focusNode(baseLayout.nodes[0].raw.id, 0.72);
-        }
-      } else if (baseLayout.nodes.length <= 18 || activeConnectedTo || onlyCycles || trimmedQuery) {
-        void fitView({ padding: 0.14, maxZoom: 1.08, minZoom: 0.25, duration: 0 });
+        return;
+      }
+      if (activeConnectedTo || onlyCycles || trimmedQuery) {
+        void fitView({ padding: 0.14, maxZoom: 1.05, minZoom: compactViewport ? 0.62 : 0.35, duration: 0 });
+        return;
+      }
+      if (baseLayout.nodes.length <= 16) {
+        void fitView({ padding: 0.14, maxZoom: 1.08, minZoom: compactViewport ? 0.65 : 0.45, duration: 0 });
+        return;
+      }
+      if (initialFocusId) {
+        focusNode(initialFocusId, compactViewport ? 0.72 : 0.78);
       } else {
-        void fitView({ padding: 0.12, maxZoom: 1.0, minZoom: 0.58, duration: 0 });
+        void fitView({ padding: 0.12, maxZoom: 1.0, minZoom: compactViewport ? 0.65 : 0.58, duration: 0 });
       }
     });
     return () => window.cancelAnimationFrame(frame);
-  }, [activeConnectedTo, baseLayout.nodes, compactViewport, fitView, focusNode, fullscreen, onlyCycles, selectedId, trimmedQuery]);
+  }, [activeConnectedTo, baseLayout.nodes, compactViewport, fitView, focusNode, fullscreen, initialFocusId, onlyCycles, selectedId, trimmedQuery]);
 
   const handleNodeClick = useCallback((_: unknown, node: Node<FlowNodeData>) => onSelect(node.id), [onSelect]);
   const handleNodeDoubleClick = useCallback((_: unknown, node: Node<FlowNodeData>) => {

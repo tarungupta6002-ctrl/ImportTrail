@@ -992,7 +992,7 @@ export function CodebaseChat({
             cardRef={previewCardRef}
           />
         )}
-        <div className="chat-composer-dock">
+        <div className={preview ? 'chat-composer-dock chat-composer-dock-static' : 'chat-composer-dock'}>
           <ChatComposer
             value={question}
             onChange={setQuestion}

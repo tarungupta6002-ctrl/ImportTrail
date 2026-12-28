@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { impactReport, report } from '../test/fixture';
-import { computeFlowLayout, styleFlowLayout, toFlow } from './layout';
+import { computeFlowLayout, pickInitialFocusNode, styleFlowLayout, toFlow } from './layout';
 
 describe('API graph mapping', () => {
   it('uses real response nodes and edges, including packages and cycles', () => {
@@ -106,5 +106,40 @@ describe('API graph mapping', () => {
     expect(flow.nodes.map((node) => node.id).sort()).toEqual(['a.ts', 'b.ts']);
     expect(flow.nodes.find((node) => node.id === 'orphan.ts')).toBeUndefined();
     expect(flow.nodes.find((node) => node.id === 'package:react')).toBeUndefined();
+  });
+
+  it('picks the central file hub inside the largest connected component for initial framing', () => {
+    const sparse = {
+      ...report,
+      nodes: [
+        { id: 'orphan-a.ts', label: 'orphan-a.ts', kind: 'file' as const },
+        { id: 'orphan-b.ts', label: 'orphan-b.ts', kind: 'file' as const },
+        { id: 'entry.ts', label: 'entry.ts', kind: 'file' as const },
+        { id: 'core.ts', label: 'core.ts', kind: 'file' as const },
+        { id: 'helper.ts', label: 'helper.ts', kind: 'file' as const },
+        { id: 'package:zod', label: 'zod', kind: 'external' as const },
+      ],
+      edges: [
+        { source: 'entry.ts', target: 'core.ts', occurrences: [] },
+        { source: 'core.ts', target: 'helper.ts', occurrences: [] },
+        { source: 'core.ts', target: 'package:zod', occurrences: [] },
+      ],
+      cycles: [],
+    };
+    const layout = computeFlowLayout(sparse);
+    expect(pickInitialFocusNode(layout)).toBe('core.ts');
+
+    const isolated = computeFlowLayout({
+      ...report,
+      nodes: [
+        { id: 'package:alpha', label: 'alpha', kind: 'external' as const },
+        { id: 'z.ts', label: 'z.ts', kind: 'file' as const },
+        { id: 'a.ts', label: 'a.ts', kind: 'file' as const },
+      ],
+      edges: [],
+      cycles: [],
+    });
+    expect(pickInitialFocusNode(isolated)).toBe('a.ts');
+    expect(pickInitialFocusNode(computeFlowLayout({ ...report, nodes: [], edges: [], cycles: [] }))).toBeNull();
   });
 });
