@@ -123,7 +123,7 @@ a { color: var(--accent); }
 }
 [data-theme='dark'] {
   --bg: #1b1d20; --surface: #24272a; --surface-2: #2d3033; --surface-3: #333b45;
-  --line: #6d7377; --line-subtle: #3d4247; --edge-default: #8f9ba6;
+  --line: #6d7377; --line-subtle: #3d4247; --edge-default: #a3b2bf;
   --text: #f1eee8; --muted: #bbb8b1; --accent: #d9a05d;
   --accent-ink: #1a1c1e; --accent-soft: #493b2c; --graph-grid: #3b4046;
   --warning: #e6b472; --warning-bg: #31281d; --danger: #e99a90; --interactive: #86b2f2; color-scheme: dark;
@@ -800,4 +800,21 @@ code, pre, .preview-path, .react-flow__node, .studio-main .font-mono { font-fami
   .chat-bubble-user { margin-left: 0; }
   .chat-evidence-actions, .chat-citation-actions { width: 100%; justify-content: flex-start; }
   .chat-disclosure-toggle { min-height: 36px; }
+}
+
+/* === Phase 3.4d: Mobile graph filter popover, readability & neighborhood bar === */
+.graph-filters-popover-wrap { position: relative; display: inline-flex; }
+.graph-filters-popover { position: absolute; top: calc(100% + 6px); left: 0; z-index: 40; display: grid; gap: .15rem; min-width: 170px; padding: .45rem .6rem; border: 1.5px solid var(--line); border-radius: 3px; background: var(--surface); box-shadow: 0 6px 18px #00000038; }
+.graph-neighborhood-bar { display: flex; align-items: center; gap: .45rem .7rem; padding: .4rem .85rem; border-bottom: 1px solid var(--line-subtle); background: var(--surface-2); font-size: .74rem; min-width: 0; overflow-x: auto; flex-wrap: nowrap; }
+.graph-neighborhood-title { color: var(--text); white-space: nowrap; flex-shrink: 0; }
+.graph-neighborhood-meta { font: 500 .69rem 'JetBrains Mono', monospace; color: var(--muted); white-space: nowrap; flex-shrink: 0; }
+.graph-neighborhood-jumps { display: inline-flex; align-items: center; gap: .35rem; flex-shrink: 0; }
+.graph-jump-chip { display: inline-flex; align-items: center; padding: .16rem .46rem; border: 1px solid var(--line-subtle); border-radius: 999px; background: var(--surface); color: var(--interactive); font: 600 .68rem 'JetBrains Mono', monospace; white-space: nowrap; cursor: pointer; }
+.graph-jump-chip:hover, .graph-jump-chip:focus-visible { border-color: var(--interactive); background: var(--interactive); color: var(--surface); }
+@media (max-width: 760px) {
+  .graph-node-label { font-size: .84rem; }
+  .graph-toolbar { padding: .55rem .65rem; gap: .35rem .45rem; }
+  .graph-tools { gap: .35rem; }
+  .graph-neighborhood-bar { padding: .35rem .65rem; }
+  .graph-jump-chip { min-height: 30px; padding: .2rem .52rem; }
 }

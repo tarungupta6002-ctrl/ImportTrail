@@ -1,5 +1,5 @@
 /** Pan, zoom, and select real dependency nodes. */
-import { memo, useCallback, useEffect, useMemo, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Background, Handle, MiniMap, Position, ReactFlow, ReactFlowProvider,
   useReactFlow, useViewport,
@@ -142,10 +142,37 @@ function GraphCanvasInner({ report, onSelect, onClearSelection, selectedId, impa
   const [onlyCycles, setOnlyCycles] = useState(false);
   const [connectedOnly, setConnectedOnly] = useState(false);
   const [showMiniMap, setShowMiniMap] = useState(false);
+  const [filtersOpen, setFiltersOpen] = useState(false);
   const [fullscreen, setFullscreen] = useState(false);
+  const filterPopoverRef = useRef<HTMLDivElement | null>(null);
   const trimmedQuery = query.trim();
   const compactViewport = useCompactViewport(760);
   const { fitView, setCenter, getZoom } = useReactFlow();
+
+  const activeFilterCount = Number(!showExternal) + Number(onlyCycles) + Number(connectedOnly) + Number(showMiniMap);
+
+  const neighborhood = useMemo(() => {
+    if (!selectedId) return null;
+    const nodeIds = new Set(report.nodes.map((node) => node.id));
+    if (!nodeIds.has(selectedId)) return null;
+    const callers = new Set<string>();
+    const dependencies = new Set<string>();
+    for (const edge of report.edges) {
+      if (edge.target === selectedId && edge.source !== selectedId && nodeIds.has(edge.source)) {
+        callers.add(edge.source);
+      }
+      if (edge.source === selectedId && edge.target !== selectedId && nodeIds.has(edge.target)) {
+        dependencies.add(edge.target);
+      }
+    }
+    const sortedCallers = [...callers].sort();
+    const sortedDeps = [...dependencies].sort();
+    return {
+      label: selectedId.split('/').pop() || selectedId,
+      callers: sortedCallers,
+      dependencies: sortedDeps,
+    };
+  }, [report.edges, report.nodes, selectedId]);
 
   const activeConnectedTo = connectedOnly && selectedId ? selectedId : null;
   const impactIds = useMemo(
@@ -188,6 +215,28 @@ function GraphCanvasInner({ report, onSelect, onClearSelection, selectedId, impa
   const handleFocusSelected = useCallback(() => {
     if (selectedId) focusNode(selectedId);
   }, [focusNode, selectedId]);
+
+  // Close mobile filters popover on Escape or outside click.
+  useEffect(() => {
+    if (!filtersOpen) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.stopPropagation();
+        setFiltersOpen(false);
+      }
+    };
+    const onPointerDown = (event: MouseEvent) => {
+      if (filterPopoverRef.current && !filterPopoverRef.current.contains(event.target as globalThis.Node)) {
+        setFiltersOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    window.addEventListener('mousedown', onPointerDown);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown, true);
+      window.removeEventListener('mousedown', onPointerDown);
+    };
+  }, [filtersOpen]);
 
   // Escape exits fullscreen cleanly before Studio clears node selection.
   useEffect(() => {
@@ -236,12 +285,38 @@ function GraphCanvasInner({ report, onSelect, onClearSelection, selectedId, impa
         <div className="graph-tools">
           <label className="sr-only" htmlFor="graph-search">Search graph nodes</label>
           <input id="graph-search" className="input" placeholder="Search files or packages" value={query} onChange={(event) => setQuery(event.target.value)} />
-          <label className="filter-toggle"><input type="checkbox" checked={showExternal} onChange={(event) => setShowExternal(event.target.checked)} /> Packages</label>
-          <label className="filter-toggle"><input type="checkbox" checked={onlyCycles} onChange={(event) => setOnlyCycles(event.target.checked)} /> Cycles only</label>
-          <label className="filter-toggle" title={selectedId ? 'Show only the selected node and its direct connections' : 'Select a node first'}>
-            <input type="checkbox" checked={connectedOnly} disabled={!selectedId} onChange={(event) => setConnectedOnly(event.target.checked)} /> Connected only
-          </label>
-          <label className="filter-toggle"><input type="checkbox" checked={showMiniMap} onChange={(event) => setShowMiniMap(event.target.checked)} /> MiniMap</label>
+          {compactViewport ? (
+            <div ref={filterPopoverRef} className="graph-filters-popover-wrap">
+              <button
+                type="button"
+                className="graph-action-btn"
+                aria-expanded={filtersOpen}
+                aria-controls="graph-filters-popover"
+                onClick={() => setFiltersOpen((prev) => !prev)}
+              >
+                <span>{activeFilterCount > 0 ? `Filters (${activeFilterCount})` : 'Filters'} ▾</span>
+              </button>
+              {filtersOpen && (
+                <div id="graph-filters-popover" className="graph-filters-popover" role="group" aria-label="Graph filters">
+                  <label className="filter-toggle"><input type="checkbox" checked={showExternal} onChange={(event) => setShowExternal(event.target.checked)} /> Packages</label>
+                  <label className="filter-toggle"><input type="checkbox" checked={onlyCycles} onChange={(event) => setOnlyCycles(event.target.checked)} /> Cycles only</label>
+                  <label className="filter-toggle" title={selectedId ? 'Show only the selected node and its direct connections' : 'Select a node first'}>
+                    <input type="checkbox" checked={connectedOnly} disabled={!selectedId} onChange={(event) => setConnectedOnly(event.target.checked)} /> Connected only
+                  </label>
+                  <label className="filter-toggle"><input type="checkbox" checked={showMiniMap} onChange={(event) => setShowMiniMap(event.target.checked)} /> MiniMap</label>
+                </div>
+              )}
+            </div>
+          ) : (
+            <>
+              <label className="filter-toggle"><input type="checkbox" checked={showExternal} onChange={(event) => setShowExternal(event.target.checked)} /> Packages</label>
+              <label className="filter-toggle"><input type="checkbox" checked={onlyCycles} onChange={(event) => setOnlyCycles(event.target.checked)} /> Cycles only</label>
+              <label className="filter-toggle" title={selectedId ? 'Show only the selected node and its direct connections' : 'Select a node first'}>
+                <input type="checkbox" checked={connectedOnly} disabled={!selectedId} onChange={(event) => setConnectedOnly(event.target.checked)} /> Connected only
+              </label>
+              <label className="filter-toggle"><input type="checkbox" checked={showMiniMap} onChange={(event) => setShowMiniMap(event.target.checked)} /> MiniMap</label>
+            </>
+          )}
           <GraphZoomControls
             canFocus={Boolean(selectedId)}
             onFocusSelected={handleFocusSelected}
@@ -256,6 +331,40 @@ function GraphCanvasInner({ report, onSelect, onClearSelection, selectedId, impa
           >{impact ? 'Reset impact' : 'Clear selection'}</button>}
         </div>
       </div>
+      {neighborhood && (
+        <div className="graph-neighborhood-bar" aria-label="Selected node connections">
+          <span className="graph-neighborhood-title" title={selectedId ?? undefined}>
+            <strong>{neighborhood.label}</strong>
+          </span>
+          <span className="graph-neighborhood-meta">
+            ← {neighborhood.callers.length} {neighborhood.callers.length === 1 ? 'caller' : 'callers'} · → {neighborhood.dependencies.length} {neighborhood.dependencies.length === 1 ? 'dep' : 'deps'}
+          </span>
+          <div className="graph-neighborhood-jumps">
+            {neighborhood.callers.slice(0, 3).map((callerId) => (
+              <button
+                key={`in:${callerId}`}
+                type="button"
+                className="graph-jump-chip"
+                title={`Jump to caller: ${callerId}`}
+                onClick={() => { onSelect(callerId); focusNode(callerId); }}
+              >
+                ← {callerId.split('/').pop() || callerId}
+              </button>
+            ))}
+            {neighborhood.dependencies.slice(0, 3).map((depId) => (
+              <button
+                key={`out:${depId}`}
+                type="button"
+                className="graph-jump-chip"
+                title={`Jump to dependency: ${depId}`}
+                onClick={() => { onSelect(depId); focusNode(depId); }}
+              >
+                → {depId.split('/').pop() || depId}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
       <div className="graph-stage">
         <ReactFlow
           key={`${trimmedQuery}\0${showExternal}\0${onlyCycles}\0${activeConnectedTo ?? ''}`}
