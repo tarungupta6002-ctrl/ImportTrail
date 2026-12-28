@@ -310,10 +310,10 @@ _COMMENT_LINE_PREFIX = re.compile(r"^\s*(?://|/\*|\*)")
 def _is_test_path(path: str) -> bool:
     low = path.lower()
     return (
-        ".test." in low or ".spec." in low
-        or low.startswith(("test/", "tests/", "__tests__/"))
+        ".test." in low or ".spec." in low or ".test-d." in low
+        or low.startswith(("test/", "tests/", "__tests__/", "test-d/"))
         or "/test/" in low or "/tests/" in low
-        or "/__tests__/" in low
+        or "/__tests__/" in low or "/test-d/" in low
     )
 
 

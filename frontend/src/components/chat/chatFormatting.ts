@@ -106,7 +106,7 @@ export type InlineSegment =
   | { kind: 'code'; value: string }
   | { kind: 'citation'; raw: string; citation: AnswerCitation };
 
-const INLINE_TOKEN_RE = /(`[^`\n]+`|\*\*[^*\n]+\*\*|\[[^\]\n]+:L[0-9]+(?:[-,\s]+L?[0-9]+)*\]|\[E[1-9][0-9]*\])/g;
+const INLINE_TOKEN_RE = /(`[^`\n]+`|\*\*[^*\n]+\*\*|\[(?:\\.|[^\]\\\n])+:L[0-9]+(?:[-,\s]+L?[0-9]+)*\]|\[E[1-9][0-9]*\])/g;
 
 /** Safely tokenize one line of assistant prose into pure React segments (never HTML). */
 export function parseInlineSegments(
@@ -127,7 +127,7 @@ export function parseInlineSegments(
     } else if (token.startsWith('**') && token.endsWith('**')) {
       segments.push({ kind: 'bold', value: token.slice(2, -2) });
     } else if (token.startsWith('[') && token.endsWith(']')) {
-      const inner = token.slice(1, -1).replace(/\\\]/g, ']').replace(/\\\\/g, '\\');
+      const inner = token.slice(1, -1).replace(/\\([\]\\])/g, '$1');
       const found = citationLookup.get(inner);
       if (found) {
         segments.push({ kind: 'citation', raw: token, citation: found });

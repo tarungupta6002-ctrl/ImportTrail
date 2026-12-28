@@ -89,21 +89,64 @@ export default function RootApp() {
     document.documentElement.dataset.theme = theme;
   }, [theme]);
   useEffect(() => {
-    if (page !== 'studio' || !studioReady || typeof IntersectionObserver === 'undefined') return;
+    if (page !== 'studio' || !studioReady) return;
     const ids = ['studio-graph', 'studio-impact', 'studio-ml', 'studio-chat', 'studio-diagnostics'];
-    const elements = ids.map((id) => document.getElementById(id)).filter((el): el is HTMLElement => Boolean(el));
-    if (elements.length === 0) return;
-    const observer = new IntersectionObserver(
-      (entries) => {
-        const visible = entries
-          .filter((entry) => entry.isIntersecting)
-          .sort((a, b) => a.boundingClientRect.top - b.boundingClientRect.top);
-        if (visible[0]?.target.id) setActiveSection(visible[0].target.id);
-      },
-      { rootMargin: '-12% 0px -65% 0px', threshold: [0, 0.2] },
-    );
-    elements.forEach((el) => observer.observe(el));
-    return () => observer.disconnect();
+    let raf = 0;
+
+    const syncActiveSection = () => {
+      raf = 0;
+      const elements = ids
+        .map((id) => document.getElementById(id))
+        .filter((el): el is HTMLElement => Boolean(el));
+      if (elements.length === 0) return;
+
+      const vh = window.innerHeight || 900;
+      const anchorY = vh * 0.28;
+      // 1. Prefer the section crossing the 28% reading line.
+      const crossing = elements.find((el) => {
+        const rect = el.getBoundingClientRect();
+        return rect.top <= anchorY && rect.bottom > anchorY;
+      });
+      // 2. Near bottom of document, prefer the visible section occupying the most viewport height
+      //    so AI chat stays highlighted even when collapsed Diagnostics sits below it.
+      const nearBottom = window.scrollY + vh >= document.documentElement.scrollHeight - 24;
+      if (nearBottom) {
+        let bestId = elements[elements.length - 1].id;
+        let bestHeight = -1;
+        for (const el of elements) {
+          const rect = el.getBoundingClientRect();
+          const visH = Math.max(0, Math.min(rect.bottom, vh) - Math.max(rect.top, 0));
+          if (visH > bestHeight) {
+            bestHeight = visH;
+            bestId = el.id;
+          }
+        }
+        setActiveSection(bestId);
+        return;
+      }
+      if (crossing) {
+        setActiveSection(crossing.id);
+        return;
+      }
+      // 3. Fallback: nearest section whose top is above or closest to the anchor line.
+      let fallback = elements[0];
+      for (const el of elements) {
+        if (el.getBoundingClientRect().top <= anchorY) fallback = el;
+      }
+      setActiveSection(fallback.id);
+    };
+
+    const onScroll = () => {
+      if (!raf) raf = window.requestAnimationFrame(syncActiveSection);
+    };
+    syncActiveSection();
+    window.addEventListener('scroll', onScroll, { passive: true });
+    window.addEventListener('resize', onScroll, { passive: true });
+    return () => {
+      if (raf) window.cancelAnimationFrame(raf);
+      window.removeEventListener('scroll', onScroll);
+      window.removeEventListener('resize', onScroll);
+    };
   }, [page, studioReady, studioSession]);
 
   function navigate(next: Page) {

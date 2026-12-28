@@ -6,7 +6,7 @@ import { ChatComposer } from './ChatComposer';
 import { ChatMessageThread } from './ChatMessageThread';
 import { ChatSettingsDrawer } from './ChatSettingsDrawer';
 import { LiveProgressBar } from './LiveProgressBar';
-import { STARTER_QUESTIONS } from './chatFormatting';
+import { buildCitationLookup, parseInlineSegments, STARTER_QUESTIONS } from './chatFormatting';
 
 describe('ChatComposer', () => {
   it('submits on Enter, inserts newline on Shift+Enter, and fills starter pills', async () => {
@@ -276,5 +276,64 @@ describe('LiveProgressBar', () => {
     expect(screen.getByText(/280 chars buffered/i)).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Cancel' }));
     expect(onCancel).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('dynamic-path citation parsing (P0)', () => {
+  it('parses escaped brackets, catch-all routes, route groups, and literal backslashes into clickable pills', () => {
+    const citations = [
+      {
+        id: 'E1',
+        path: 'src/app/api/orders/[id]/route.ts',
+        start_line: 10,
+        end_line: 25,
+        chunk_id: 'c1',
+        reason: 'hybrid_seed',
+        graph_evidence: [],
+      },
+      {
+        id: 'E2',
+        path: 'src/app/(auth)/[...slug]/page.tsx',
+        start_line: 1,
+        end_line: 30,
+        excerpt_ranges: [[1, 5], [20, 30]] as [number, number][],
+        chunk_id: 'c2',
+        reason: 'hybrid_seed',
+        graph_evidence: [],
+      },
+      {
+        id: 'E3',
+        path: 'src/app/[[...catchall]]/route.ts',
+        start_line: 4,
+        end_line: 9,
+        chunk_id: 'c3',
+        reason: 'hybrid_seed',
+        graph_evidence: [],
+      },
+    ];
+    const lookup = buildCitationLookup(citations);
+    const line = (
+      'Handled by [src/app/api/orders/[id\\]/route.ts:L10-L25], ' +
+      '[src/app/(auth)/[...slug\\]/page.tsx:L1-L5, L20-L30], and ' +
+      '[src/app/[[...catchall\\]\\]/route.ts:L4-L9].'
+    );
+    const parsed = parseInlineSegments(line, lookup).filter((seg) => seg.kind === 'citation');
+    expect(parsed).toHaveLength(3);
+    expect(parsed.map((seg) => seg.kind === 'citation' ? seg.citation.id : '')).toEqual(['E1', 'E2', 'E3']);
+
+    // Double backslash before ] unescapes to literal \] instead of corrupting the path.
+    const special = {
+      id: 'E4',
+      path: 'src/weird\\]file.ts',
+      start_line: 1,
+      end_line: 2,
+      chunk_id: 'c4',
+      reason: 'hybrid_seed',
+      graph_evidence: [],
+    };
+    const spLookup = buildCitationLookup([special]);
+    const spParsed = parseInlineSegments('See [src/weird\\\\\\]file.ts:L1-L2].', spLookup);
+    const cit = spParsed.find((seg) => seg.kind === 'citation');
+    expect(cit && cit.kind === 'citation' ? cit.citation.id : null).toBe('E4');
   });
 });
