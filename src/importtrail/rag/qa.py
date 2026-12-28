@@ -8,7 +8,7 @@ quality and factual answer correctness strictly separate.
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from hashlib import sha256
 import json
 import math
@@ -114,6 +114,13 @@ _WS_RE = re.compile(r"\s")
 # ``ceil(estimate * 1.20) <= max_input_tokens`` preserves headroom. This remains a
 # conservative estimate, NOT a guaranteed provider tokenizer count.
 _TOKEN_BUDGET_SAFETY_FACTOR = 1.20
+# Joint evidence packing: share weight is 1 / rank ** decay, and an item is dropped rather
+# than reduced below an excerpt too small to show an implementation.
+_PACK_RANK_DECAY = 1.0
+_PACK_MIN_EXCERPT_CHARS = 600
+# Lines that retrieval matched outrank lines elsewhere in the same declaration that
+# merely repeat a query word.
+_FOCUS_LINE_SCORE = 3.0
 _TOKEN_LIMIT_MODE: Literal["estimated_conservative"] = "estimated_conservative"
 
 
@@ -271,6 +278,7 @@ def _pack_chunk_excerpts(
     chunk: Any,
     qterms: set[str],
     budget_chars: int,
+    focus: Iterable[tuple[int, int]] = (),
 ) -> tuple[str, tuple[tuple[int, int], ...]] | None:
     """Pack a chunk inside budget_chars, preserving head, query-relevant code, and tail.
 
@@ -293,6 +301,9 @@ def _pack_chunk_excerpts(
     n = len(lines)
     wants_docs = bool(qterms & _DOC_QUERY_TERMS)
     line_scores = [_line_relevance_score(line, qterms, wants_docs) for line in lines]
+    for first, last in focus:
+        for i in range(max(0, first - start_line), min(n, last - start_line + 1)):
+            line_scores[i] += _FOCUS_LINE_SCORE
 
     # Seed windows (0-indexed inclusive line ranges): head, best middle code line, tail.
     head_end = min(n - 1, 5)
@@ -561,21 +572,73 @@ def _validated_answer(
     return rendered, ordered
 
 
-def _dedupe_overlapping(
-    candidates: tuple[tuple[Any, str, tuple[GraphStep, ...], tuple[str, ...], tuple[dict[str, Any], ...], tuple[dict[str, Any], ...]], ...]
-) -> list[tuple[Any, str, tuple[GraphStep, ...], tuple[str, ...], tuple[dict[str, Any], ...], tuple[dict[str, Any], ...]]]:
-    """Keep focused, non-overlapping spans per file while preserving rank order."""
-    kept: list[tuple[Any, str, tuple[GraphStep, ...], tuple[str, ...], tuple[dict[str, Any], ...], tuple[dict[str, Any], ...]]] = []
+_Candidate = tuple[
+    Any, str, tuple[GraphStep, ...], tuple[str, ...], tuple[dict[str, Any], ...], tuple[dict[str, Any], ...]
+]
+_LineRanges = list[tuple[int, int]]
+
+
+def _symbol_key(chunk: Any) -> str:
+    """Identify the declaration a (possibly windowed) chunk was cut from."""
+    return str(chunk.id).split("#p", 1)[0]
+
+
+def _whole_symbol(chunk: Any, chunks: Iterable[Any]) -> Any:
+    """Rejoin the overlapping index windows of one oversized declaration.
+
+    Windows exist so long functions stay searchable; evidence should describe the whole
+    function. The original chunk is returned when any line cannot be recovered exactly.
+    """
+    lines: dict[int, str] = {}
+    for part in chunks:
+        text = part.text.splitlines()
+        if len(text) != part.end_line - part.start_line + 1:
+            return chunk
+        for number, line in enumerate(text, part.start_line):
+            lines.setdefault(number, line)
+    if not lines or len(lines) != max(lines) - min(lines) + 1:
+        return chunk
+    return replace(chunk, start_line=min(lines), end_line=max(lines),
+                   text="\n".join(lines[number] for number in sorted(lines)))
+
+
+def _is_duplicate_code(left: Any, right: Any) -> bool:
+    """Detect vendored, built, or documentation copies of the same declaration."""
+    if left.name != right.name or left.kind != right.kind or left.path == right.path:
+        return False
+    first, second = (
+        {line.strip() for line in chunk.text.splitlines() if line.strip()} for chunk in (left, right))
+    return len(first & second) >= 0.9 * max(len(first), len(second), 1)
+
+
+def _distinct_symbols(
+    candidates: Iterable[_Candidate], windows: dict[str, list[Any]],
+) -> tuple[list[_Candidate], dict[str, _LineRanges]]:
+    """Reduce ranked chunks to distinct declarations, preserving rank order.
+
+    Also returns, per kept chunk ID, the line ranges that retrieval actually matched
+    inside it, so packing can prioritize them when the declaration must be excerpted.
+    """
+    kept: list[_Candidate] = []
+    focus: dict[str, _LineRanges] = {}
     for item in candidates:
-        chunk = item[0]
-        overlaps = any(
-            existing[0].path == chunk.path
-            and not (chunk.end_line < existing[0].start_line or chunk.start_line > existing[0].end_line)
-            for existing in kept
-        )
-        if not overlaps:
-            kept.append(item)
-    return kept
+        found = item[0]
+        whole = _whole_symbol(found, windows.get(_symbol_key(found), (found,)))
+        container = next((
+            existing[0] for existing in kept
+            if existing[0].path == whole.path
+            and existing[0].start_line <= whole.end_line and whole.start_line <= existing[0].end_line
+        ), None)
+        if container is not None:
+            if container.start_line <= found.start_line and found.end_line <= container.end_line:
+                focus.setdefault(container.id, []).append((found.start_line, found.end_line))
+            continue
+        if any(_is_duplicate_code(existing[0], whole) for existing in kept):
+            continue
+        kept.append((whole, *item[1:]))
+        if whole is not found:
+            focus.setdefault(whole.id, []).append((found.start_line, found.end_line))
+    return kept, focus
 
 
 @dataclass(frozen=True, slots=True)
@@ -746,6 +809,72 @@ class _EvidenceBundle:
     message: str | None = None
 
 
+def _fair_shares(needs: list[int], weights: list[float], total: int) -> list[int]:
+    """Weighted max-min allocation: no need is exceeded and freed budget is redistributed."""
+    shares = [0] * len(needs)
+    active = [idx for idx, need in enumerate(needs) if need > 0]
+    left = float(total)
+    while active:
+        unit = left / sum(weights[idx] for idx in active)
+        satisfied = [idx for idx in active if needs[idx] <= weights[idx] * unit]
+        if not satisfied:
+            for idx in active:
+                shares[idx] = int(weights[idx] * unit)
+            break
+        for idx in satisfied:
+            shares[idx] = needs[idx]
+            left -= needs[idx]
+        active = [idx for idx in active if idx not in satisfied]
+    return shares
+
+
+def _pack_candidates(
+    candidates: list[_Candidate],
+    focus: dict[str, _LineRanges],
+    qterms: set[str],
+    max_context_chars: int,
+    max_input_tokens: int | None,
+    build_item: Callable[..., dict[str, Any]],
+    total_tokens: Callable[[list[dict[str, Any]]], int],
+) -> list[tuple[dict[str, Any], tuple[Any, ...]]]:
+    """Fit ranked candidates into the budget jointly instead of first-come, first-served.
+
+    Every candidate receives a rank-weighted share, so one long function cannot evict the
+    remaining implementations. Only when shares become too small to be useful is the
+    lowest-ranked candidate dropped and its budget returned to the others.
+    """
+    def fits(items: list[dict[str, Any]]) -> bool:
+        return max_input_tokens is None or _budgeted_tokens(total_tokens(items)) <= max_input_tokens
+
+    def render(shares: list[int]) -> list[tuple[dict[str, Any], tuple[Any, ...]]]:
+        rendered = []
+        for candidate, share in zip(candidates, shares):
+            chunk, *context = candidate
+            excerpt = _pack_chunk_excerpts(chunk, qterms, share, focus.get(chunk.id, ()))
+            if excerpt is not None:
+                code = _clean_for_llm(excerpt[0], multiline=True)
+                item = build_item(f"E{len(rendered) + 1}", chunk, *context, code, excerpt[1])
+                rendered.append((item, candidate))
+        return rendered
+
+    for count in range(len(candidates), 0, -1):
+        needs = [len(candidate[0].text) for candidate in candidates[:count]]
+        weights = [rank ** -_PACK_RANK_DECAY for rank in range(1, count + 1)]
+        budget = min(max_context_chars, sum(needs))
+        # Small declarations are complete below the usual excerpt floor.
+        floor = min(180, budget)
+        while budget >= floor:
+            shares = _fair_shares(needs, weights, budget)
+            if count > 1 and any(share < min(need, _PACK_MIN_EXCERPT_CHARS)
+                                 for share, need in zip(shares, needs)):
+                break
+            packed = render(shares)
+            if packed and fits([item for item, _ in packed]):
+                return packed
+            budget = int(budget * 0.95)
+    return []
+
+
 def _build_evidence_bundle(
     index: SQLiteIndex,
     question: str,
@@ -791,6 +920,20 @@ def _build_evidence_bundle(
         else:
             hints_accepted = len(valid_hint_ids)
 
+        focus: dict[str, _LineRanges] = {}
+
+        def distinct(raw: tuple[_Candidate, ...]) -> list[_Candidate]:
+            wanted = {_symbol_key(item[0]) for item in raw if "#p" in item[0].id}
+            windows: dict[str, list[Any]] = {}
+            if wanted:
+                with index.snapshot():
+                    for chunk in index.list_chunks():
+                        if _symbol_key(chunk) in wanted:
+                            windows.setdefault(_symbol_key(chunk), []).append(chunk)
+            symbols, matched = _distinct_symbols(raw, windows)
+            focus.update(matched)
+            return symbols
+
         effective_retrieval: RetrievalKind = retrieval
         if retrieval == "lexical":
             result = retrieve(index, effective_query, mode="lexical", provider=None,
@@ -798,7 +941,7 @@ def _build_evidence_bundle(
                               require_coverage=True)
             raw_candidates = tuple((hit.chunk, "lexical_match", (), (hit.chunk.path,), (), ())
                                    for hit in result.hits)
-            candidates = _order_multifile_candidates(_dedupe_overlapping(raw_candidates)[:limit])
+            candidates = _order_multifile_candidates(distinct(raw_candidates)[:limit])
         elif retrieval in ("lexical_graph", "browser_hybrid_graph"):
             # Never disable backend concept coverage safeguards based on client-supplied hints.
             graph_query = _retrieval_query_for_graph(effective_query)
@@ -823,7 +966,7 @@ def _build_evidence_bundle(
                  hit.symbol_docs, hit.call_edges)
                 for hit in result.hits
             )
-            candidates = _order_multifile_candidates(_dedupe_overlapping(raw_candidates)[:limit])
+            candidates = _order_multifile_candidates(distinct(raw_candidates)[:limit])
         elif retrieval == "graph":
             assert embedding_provider is not None
             result = retrieve_graph(index, effective_query, embedding_provider,
@@ -836,13 +979,13 @@ def _build_evidence_bundle(
                  hit.symbol_docs, hit.call_edges)
                 for hit in result.hits
             )
-            candidates = _order_multifile_candidates(_dedupe_overlapping(raw_candidates)[:limit])
+            candidates = _order_multifile_candidates(distinct(raw_candidates)[:limit])
         else:
             assert embedding_provider is not None
             result = retrieve(index, effective_query, provider=embedding_provider, limit=limit)
             raw_candidates = tuple((hit.chunk, "hybrid_seed", (), (hit.chunk.path,), (), ())
                                    for hit in result.hits)
-            candidates = _order_multifile_candidates(_dedupe_overlapping(raw_candidates)[:limit])
+            candidates = _order_multifile_candidates(distinct(raw_candidates)[:limit])
     except (RuntimeError, OSError, ValueError):
         return _EvidenceBundle(
             "retrieval_error", retrieval, out_dir, effective_query, None, [], {}, None, (),
@@ -870,9 +1013,7 @@ def _build_evidence_bundle(
         hints_accepted = max(0, hints_accepted - hints_stale)
         hints_rejected += hints_stale
 
-    evidence: list[dict[str, Any]] = []
     citations: dict[str, AnswerCitation] = {}
-    remaining = max_context_chars
     safe_question = _clean_for_llm(question)
     base_tokens = (
         _estimate_tokens(_SYSTEM)
@@ -939,68 +1080,15 @@ def _build_evidence_bundle(
         wrapper_rest = [item for item in rest if getattr(item[0], "kind", None) not in ("function", "method", "class")]
         candidates = [primary, *core_rest, *wrapper_rest]
 
-    for slot_idx, (chunk, reason, steps, path, sym_docs, call_edges) in enumerate(candidates):
-        if remaining < 180:
-            break
-        has_more_core = any(
-            getattr(later[0], "kind", None) in ("function", "method", "class")
-            for later in candidates[slot_idx + 1:]
+    packed = _pack_candidates(
+        candidates, focus, qterms, max_context_chars, max_input_tokens, _build_item, _calc_total_tokens)
+    evidence = [item for item, _ in packed]
+    for item, (chunk, reason, steps, *_rest) in packed:
+        citations[item["id"]] = AnswerCitation(
+            item["id"], chunk.path, item["start_line"], item["end_line"], chunk.id, reason, steps,
+            symbol_name=chunk.name, symbol_kind=chunk.kind,
+            excerpt_ranges=tuple((start, end) for start, end in item["excerpt_ranges"]),
         )
-        is_wrapper = getattr(chunk, "kind", None) not in ("function", "method", "class")
-        if slot_idx == 0 and len(candidates) >= 2:
-            per_chunk_budget = min(remaining, max(600, int(max_context_chars * 0.50)))
-        elif is_wrapper and has_more_core:
-            per_chunk_budget = min(remaining, max(500, int(max_context_chars * 0.25)))
-        elif has_more_core:
-            per_chunk_budget = min(remaining, max(600, int(max_context_chars * 0.40)))
-        else:
-            per_chunk_budget = remaining
-        if max_input_tokens is not None:
-            used_budgeted = _budgeted_tokens(_calc_total_tokens(evidence))
-            headroom_tokens = max_input_tokens - used_budgeted
-            if headroom_tokens <= 40:
-                break
-            per_chunk_budget = min(per_chunk_budget, max(180, int(headroom_tokens * 2.0)))
-
-        identifier = f"E{len(evidence) + 1}"
-        accepted_pair: tuple[dict[str, Any], tuple[tuple[int, int], ...], str] | None = None
-        budget_try = per_chunk_budget
-        for _attempt in range(5):
-            if budget_try < 180:
-                break
-            packed = _pack_chunk_excerpts(chunk, qterms, budget_try)
-            if packed is None:
-                break
-            raw_excerpt, exact_ranges = packed
-            safe_code = _clean_for_llm(raw_excerpt, multiline=True)
-            item_payload = _build_item(
-                identifier, chunk, reason, steps, path, sym_docs, call_edges, safe_code, exact_ranges
-            )
-            if max_input_tokens is None:
-                accepted_pair = (item_payload, exact_ranges, safe_code)
-                break
-            cand_raw = _calc_total_tokens([*evidence, item_payload])
-            cand_budgeted = _budgeted_tokens(cand_raw)
-            if cand_budgeted <= max_input_tokens:
-                accepted_pair = (item_payload, exact_ranges, safe_code)
-                break
-            overflow = cand_budgeted - max_input_tokens
-            next_budget = min(int(budget_try * 0.72), max(180, len(safe_code) - int(overflow * 2.2) - 64))
-            if next_budget >= budget_try:
-                next_budget = budget_try - max(64, int(overflow * 2.2))
-            budget_try = next_budget
-
-        if accepted_pair is None:
-            continue
-        item_payload, exact_ranges, safe_code = accepted_pair
-        first_line = exact_ranges[0][0]
-        last_line = exact_ranges[-1][1]
-        citations[identifier] = AnswerCitation(
-            identifier, chunk.path, first_line, last_line, chunk.id, reason, steps,
-            symbol_name=chunk.name, symbol_kind=chunk.kind, excerpt_ranges=exact_ranges,
-        )
-        evidence.append(item_payload)
-        remaining -= len(safe_code)
 
     if not evidence:
         return _EvidenceBundle(

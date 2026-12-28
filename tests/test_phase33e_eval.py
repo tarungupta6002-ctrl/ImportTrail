@@ -74,8 +74,11 @@ def test_offline_evaluation_reproducible_metrics_and_validator_guards(
     assert report["repo_count"] == 8
     assert report["case_count"] == 64
     m = report["metrics"]
-    assert m["retrieval_recall_at_6"] >= 0.85, m
-    assert m["evidence_coverage"] >= 0.85, m
+    assert m["retrieval_recall_at_6"] >= 0.90, m
+    assert m["evidence_coverage"] >= 0.95, m
+    # Abstaining on answerable questions is a regression too, not a safe default.
+    assert m["abstention_recall"] == 1.0, m
+    assert m["abstention_precision"] >= 0.85, m
     assert m["citation_validity"] == 1.0, m
     assert m["preview_parity_rate"] == 1.0, m
     # All bad_citation / malformed_json / uncited_claim cases MUST be rejected.

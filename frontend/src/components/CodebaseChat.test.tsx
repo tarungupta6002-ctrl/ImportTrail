@@ -489,7 +489,7 @@ it('shows stale index and provider failure without inventing an answer', async (
   const user = userEvent.setup();
   render(<CodebaseChat root={ROOT} sourceFiles={['a.ts']} onSelectFile={vi.fn()} />);
   expect(await screen.findByText(/Model or parser changed/)).toBeInTheDocument();
-  await user.type(screen.getByLabelText('Chat model'), 'local');
+  await user.type(await screen.findByLabelText('Chat model'), 'local');
   await user.type(screen.getByLabelText('Codebase question'), 'main');
   await user.click(screen.getByRole('button', { name: 'Ask' }));
   expect(await screen.findByText('LLM service is unavailable')).toBeInTheDocument();
