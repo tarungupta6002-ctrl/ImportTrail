@@ -3,12 +3,18 @@
 from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
 from importlib.metadata import PackageNotFoundError, version as package_version
+import asyncio
+import json
 import os
 from pathlib import Path
+import queue
 import secrets
+import threading
+import time
 
 from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 from starlette.types import Scope
@@ -469,6 +475,181 @@ async def lexical_chat(request: LexicalChatRequest, http_request: Request) -> di
         raise
     except (OSError, ValueError, RuntimeError, PermissionError) as error:
         raise _rag_error(error) from error
+
+
+@app.post("/api/lexical/chat/stream")
+async def lexical_chat_stream(request: LexicalChatRequest, http_request: Request) -> StreamingResponse:
+    """Stream metadata-only progress via SSE and emit one atomically validated AnswerReport.
+
+    Never streams unvalidated answer prose or fake citations. Existing POST /api/lexical/chat
+    remains unchanged for backward compatibility.
+    """
+    hosted = _hosted()
+    limits = chat_limits(hosted=hosted)
+    if len(request.question) > limits.max_question_chars:
+        raise HTTPException(
+            status_code=422,
+            detail=f"Question must be at most {limits.max_question_chars} characters.",
+        )
+    if len(request.history) > limits.max_history_turns:
+        raise HTTPException(
+            status_code=422,
+            detail=f"Conversation history supports at most {limits.max_history_turns} turns.",
+        )
+    try:
+        # Synchronously validate session ownership, allowlist, index readiness, and consent flag
+        # so auth/consent/missing-index failures return real HTTP 403/404/409 codes before SSE opens.
+        with _hold_root(request.path, http_request) as root:
+            if hosted:
+                validate_hosted_chat_choice(request.provider, request.model)
+            status = lexical_index_status(root)
+            if not status["indexed"]:
+                raise HTTPException(
+                    status_code=409,
+                    detail="Keyword index missing or empty; index this repository first.",
+                )
+            llm = chat_provider(
+                request.provider,
+                request.model,
+                timeout=limits.timeout_seconds,
+                max_output_tokens=limits.max_output_tokens,
+            )
+            if llm.is_remote and not request.consent_remote_source:
+                raise HTTPException(
+                    status_code=403,
+                    detail="Explicit source-sharing consent is required.",
+                )
+    except HTTPException:
+        raise
+    except (OSError, ValueError, RuntimeError, PermissionError) as error:
+        raise _rag_error(error) from error
+
+    session_key = _session(http_request)[:16]
+    ip_key = client_ip_key(
+        http_request.client.host if http_request.client else None,
+        http_request.headers.get("x-forwarded-for"),
+    )
+    history = tuple(ConversationTurn(turn.role, turn.content) for turn in request.history)
+    repo_scope = request.path if request.path.startswith("gh:") else str(root)
+    started = time.monotonic()
+    events: queue.Queue[tuple[str, dict[str, object]] | None] = queue.Queue(maxsize=64)
+    cancel_event = threading.Event()
+    last_progress_at = [0.0]
+
+    def _enqueue(event_name: str, payload: dict[str, object]) -> None:
+        if cancel_event.is_set():
+            return
+        try:
+            events.put_nowait((event_name, payload))
+        except queue.Full:
+            # Drop only intermediate progress frames so terminal complete/error never blocks.
+            if event_name == "progress":
+                return
+            try:
+                events.get_nowait()
+            except queue.Empty:
+                pass
+            try:
+                events.put_nowait((event_name, payload))
+            except queue.Full:
+                pass
+
+    def _on_stage(stage: str, meta: dict[str, object]) -> None:
+        _enqueue("stage", {
+            "stage": stage,
+            "elapsed_ms": round((time.monotonic() - started) * 1000, 1),
+            **meta,
+        })
+
+    def _on_progress(chars_received: int) -> None:
+        now = time.monotonic()
+        if last_progress_at[0] > 0 and (now - last_progress_at[0]) < 0.2:
+            return
+        last_progress_at[0] = now
+        _enqueue("progress", {
+            "chars_received": int(chars_received),
+            "elapsed_ms": round((now - started) * 1000, 1),
+        })
+
+    def _worker() -> None:
+        try:
+            with _hold_root(request.path, http_request) as live_root:
+                with _chat_guard.concurrency_slot(limits.max_concurrent):
+                    def _consume_quota() -> None:
+                        if hosted:
+                            _chat_guard.check_and_consume(
+                                session_key=session_key, ip_key=ip_key, limits=limits
+                            )
+
+                    report = answer_codebase_lexical(
+                        live_root,
+                        request.question,
+                        llm,
+                        retrieval="lexical_graph" if request.graph else "lexical",
+                        direction=request.direction,
+                        hint_chunk_ids=tuple(request.hint_chunk_ids),
+                        history=history,
+                        consent_remote_source=request.consent_remote_source,
+                        limit=request.limit,
+                        max_context_chars=limits.max_context_chars,
+                        max_output_chars=limits.max_output_chars,
+                        before_generate=_consume_quota,
+                        repo_scope=repo_scope,
+                        expected_snapshot_id=request.expected_snapshot_id,
+                        expected_evidence_digest=request.expected_evidence_digest,
+                        expected_consent_digest=request.expected_consent_digest,
+                        require_preview_consent=bool(hosted and llm.is_remote),
+                        on_stage=_on_stage,
+                        on_progress=_on_progress,
+                        is_cancelled=cancel_event.is_set,
+                        use_streaming=True,
+                    )
+                    if not cancel_event.is_set():
+                        _enqueue("complete", report.to_dict())
+        except ConsentMismatchError as error:
+            _enqueue("error", {"status": 409, "error_code": "consent_mismatch", "message": str(error)})
+        except ChatQuotaError as error:
+            _enqueue("error", {"status": error.status_code, "error_code": "quota_exceeded", "message": str(error)})
+        except HTTPException as error:
+            _enqueue("error", {"status": error.status_code, "error_code": "request_error", "message": str(error.detail)})
+        except (OSError, ValueError, RuntimeError, PermissionError) as error:
+            _enqueue("error", {"status": 500, "error_code": "provider_error", "message": str(error)})
+        finally:
+            try:
+                events.put_nowait(None)
+            except queue.Full:
+                pass
+
+    thread = threading.Thread(target=_worker, name="it-chat-stream", daemon=True)
+    thread.start()
+
+    async def _sse_generator():
+        try:
+            while True:
+                if await http_request.is_disconnected():
+                    cancel_event.set()
+                    return
+                try:
+                    item = events.get_nowait()
+                except queue.Empty:
+                    await asyncio.sleep(0.05)
+                    continue
+                if item is None:
+                    return
+                event_name, payload = item
+                yield f"event: {event_name}\ndata: {json.dumps(payload, ensure_ascii=False)}\n\n"
+        finally:
+            cancel_event.set()
+
+    return StreamingResponse(
+        _sse_generator(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-store",
+            "X-Accel-Buffering": "no",
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
 
 
 @app.post("/api/rag/status")

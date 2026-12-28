@@ -1007,7 +1007,11 @@ def ask_codebase(
         expected_snapshot_id: str | None = None,
         expected_evidence_digest: str | None = None,
         expected_consent_digest: str | None = None,
-        require_preview_consent: bool = False) -> AnswerReport:
+        require_preview_consent: bool = False,
+        on_stage: Callable[[str, dict[str, Any]], None] | None = None,
+        on_progress: Callable[[int], None] | None = None,
+        is_cancelled: Callable[[], bool] | None = None,
+        use_streaming: bool = False) -> AnswerReport:
     """Retrieve local or GraphRAG evidence and request a cited answer from an explicit LLM.
 
     Remote providers receive source only when ``consent_remote_source=True``.
@@ -1027,7 +1031,12 @@ def ask_codebase(
                                 for turn in history):
         raise ValueError("Conversation history is invalid or too long")
 
+    def _emit_stage(stage: str, **meta: Any) -> None:
+        if on_stage is not None:
+            on_stage(stage, meta)
+
     scope = repo_scope or index.metadata.repository_root
+    _emit_stage("retrieving_graph" if retrieval in ("graph", "lexical_graph", "browser_hybrid_graph") else "retrieving_lexical")
     bundle = _build_evidence_bundle(
         index, question, embedding_provider,
         retrieval=retrieval, history=history, limit=limit,
@@ -1036,6 +1045,12 @@ def ask_codebase(
         context_limit=context_limit, file_limit=file_limit,
         hint_chunk_ids=hint_chunk_ids, repo_scope=scope,
     )
+    if bundle.status == "ready":
+        _emit_stage(
+            "packing_evidence",
+            evidence_count=len(bundle.evidence),
+            input_tokens_estimate=bundle.input_tokens_estimate,
+        )
 
     def report(
         status: AnswerStatus,
@@ -1123,10 +1138,29 @@ def ask_codebase(
     if llm_provider.is_remote and not consent_remote_source:
         raise PermissionError("Explicit consent is required before sending repository source to a remote LLM")
 
+    _emit_stage("validating_consent", evidence_count=len(bundle.evidence))
+    if is_cancelled is not None and is_cancelled():
+        return report("provider_error", "", evidence_count=len(bundle.evidence),
+                      stale_files=bundle.stale_files, message="Request cancelled before dispatch",
+                      evidence_digest=bundle.evidence_digest, error_code="cancelled",
+                      input_tokens_estimate=bundle.input_tokens_estimate)
+
     if before_generate is not None:
         before_generate()
+    _emit_stage("calling_provider", evidence_count=len(bundle.evidence),
+                input_tokens_estimate=bundle.input_tokens_estimate)
     try:
-        raw = llm_provider.generate(messages)
+        stream_fn = getattr(llm_provider, "stream_generate", None) if use_streaming else None
+        if callable(stream_fn):
+            stream_cap = max(4096, (max_output_chars or 8000) * 2)
+            raw = stream_fn(
+                messages,
+                on_progress=on_progress,
+                is_cancelled=is_cancelled,
+                max_chars=stream_cap,
+            )
+        else:
+            raw = llm_provider.generate(messages)
     except LLMProviderError as error:
         return report("provider_error", "", evidence_count=len(bundle.evidence),
                       stale_files=bundle.stale_files, message=str(error),
@@ -1138,6 +1172,13 @@ def ask_codebase(
                       evidence_digest=bundle.evidence_digest, error_code="provider_error",
                       input_tokens_estimate=bundle.input_tokens_estimate)
 
+    if is_cancelled is not None and is_cancelled():
+        return report("provider_error", "", evidence_count=len(bundle.evidence),
+                      stale_files=bundle.stale_files, message="Request cancelled",
+                      evidence_digest=bundle.evidence_digest, error_code="cancelled",
+                      input_tokens_estimate=bundle.input_tokens_estimate)
+
+    _emit_stage("validating_citations")
     verdict, rendered, used = _parse_and_validate_answer(raw, bundle.citations)
     if verdict == "model_abstained":
         return report("insufficient_evidence", rendered, evidence_count=len(bundle.evidence),

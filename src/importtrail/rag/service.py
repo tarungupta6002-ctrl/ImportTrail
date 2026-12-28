@@ -300,7 +300,11 @@ def answer_codebase_lexical(root: Path | str, question: str, llm: LLMProvider, *
                             expected_consent_digest: str | None = None,
                             require_preview_consent: bool = False,
                             exclude: Iterable[str] = (),
-                            database_path: Path | str | None = None) -> AnswerReport:
+                            database_path: Path | str | None = None,
+                            on_stage: Callable[[str, dict[str, object]], None] | None = None,
+                            on_progress: Callable[[int], None] | None = None,
+                            is_cancelled: Callable[[], bool] | None = None,
+                            use_streaming: bool = False) -> AnswerReport:
     """Ask over lexical FTS5/BM25 or GraphRAG evidence without any embedding model."""
     if max_hops < 1 or max_hops > 4:
         raise ValueError("max_hops must be between 1 and 4")
@@ -328,6 +332,10 @@ def answer_codebase_lexical(root: Path | str, question: str, llm: LLMProvider, *
             expected_evidence_digest=expected_evidence_digest,
             expected_consent_digest=expected_consent_digest,
             require_preview_consent=require_preview_consent,
+            on_stage=on_stage,
+            on_progress=on_progress,
+            is_cancelled=is_cancelled,
+            use_streaming=use_streaming,
         )
 
 

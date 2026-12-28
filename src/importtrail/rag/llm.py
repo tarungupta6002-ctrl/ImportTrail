@@ -1,5 +1,6 @@
 """Small, explicit chat-provider adapters with no network work at import time."""
 
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from importlib.metadata import PackageNotFoundError, version as package_version
 import json
@@ -221,12 +222,132 @@ class UrllibTransport:
             )
         return result
 
+    def stream_lines(
+        self,
+        url: str,
+        headers: dict[str, str],
+        payload: dict[str, Any],
+        timeout: float,
+        *,
+        max_bytes: int = 262_144,
+        is_cancelled: Callable[[], bool] | None = None,
+    ) -> Iterator[str]:
+        """Single-attempt streaming POST yielding lines with bounded memory and zero retries."""
+        if _stream_cancelled(is_cancelled):
+            return
+        encoded = json.dumps(payload).encode("utf-8")
+        req_headers = {
+            "Content-Type": "application/json",
+            "Accept": "text/event-stream, application/x-ndjson, application/json",
+            "User-Agent": _USER_AGENT,
+            **headers,
+        }
+        request = Request(url, data=encoded, headers=req_headers, method="POST")
+        handlers = [_NoRedirect()]
+        if urlparse(url).hostname in {"localhost", "127.0.0.1", "::1"}:
+            handlers.append(ProxyHandler({}))
+        deadline = time.monotonic() + timeout
+        bytes_read = 0
+        try:
+            with build_opener(*handlers).open(request, timeout=timeout) as response:
+                while True:
+                    if _stream_cancelled(is_cancelled):
+                        return
+                    if time.monotonic() >= deadline:
+                        raise LLMProviderError(
+                            "LLM request timed out", code="timeout", retryable=False
+                        ) from None
+                    raw_line = response.readline(65_536)
+                    if not raw_line:
+                        break
+                    bytes_read += len(raw_line)
+                    if bytes_read > max_bytes:
+                        raise LLMProviderError(
+                            "LLM response exceeded the size limit",
+                            code="invalid_response",
+                            retryable=False,
+                        ) from None
+                    yield raw_line.decode("utf-8", errors="replace")
+        except HTTPError as error:
+            raise _classify_http_error(error) from None
+        except (TimeoutError, socket.timeout):
+            raise LLMProviderError(
+                "LLM request timed out", code="timeout", retryable=False
+            ) from None
+        except URLError as error:
+            if isinstance(error.reason, (TimeoutError, socket.timeout)):
+                raise LLMProviderError(
+                    "LLM request timed out", code="timeout", retryable=False
+                ) from None
+            raise LLMProviderError(
+                "LLM service is unavailable", code="provider_unavailable", retryable=False
+            ) from None
+        except OSError:
+            raise LLMProviderError(
+                "LLM service is unavailable", code="provider_unavailable", retryable=False
+            ) from None
+
 
 class _NoRedirect(HTTPRedirectHandler):
     """Reject redirects rather than forwarding source or credentials."""
 
     def redirect_request(self, request, fp, code, msg, headers, newurl):
         return None
+
+
+def _stream_cancelled(is_cancelled: Callable[[], bool] | None) -> bool:
+    return bool(is_cancelled is not None and is_cancelled())
+
+
+def _post_stream_lines(
+    transport: Any,
+    url: str,
+    headers: dict[str, str],
+    payload: dict[str, Any],
+    timeout: float,
+    *,
+    max_bytes: int = 262_144,
+    is_cancelled: Callable[[], bool] | None = None,
+) -> Iterator[str]:
+    """Open a single non-retried streaming POST and yield decoded UTF-8 lines.
+
+    Never retries after dispatch so ambiguous disconnects cannot double-bill.
+    Closes the upstream socket immediately when cancelled or size-capped.
+    """
+    if hasattr(transport, "stream_lines"):
+        yield from transport.stream_lines(
+            url, headers, payload, timeout, max_bytes=max_bytes, is_cancelled=is_cancelled
+        )
+        return
+    raise NotImplementedError("Transport does not support streaming")
+
+
+def _parse_stream_cap(max_chars: int | None) -> int:
+    if max_chars is None:
+        return 64_000
+    return max(256, min(max_chars, 128_000))
+
+
+def _stream_accumulate(
+    parts: list[str],
+    total: int,
+    chunk: str,
+    max_chars: int,
+    on_progress: Callable[[int], None] | None,
+) -> int:
+    if not chunk:
+        return total
+    next_total = total + len(chunk)
+    if next_total > max_chars:
+        raise LLMProviderError(
+            "LLM response exceeded the size limit",
+            code="invalid_response",
+            retryable=False,
+        )
+    parts.append(chunk)
+    if on_progress is not None:
+        on_progress(next_total)
+    return next_total
 
 
 def ollama_available(base_url: str = "http://127.0.0.1:11434", timeout: float = 0.25) -> bool:
@@ -316,6 +437,48 @@ class OllamaProvider:
         except (KeyError, TypeError):
             raise LLMProviderError("Ollama returned an unexpected response") from None
 
+    def stream_generate(
+        self,
+        messages: tuple[LLMMessage, ...],
+        *,
+        on_progress: Callable[[int], None] | None = None,
+        is_cancelled: Callable[[], bool] | None = None,
+        max_chars: int | None = None,
+    ) -> str:
+        """Buffer Ollama NDJSON stream safely and report metadata-only progress."""
+        if not hasattr(self._transport, "stream_lines"):
+            raw = self.generate(messages)
+            if on_progress is not None:
+                on_progress(len(raw))
+            return raw
+        cap = _parse_stream_cap(max_chars)
+        payload: dict[str, Any] = {
+            "model": self.model,
+            "stream": True,
+            "messages": [{"role": item.role, "content": item.content} for item in messages],
+        }
+        if self.max_output_tokens is not None:
+            payload["options"] = {"num_predict": self.max_output_tokens}
+        parts: list[str] = []
+        total = 0
+        for line in _post_stream_lines(
+            self._transport, f"{self.base_url}/api/chat", {}, payload, self.timeout,
+            max_bytes=max(262_144, cap * 4), is_cancelled=is_cancelled,
+        ):
+            stripped = line.strip()
+            if not stripped:
+                continue
+            try:
+                obj = json.loads(stripped)
+            except (ValueError, RecursionError):
+                raise LLMProviderError("Ollama returned invalid stream JSON", code="invalid_response") from None
+            if isinstance(obj, dict) and obj.get("error"):
+                raise LLMProviderError("Ollama returned an error", code="provider_error") from None
+            text = (obj.get("message") or {}).get("content") if isinstance(obj, dict) else None
+            if isinstance(text, str) and text:
+                total = _stream_accumulate(parts, total, text, cap, on_progress)
+        return _content("".join(parts))
+
 
 class GeminiProvider:
     """Use Gemini generateContent with a key read from the environment."""
@@ -358,6 +521,57 @@ class GeminiProvider:
             return _content("".join(part["text"] for part in parts if "text" in part))
         except (KeyError, IndexError, TypeError):
             raise LLMProviderError("Gemini returned an unexpected response") from None
+
+    def stream_generate(
+        self,
+        messages: tuple[LLMMessage, ...],
+        *,
+        on_progress: Callable[[int], None] | None = None,
+        is_cancelled: Callable[[], bool] | None = None,
+        max_chars: int | None = None,
+    ) -> str:
+        """Buffer Gemini SSE stream safely and report metadata-only progress."""
+        if not hasattr(self._transport, "stream_lines"):
+            raw = self.generate(messages)
+            if on_progress is not None:
+                on_progress(len(raw))
+            return raw
+        cap = _parse_stream_cap(max_chars)
+        key = _api_key(self.api_key_env, "Gemini")
+        system = "\n".join(item.content for item in messages if item.role == "system")
+        contents = [{"role": "model" if item.role == "assistant" else "user",
+                     "parts": [{"text": item.content}]}
+                    for item in messages if item.role != "system"]
+        payload: dict[str, Any] = {"contents": contents}
+        if system:
+            payload["systemInstruction"] = {"parts": [{"text": system}]}
+        if self.max_output_tokens is not None:
+            payload["generationConfig"] = {"maxOutputTokens": self.max_output_tokens}
+        url = f"{self.base_url}/models/{quote(self.model, safe='')}:streamGenerateContent?alt=sse"
+        parts: list[str] = []
+        total = 0
+        for line in _post_stream_lines(
+            self._transport, url, {"x-goog-api-key": key}, payload, self.timeout,
+            max_bytes=max(262_144, cap * 8), is_cancelled=is_cancelled,
+        ):
+            stripped = line.strip()
+            if not stripped.startswith("data:"):
+                continue
+            data_str = stripped[5:].strip()
+            if not data_str or data_str == "[DONE]":
+                continue
+            try:
+                obj = json.loads(data_str)
+            except (ValueError, RecursionError):
+                raise LLMProviderError("Gemini returned invalid stream JSON", code="invalid_response") from None
+            try:
+                chunk_parts = obj["candidates"][0]["content"]["parts"]
+            except (KeyError, IndexError, TypeError):
+                continue
+            chunk_text = "".join(p["text"] for p in chunk_parts if isinstance(p, dict) and isinstance(p.get("text"), str))
+            if chunk_text:
+                total = _stream_accumulate(parts, total, chunk_text, cap, on_progress)
+        return _content("".join(parts))
 
 
 _COMPATIBLE = {
@@ -408,3 +622,51 @@ class OpenAICompatibleProvider:
             return _content(result["choices"][0]["message"]["content"])
         except (KeyError, IndexError, TypeError):
             raise LLMProviderError(f"{self.name} returned an unexpected response") from None
+
+    def stream_generate(
+        self,
+        messages: tuple[LLMMessage, ...],
+        *,
+        on_progress: Callable[[int], None] | None = None,
+        is_cancelled: Callable[[], bool] | None = None,
+        max_chars: int | None = None,
+    ) -> str:
+        """Buffer OpenAI-compatible SSE stream safely and report metadata-only progress."""
+        if not hasattr(self._transport, "stream_lines"):
+            raw = self.generate(messages)
+            if on_progress is not None:
+                on_progress(len(raw))
+            return raw
+        cap = _parse_stream_cap(max_chars)
+        key = _api_key(self.api_key_env, self.name)
+        payload: dict[str, Any] = {
+            "model": self.model,
+            "stream": True,
+            "messages": [{"role": item.role, "content": item.content} for item in messages],
+        }
+        if self.max_output_tokens is not None:
+            payload["max_tokens"] = self.max_output_tokens
+        parts: list[str] = []
+        total = 0
+        for line in _post_stream_lines(
+            self._transport, f"{self.base_url}/chat/completions",
+            {"Authorization": f"Bearer {key}"}, payload, self.timeout,
+            max_bytes=max(262_144, cap * 8), is_cancelled=is_cancelled,
+        ):
+            stripped = line.strip()
+            if not stripped.startswith("data:"):
+                continue
+            data_str = stripped[5:].strip()
+            if not data_str or data_str == "[DONE]":
+                continue
+            try:
+                obj = json.loads(data_str)
+            except (ValueError, RecursionError):
+                raise LLMProviderError(f"{self.name} returned invalid stream JSON", code="invalid_response") from None
+            try:
+                delta = obj["choices"][0]["delta"]["content"]
+            except (KeyError, IndexError, TypeError):
+                continue
+            if isinstance(delta, str) and delta:
+                total = _stream_accumulate(parts, total, delta, cap, on_progress)
+        return _content("".join(parts))
