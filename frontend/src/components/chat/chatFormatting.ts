@@ -142,7 +142,16 @@ export function parseInlineSegments(
   if (lastIndex < line.length) {
     segments.push({ kind: 'text', value: line.slice(lastIndex) });
   }
-  return segments;
+  const merged: InlineSegment[] = [];
+  for (const seg of segments) {
+    const prev = merged[merged.length - 1];
+    if (seg.kind === 'text' && prev?.kind === 'text') {
+      prev.value += seg.value;
+    } else {
+      merged.push(seg);
+    }
+  }
+  return merged;
 }
 
 export type BlockNode =

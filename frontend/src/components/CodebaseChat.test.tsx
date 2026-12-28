@@ -14,6 +14,7 @@ const api = vi.hoisted(() => ({
   },
   lexicalStatus: vi.fn(), lexicalIndex: vi.fn(), lexicalSearch: vi.fn(),
   lexicalChatConfig: vi.fn(), lexicalPreview: vi.fn(), lexicalAsk: vi.fn(),
+  lexicalAskStream: (...args: unknown[]) => api.lexicalAsk(...args.slice(0, 8)),
   ragStatus: vi.fn(), providerStatus: vi.fn(), providerDetails: vi.fn(), ragIndex: vi.fn(),
   ragSearch: vi.fn(), ragAsk: vi.fn(), githubSource: vi.fn(),
 }));

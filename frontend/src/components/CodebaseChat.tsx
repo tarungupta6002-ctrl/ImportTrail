@@ -4,6 +4,7 @@ import {
   ApiError,
   githubSource,
   lexicalAsk,
+  lexicalAskStream,
   lexicalChatConfig,
   lexicalIndex,
   lexicalPreview,
@@ -17,7 +18,6 @@ import {
   ragStatus,
 } from '../api/client';
 import type {
-  AnswerResponse,
   ChatConfig,
   ChatProvider,
   ChatTurn,
@@ -36,17 +36,15 @@ import { CodeSnippet } from './CodeSnippet';
 import { SearchSkeleton } from './Skeletons';
 import type { SharedBrowserSemanticState } from './ml/MLDashboard';
 import { ChatComposer } from './chat/ChatComposer';
+import { ChatMessageThread } from './chat/ChatMessageThread';
+import type { AnswerRecord } from './chat/ChatMessageThread';
 import { ChatSettingsDrawer } from './chat/ChatSettingsDrawer';
 import { EvidencePreviewDrawer } from './chat/EvidencePreviewDrawer';
+import { LiveProgressBar } from './chat/LiveProgressBar';
+import type { LiveStreamState, StreamStageKey } from './chat/LiveProgressBar';
 import {
-  ABSTENTION_LABEL,
-  ERROR_CODE_FRIENDLY,
-  RETRIEVAL_LABEL,
   STATE_LABEL,
   formatLineRanges,
-  friendlyProviderError,
-  friendlyReason,
-  uniqueCitations,
 } from './chat/chatFormatting';
 
 type SearchMode = 'keyword' | 'semantic';
@@ -63,12 +61,6 @@ interface Props {
   onRunLexicalIndex?: (root: string) => Promise<LexicalStatus>;
   onLexicalStatusChange?: (root: string, status: LexicalStatus | null) => void;
   browserSemantic?: SharedBrowserSemanticState | null;
-}
-
-interface AnswerRecord {
-  response: AnswerResponse;
-  evidenceById: Record<string, EvidenceItem>;
-  usedBrowserHints: boolean;
 }
 
 const ALL_PROVIDERS: ChatProvider[] = ['ollama', 'gemini', 'openai', 'groq', 'openrouter'];
@@ -167,6 +159,7 @@ export function CodebaseChat({
   const [browserFallbackNotice, setBrowserFallbackNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [busyAction, setBusyAction] = useState<'index' | 'search' | 'preview' | 'ask' | null>(null);
+  const [streamState, setStreamState] = useState<LiveStreamState | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [expandedLexIds, setExpandedLexIds] = useState<Record<string, boolean>>({});
   const [showAllLexHits, setShowAllLexHits] = useState(false);
@@ -208,7 +201,7 @@ export function CodebaseChat({
     const request = ++statusRequest.current;
     const lexRequest = ++lexStatusRequest.current;
     requestSeq.current += 1;
-    setBusy(false); setBusyAction(null);
+    setBusy(false); setBusyAction(null); setStreamState(null);
     setStatus(null); if (!usesSharedLexical) setLocalLexStatus(null); setProviders(null); setError(null);
     setSearch(null); setLexSearch(null); setAnswers([]); setHistory([]);
     setExpandedLexIds({}); setShowAllLexHits(false);
@@ -397,7 +390,16 @@ export function CodebaseChat({
     requestSeq.current += 1;
     setBusy(false);
     setBusyAction(null);
+    setStreamState(null);
     setError('Request cancelled.');
+  }
+
+  function editAndResubmit(prevQuestion: string) {
+    setQuestion(prevQuestion);
+    setLastFailedQuestion(null);
+    setError(null);
+    clearPreviewAndConsent();
+    window.setTimeout(() => composerInputRef.current?.focus(), 0);
   }
 
   async function collectBrowserHintIds(queryText: string, signal: AbortSignal): Promise<string[]> {
@@ -586,7 +588,7 @@ export function CodebaseChat({
         setError(cause instanceof Error ? cause.message : 'Keyword search failed.');
       } finally {
         if (activeAbortRef.current === controller) activeAbortRef.current = null;
-        if (seq === requestSeq.current) { setBusy(false); setBusyAction(null); }
+        if (seq === requestSeq.current) { setBusy(false); setBusyAction(null); setStreamState(null); }
       }
       return;
     }
@@ -640,24 +642,55 @@ export function CodebaseChat({
 
       setBusy(true); setBusyAction('ask'); setError(null); setConflictNotice(null);
       setLastFailedQuestion(null); setNeedsConsentRetry(false);
+      setStreamState(typeof lexicalAskStream === 'function' ? {
+        stage: isRemoteProvider ? 'validating_consent' : (useGraph ? 'retrieving_graph' : 'retrieving_lexical'),
+        elapsedMs: 0,
+        charsReceived: 0,
+      } : null);
       try {
         const hintIds = isRemoteProvider
           ? submittedHintIds
           : await collectBrowserHintIds(query, controller.signal);
         if (seq !== requestSeq.current || controller.signal.aborted) return;
 
-        const result = await lexicalAsk(
-          root, query, provider, chosenModel, boundedHistory, consent, 6,
-          {
-            graph: useGraph,
-            direction,
-            hintChunkIds: hintIds,
-            expectedSnapshotId: snapId,
-            expectedEvidenceDigest: evDigest,
-            expectedConsentDigest: consentDigest,
-            signal: controller.signal,
-          },
-        );
+        const askOptions = {
+          graph: useGraph,
+          direction,
+          hintChunkIds: hintIds,
+          expectedSnapshotId: snapId,
+          expectedEvidenceDigest: evDigest,
+          expectedConsentDigest: consentDigest,
+          signal: controller.signal,
+        };
+        const result = typeof lexicalAskStream === 'function'
+          ? await lexicalAskStream(
+            root, query, provider, chosenModel, boundedHistory, consent, 6,
+            askOptions,
+            {
+              onStage: (evt) => {
+                if (seq !== requestSeq.current || controller.signal.aborted) return;
+                setStreamState((prev) => ({
+                  stage: (evt.stage as StreamStageKey) || prev?.stage || null,
+                  elapsedMs: evt.elapsed_ms,
+                  charsReceived: prev?.charsReceived ?? 0,
+                  evidenceCount: evt.evidence_count ?? prev?.evidenceCount,
+                }));
+              },
+              onProgress: (evt) => {
+                if (seq !== requestSeq.current || controller.signal.aborted) return;
+                setStreamState((prev) => ({
+                  stage: prev?.stage ?? 'calling_provider',
+                  elapsedMs: evt.elapsed_ms,
+                  charsReceived: evt.chars_received,
+                  evidenceCount: prev?.evidenceCount,
+                }));
+              },
+            },
+          )
+          : await lexicalAsk(
+            root, query, provider, chosenModel, boundedHistory, consent, 6,
+            askOptions,
+          );
         if (seq !== requestSeq.current || controller.signal.aborted) return;
         setAnswers((previous) => [...previous, {
           response: result,
@@ -692,7 +725,7 @@ export function CodebaseChat({
       } finally {
         if (isRemoteProvider) setConsent(false);
         if (activeAbortRef.current === controller) activeAbortRef.current = null;
-        if (seq === requestSeq.current) { setBusy(false); setBusyAction(null); }
+        if (seq === requestSeq.current) { setBusy(false); setBusyAction(null); setStreamState(null); }
       }
       return;
     }
@@ -799,7 +832,7 @@ export function CodebaseChat({
         AI chat</button>
     </div>
     {(isKeyword ? !lexStatus : (!status && !lexStatus)) && !error && <p role="status">Checking index…</p>}
-    {(isKeyword ? lexStatus : (status || lexStatus)) && <p className="text-sm text-slate-600">
+    {(isKeyword ? lexStatus : (status || lexStatus)) && <p className="text-sm chat-muted-text">
       {indexSummary}
       {(isKeyword ? lexStatus?.configuration_stale : status?.configuration_stale) && ' · Model or parser changed; refresh the index.'}
       {!isKeyword && !semanticIndexUsable && status?.availability_reason && ` · ${status.availability_reason}`}
@@ -946,7 +979,7 @@ export function CodebaseChat({
         />
       </>
     )}
-    {busy && <SearchSkeleton
+    {busy && !(busyAction === 'ask' && streamState) && <SearchSkeleton
       count={busyAction === 'ask' ? 1 : 2}
       label={
         busyAction === 'search'
@@ -958,6 +991,9 @@ export function CodebaseChat({
               : 'Indexing repository…'
       }
     />}
+    {busy && busyAction === 'ask' && streamState && answers.length === 0 && (
+      <LiveProgressBar state={streamState} onCancel={cancelActiveRequest} />
+    )}
     {error && <div role="alert" className="chat-error-banner">
       <span>{error}</span>
       {lastFailedQuestion && !busy && (
@@ -972,10 +1008,10 @@ export function CodebaseChat({
     </div>}
     {isKeyword && lexSearch && <div className="chat-results">
       <div className="flex flex-wrap items-baseline justify-between gap-2 mb-2">
-        <h3 className="font-semibold">Keyword search results <span className="text-sm font-normal text-slate-600">· {lexicalHits.length} {lexicalHits.length === 1 ? 'match' : 'matches'}</span></h3>
+        <h3 className="font-semibold">Keyword search results <span className="text-sm font-normal chat-muted-text">· {lexicalHits.length} {lexicalHits.length === 1 ? 'match' : 'matches'}</span></h3>
       </div>
-      {lexSearch.configuration_stale && <p className="text-amber-700">Index configuration changed. Refresh index.</p>}
-      {lexSearch.stale_files.length > 0 && <p className="text-amber-700">Stale files excluded: {lexSearch.stale_files.join(', ')}. Refresh index.</p>}
+      {lexSearch.configuration_stale && <p className="chat-warning-note">Index configuration changed. Refresh index.</p>}
+      {lexSearch.stale_files.length > 0 && <p className="chat-warning-note">Stale files excluded: {lexSearch.stale_files.join(', ')}. Refresh index.</p>}
       {lexicalHits.length === 0 && <p>No matching code found.</p>}
       <ul className="chat-result-list space-y-2">{visibleLexHits.map((hit, idx) => {
         const expanded = Boolean(expandedLexIds[hit.chunk.id]);
@@ -1029,135 +1065,33 @@ export function CodebaseChat({
       )}
     </div>}
     {!isKeyword && search && <div className="chat-results"><h3 className="font-semibold">Search results</h3>
-      {search.configuration_stale && <p className="text-amber-700">Index configuration changed. Refresh index.</p>}
-      {search.stale_files.length > 0 && <p className="text-amber-700">Stale files: {search.stale_files.join(', ')}</p>}
+      {search.configuration_stale && <p className="chat-warning-note">Index configuration changed. Refresh index.</p>}
+      {search.stale_files.length > 0 && <p className="chat-warning-note">Stale files: {search.stale_files.join(', ')}</p>}
       {search.hits.length === 0 && <p>No matching indexed chunks.</p>}
       <ul>{groupSearchHits(search.hits).map((group) => <li key={group.key} className="border-t py-2 text-sm">
         {citation(group.path, group.start_line, group.end_line)}
         {group.reasons.length > 0 && <span> · {group.reasons.join(', ')}</span>}
-        {group.count > 1 && <span className="text-slate-600"> · {group.count} overlapping spans</span>}
-        {group.evidence.map((step, index) => <p key={index} className="text-slate-600">
+        {group.count > 1 && <span className="chat-muted-text"> · {group.count} overlapping spans</span>}
+        {group.evidence.map((step, index) => <p key={index} className="chat-muted-text">
           {step.dependency_source}:{step.line} → {step.dependency_target} ({step.specifier})</p>)}
       </li>)}</ul></div>}
     {answers.length > 0 && (
-      <div className="chat-thread" aria-label="Conversation">
-        {answers.map((record, index) => {
-          const answer = record.response;
-          const isInsufficient = answer.status === 'insufficient_evidence';
-          const isError = answer.status === 'provider_error' || answer.status === 'retrieval_error';
-          const retrievalLabel = answer.retrieval === 'lexical'
-            ? 'grounded on keyword search (FTS5 · BM25)'
-            : (RETRIEVAL_LABEL[answer.retrieval] ?? answer.retrieval);
-          return (
-            <div key={index} className="chat-exchange">
-              <div className="chat-bubble chat-bubble-user">
-                <span className="chat-bubble-role">You</span>
-                <p className="chat-question">{answer.question}</p>
-              </div>
-              <article className={`chat-bubble chat-bubble-assistant${isInsufficient ? ' chat-bubble-insufficient' : isError ? ' chat-bubble-error' : ''}`}>
-                <div className="chat-assistant-meta">
-                  <span className="chat-bubble-role">
-                    {isInsufficient ? 'Insufficient evidence' : isError ? 'Could not answer' : 'Assistant'}
-                  </span>
-                  <span className="chat-meta-sub">
-                    {answer.retrieval === 'lexical' ? `AI answer · ${retrievalLabel}` : `AI answer · ${retrievalLabel}`}
-                    {' · '}{answer.provider}{answer.model ? `/${answer.model}` : ''}
-                    {answer.input_tokens_estimate ? ` · ~${answer.input_tokens_estimate.toLocaleString()} tokens` : ''}
-                  </span>
-                </div>
-                {isInsufficient ? (
-                  <div className="chat-insufficient-body">
-                    <p className="chat-response whitespace-pre-wrap">{answer.answer}</p>
-                    <p className="text-xs text-slate-600">
-                      {answer.message || ABSTENTION_LABEL[answer.abstention_reason ?? 'no_evidence']}
-                    </p>
-                  </div>
-                ) : isError ? (
-                  <div className="chat-error-body">
-                    <p className="chat-response">
-                      {friendlyProviderError(answer.error_code, answer.message)}
-                    </p>
-                    {answer.message && answer.error_code && answer.message !== ERROR_CODE_FRIENDLY[answer.error_code] && (
-                      <p className="text-xs text-slate-600">Details: {answer.message}</p>
-                    )}
-                    {!busy && (
-                      <button
-                        type="button"
-                        className="button button-secondary mt-2"
-                        onClick={() => void (requiresPreviewFirst ? runPreview(answer.question) : submit('ask', answer.question))}
-                      >
-                        Retry question
-                      </button>
-                    )}
-                  </div>
-                ) : (
-                  <p className="chat-response whitespace-pre-wrap">{answer.answer}</p>
-                )}
-                {answer.stale_files.length > 0 && (
-                  <p className="text-amber-700 text-xs">Stale files: {answer.stale_files.join(', ')}</p>
-                )}
-                {answer.citations.length > 0 && (
-                  <ul className="citation-list mt-2 space-y-2">
-                    {uniqueCitations(answer.citations).map((item) => {
-                      const citeKey = `${index}:${item.id}:${item.path}:${item.start_line}`;
-                      const excerpt = record.evidenceById[item.id];
-                      const isExpanded = Boolean(expandedCitationIds[citeKey]);
-                      const rangeLabel = formatLineRanges(item.start_line, item.end_line, item.excerpt_ranges);
-                      return (
-                        <li key={citeKey} className="chat-citation-item">
-                          <div className="chat-citation-row">
-                            <div className="chat-citation-main">
-                              {citation(item.path, item.start_line, item.end_line, item.id, item.excerpt_ranges)}
-                              <span className="font-mono text-xs text-slate-600">{item.path}:{rangeLabel}</span>
-                              {item.symbol_name && <span className="chat-symbol-tag">{item.symbol_name}</span>}
-                              <span className="chat-reason-tag">{friendlyReason(item.reason)}</span>
-                            </div>
-                            <div className="chat-citation-actions">
-                              {sourceFiles.includes(item.path) && (
-                                <button type="button" className="citation-link text-xs" onClick={() => focusFileInGraph(item.path)}>
-                                  Show in graph
-                                </button>
-                              )}
-                              {excerpt && (
-                                <button
-                                  type="button"
-                                  className="ml-expand-btn"
-                                  aria-expanded={isExpanded}
-                                  onClick={() => setExpandedCitationIds((prev) => ({ ...prev, [citeKey]: !prev[citeKey] }))}
-                                >
-                                  {isExpanded ? 'Hide excerpt' : 'View excerpt'}
-                                </button>
-                              )}
-                            </div>
-                          </div>
-                          {item.graph_evidence.length > 0 && (
-                            <div className="chat-graph-steps">
-                              {item.graph_evidence.map((step, stepIndex) => (
-                                <span key={stepIndex} className="chat-graph-step">
-                                  {step.dependency_source}:{step.line} → {step.dependency_target} ({step.specifier})
-                                </span>
-                              ))}
-                            </div>
-                          )}
-                          {isExpanded && excerpt && (
-                            <CodeSnippet
-                              code={excerpt.code}
-                              filePath={excerpt.path}
-                              startLine={excerpt.start_line}
-                              excerptRanges={excerpt.excerpt_ranges}
-                              compact={false}
-                            />
-                          )}
-                        </li>
-                      );
-                    })}
-                  </ul>
-                )}
-              </article>
-            </div>
-          );
-        })}
-      </div>
+      <ChatMessageThread
+        answers={answers}
+        expandedCitationIds={expandedCitationIds}
+        onToggleCitation={(citeKey) => setExpandedCitationIds((prev) => ({ ...prev, [citeKey]: !prev[citeKey] }))}
+        onExpandCitation={(citeKey) => setExpandedCitationIds((prev) => ({ ...prev, [citeKey]: true }))}
+        github={github}
+        sourceFiles={sourceFiles}
+        onFocusFile={focusFileInGraph}
+        busy={busy}
+        requiresPreviewFirst={requiresPreviewFirst}
+        onRetryQuestion={(q) => void (requiresPreviewFirst ? runPreview(q) : submit('ask', q))}
+        onEditResubmit={editAndResubmit}
+        liveSlot={busy && busyAction === 'ask' && streamState ? (
+          <LiveProgressBar state={streamState} onCancel={cancelActiveRequest} />
+        ) : undefined}
+      />
     )}
   </section>;
 }

@@ -182,6 +182,161 @@ export function lexicalAsk(path: string, question: string, provider: ChatProvide
   return postJson('/api/lexical/chat', payload, options?.signal);
 }
 
+export interface LexicalStreamCallbacks {
+  onStage?: (event: {
+    stage: string;
+    elapsed_ms: number;
+    evidence_count?: number;
+    input_tokens_estimate?: number;
+  }) => void;
+  onProgress?: (event: { chars_received: number; elapsed_ms: number }) => void;
+}
+
+/** Stream metadata-only SSE progress and resolve with one citation-validated AnswerResponse.
+ *
+ * Falls back once to POST /api/lexical/chat ONLY if the server returns 404/405 (older backend,
+ * before any provider dispatch). Never retries after an active stream starts.
+ */
+export async function lexicalAskStream(
+  path: string,
+  question: string,
+  provider: ChatProvider,
+  model: string,
+  history: ChatTurn[],
+  consentRemoteSource: boolean,
+  limit = 6,
+  options?: {
+    graph?: boolean;
+    direction?: TraversalDirection | null;
+    hintChunkIds?: string[];
+    expectedSnapshotId?: string | null;
+    expectedEvidenceDigest?: string | null;
+    expectedConsentDigest?: string | null;
+    signal?: AbortSignal;
+  },
+  callbacks?: LexicalStreamCallbacks,
+): Promise<AnswerResponse> {
+  const payload: Record<string, unknown> = {
+    path, question, provider, model, history,
+    consent_remote_source: consentRemoteSource, limit,
+    graph: options?.graph ?? true,
+  };
+  if (options?.direction) payload.direction = options.direction;
+  if (options?.hintChunkIds && options.hintChunkIds.length > 0) {
+    payload.hint_chunk_ids = options.hintChunkIds;
+  }
+  if (options?.expectedSnapshotId) payload.expected_snapshot_id = options.expectedSnapshotId;
+  if (options?.expectedEvidenceDigest) payload.expected_evidence_digest = options.expectedEvidenceDigest;
+  if (options?.expectedConsentDigest) payload.expected_consent_digest = options.expectedConsentDigest;
+
+  let response: Response;
+  try {
+    response = await fetch('/api/lexical/chat/stream', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'text/event-stream',
+      },
+      body: JSON.stringify(payload),
+      signal: options?.signal,
+    });
+  } catch (error) {
+    if (error instanceof DOMException && error.name === 'AbortError') throw error;
+    throw new Error('Could not reach the ImportTrail backend. If hosted, wait briefly for startup and retry; if local, make sure importtrail-serve is running.');
+  }
+
+  if (response.status === 404 || response.status === 405) {
+    return lexicalAsk(path, question, provider, model, history, consentRemoteSource, limit, options);
+  }
+
+  if (!response.ok) {
+    let message = `Analysis failed (HTTP ${response.status}).`;
+    try {
+      const body: { detail?: string | { msg?: string }[] } = await response.json();
+      if (typeof body.detail === 'string') message = body.detail;
+      else if (Array.isArray(body.detail)) message = body.detail.map((item) => item.msg).join('; ');
+    } catch {
+      // Keep HTTP status fallback.
+    }
+    throw new ApiError(message, response.status);
+  }
+
+  if (!response.body) {
+    throw new Error('Streaming response body unavailable. Not retried automatically to avoid duplicate provider requests.');
+  }
+
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  let completed: AnswerResponse | null = null;
+
+  const dispatchFrame = (rawFrame: string) => {
+    const lines = rawFrame.split('\n');
+    let eventName = 'message';
+    const dataLines: string[] = [];
+    for (const line of lines) {
+      if (!line || line.startsWith(':')) continue;
+      if (line.startsWith('event:')) {
+        eventName = line.slice(6).trim();
+      } else if (line.startsWith('data:')) {
+        dataLines.push(line.slice(5).trimStart());
+      }
+    }
+    if (dataLines.length === 0) return;
+    let parsed: Record<string, unknown>;
+    try {
+      parsed = JSON.parse(dataLines.join('\n')) as Record<string, unknown>;
+    } catch {
+      throw new Error('Received malformed stream data from the server.');
+    }
+    if (eventName === 'stage') {
+      callbacks?.onStage?.({
+        stage: String(parsed.stage ?? ''),
+        elapsed_ms: Number(parsed.elapsed_ms ?? 0),
+        evidence_count: typeof parsed.evidence_count === 'number' ? parsed.evidence_count : undefined,
+        input_tokens_estimate: typeof parsed.input_tokens_estimate === 'number' ? parsed.input_tokens_estimate : undefined,
+      });
+    } else if (eventName === 'progress') {
+      callbacks?.onProgress?.({
+        chars_received: Number(parsed.chars_received ?? 0),
+        elapsed_ms: Number(parsed.elapsed_ms ?? 0),
+      });
+    } else if (eventName === 'complete') {
+      completed = parsed as unknown as AnswerResponse;
+    } else if (eventName === 'error') {
+      const status = typeof parsed.status === 'number' ? parsed.status : 500;
+      const msg = typeof parsed.message === 'string' && parsed.message ? parsed.message : 'Streaming request failed.';
+      throw new ApiError(msg, status);
+    }
+  };
+
+  try {
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true }).replace(/\r\n/g, '\n');
+      let boundary = buffer.indexOf('\n\n');
+      while (boundary !== -1) {
+        const frame = buffer.slice(0, boundary);
+        buffer = buffer.slice(boundary + 2);
+        dispatchFrame(frame);
+        boundary = buffer.indexOf('\n\n');
+      }
+    }
+    buffer += decoder.decode().replace(/\r\n/g, '\n');
+    if (buffer.trim()) {
+      dispatchFrame(buffer.trim());
+    }
+  } finally {
+    reader.releaseLock();
+  }
+
+  if (!completed) {
+    throw new Error('Stream ended before a verified answer arrived. Not retried automatically to avoid duplicate provider requests.');
+  }
+  return completed;
+}
+
 export function ragStatus(path: string): Promise<IndexStatus> {
   return postJson('/api/rag/status', { path });
 }

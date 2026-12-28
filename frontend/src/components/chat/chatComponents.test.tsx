@@ -1,9 +1,11 @@
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { createRef } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import { ChatComposer } from './ChatComposer';
+import { ChatMessageThread } from './ChatMessageThread';
 import { ChatSettingsDrawer } from './ChatSettingsDrawer';
+import { LiveProgressBar } from './LiveProgressBar';
 import { STARTER_QUESTIONS } from './chatFormatting';
 
 describe('ChatComposer', () => {
@@ -130,5 +132,149 @@ describe('ChatSettingsDrawer', () => {
 
     await user.keyboard('{Escape}');
     expect(onClose).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('ChatMessageThread', () => {
+  it('renders safe Markdown (XSS-proof), compact clickable citation pills, shared evidence drawer, and scroll button', async () => {
+    const user = userEvent.setup();
+    const onExpandCitation = vi.fn();
+    const onEditResubmit = vi.fn();
+
+    const { container, rerender } = render(
+      <ChatMessageThread
+        answers={[
+          {
+            response: {
+              question: 'How does parsing work?',
+              status: 'answered',
+              answer: '**Summary** with `parse()` [lib/parse.js:L1-L5, L20-L30]\n- Item <script>alert(1)</script>\n\n```ts\nconst x = 1;\n```',
+              citations: [
+                {
+                  id: 'E1',
+                  path: 'lib/parse.js',
+                  start_line: 1,
+                  end_line: 30,
+                  excerpt_ranges: [[1, 5], [20, 30]],
+                  chunk_id: 'c1',
+                  reason: 'hybrid_seed',
+                  symbol_name: 'parse',
+                  graph_evidence: [],
+                },
+              ],
+              provider: 'gemini',
+              model: 'gemini-3.1-flash-lite',
+              retrieval: 'lexical_graph',
+              evidence_count: 1,
+              stale_files: [],
+              message: null,
+            },
+            evidenceById: {
+              E1: {
+                id: 'E1',
+                path: 'lib/parse.js',
+                start_line: 1,
+                end_line: 30,
+                excerpt_ranges: [[1, 5], [20, 30]],
+                reason: 'hybrid_seed',
+                symbol_name: 'parse',
+                code: 'function parse() { return 1; }',
+                graph_evidence: [],
+                call_edges: [],
+              },
+            },
+            usedBrowserHints: false,
+          },
+        ]}
+        expandedCitationIds={{}}
+        onToggleCitation={vi.fn()}
+        onExpandCitation={onExpandCitation}
+        sourceFiles={['lib/parse.js']}
+        onFocusFile={vi.fn()}
+        busy={false}
+        requiresPreviewFirst={true}
+        onRetryQuestion={vi.fn()}
+        onEditResubmit={onEditResubmit}
+      />,
+    );
+
+    // Safe JSX rendering: zero <script> element created.
+    expect(container.querySelector('script')).toBeNull();
+    expect(screen.getByText(/<script>alert\(1\)<\/script>/)).toBeInTheDocument();
+    expect(screen.getByText('Summary').tagName).toBe('STRONG');
+    expect(screen.getByText('parse()').tagName).toBe('CODE');
+    expect(screen.getByText('const x = 1;')).toBeInTheDocument();
+
+    // Compact clickable citation pill expands the matching citation card.
+    const pill = screen.getByRole('button', { name: 'E1 parse.js · 2 spans' });
+    await user.click(pill);
+    expect(onExpandCitation).toHaveBeenCalledWith('0:E1:lib/parse.js:1');
+
+    // Auto-collapsed shared evidence drawer toggles cleanly.
+    const evidenceToggle = screen.getByRole('button', { name: /Show evidence shared \(1\)/i });
+    await user.click(evidenceToggle);
+    expect(screen.getByRole('list', { name: 'Evidence shared for this answer' })).toBeInTheDocument();
+
+    // Scroll-to-bottom button appears when user scrolls up away from bottom.
+    const thread = screen.getByLabelText('Conversation');
+    Object.defineProperty(thread, 'scrollHeight', { value: 900, configurable: true });
+    Object.defineProperty(thread, 'clientHeight', { value: 300, configurable: true });
+    Object.defineProperty(thread, 'scrollTop', { value: 100, configurable: true });
+    fireEvent.scroll(thread);
+    expect(screen.getByRole('button', { name: 'Scroll to bottom' })).toBeInTheDocument();
+
+    // Edit & resubmit appears on failed answers and never auto-sends.
+    rerender(
+      <ChatMessageThread
+        answers={[
+          {
+            response: {
+              question: 'Broken query?',
+              status: 'provider_error',
+              error_code: 'timeout',
+              answer: '',
+              citations: [],
+              provider: 'gemini',
+              model: 'gemini-3.1-flash-lite',
+              retrieval: 'lexical_graph',
+              evidence_count: 1,
+              stale_files: [],
+              message: 'Timed out',
+            },
+            evidenceById: {},
+            usedBrowserHints: false,
+          },
+        ]}
+        expandedCitationIds={{}}
+        onToggleCitation={vi.fn()}
+        onExpandCitation={onExpandCitation}
+        sourceFiles={[]}
+        onFocusFile={vi.fn()}
+        busy={false}
+        requiresPreviewFirst={true}
+        onRetryQuestion={vi.fn()}
+        onEditResubmit={onEditResubmit}
+      />,
+    );
+    await user.click(screen.getByRole('button', { name: /Edit & resubmit/i }));
+    expect(onEditResubmit).toHaveBeenCalledWith('Broken query?');
+  });
+});
+
+describe('LiveProgressBar', () => {
+  it('displays metadata-only stage progress and calls onCancel', async () => {
+    const user = userEvent.setup();
+    const onCancel = vi.fn();
+    render(
+      <LiveProgressBar
+        state={{ stage: 'calling_provider', elapsedMs: 1500, charsReceived: 280, evidenceCount: 3 }}
+        onCancel={onCancel}
+      />,
+    );
+    expect(screen.getByText(/1\.5s elapsed/i)).toBeInTheDocument();
+    expect(screen.getByText(/3 excerpts/i)).toBeInTheDocument();
+    expect(screen.getByText(/280 chars buffered/i)).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(onCancel).toHaveBeenCalledTimes(1);
   });
 });

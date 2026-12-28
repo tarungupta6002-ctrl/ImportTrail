@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest';
-import { analyzeImpact, analyzeRepository, importGitHub, refreshGitHub, ragAsk, ragIndex, ragSearch, ragStatus } from './client';
+import { analyzeImpact, analyzeRepository, importGitHub, lexicalAskStream, refreshGitHub, ragAsk, ragIndex, ragSearch, ragStatus } from './client';
 import { impactReport, report } from '../test/fixture';
 
 afterEach(() => vi.unstubAllGlobals());
@@ -77,4 +77,89 @@ it('shows GitHub retry dates in local time for import and refresh', async () => 
   await expect(refreshGitHub('gh:demo')).rejects.toThrow(expected);
   headers.set('Retry-After', 'invalid');
   await expect(refreshGitHub('gh:demo')).rejects.toThrow(detail);
+});
+
+function makeSseResponse(chunks: string[]): Response {
+  const encoder = new TextEncoder();
+  const stream = new ReadableStream<Uint8Array>({
+    start(controller) {
+      for (const chunk of chunks) controller.enqueue(encoder.encode(chunk));
+      controller.close();
+    },
+  });
+  return new Response(stream, {
+    status: 200,
+    headers: { 'Content-Type': 'text/event-stream' },
+  });
+}
+
+it('streams metadata-only SSE stages/progress across split chunks and returns complete answer', async () => {
+  const answer = {
+    question: 'How does parse work?',
+    status: 'answered',
+    answer: 'Uses parser [lib/parse.js:L1-L5].',
+    citations: [],
+    provider: 'gemini',
+    model: 'gemini-3.1-flash-lite',
+    retrieval: 'lexical_graph',
+    evidence_count: 1,
+    stale_files: [],
+    message: null,
+  };
+  const fetchMock = vi.fn().mockResolvedValue(makeSseResponse([
+    'event: stage\r\ndata: {"stage":"retrieving_graph","elapsed_ms":12,"evidence_count":2}\r\n\r\n',
+    'event: progress\ndata: {"chars_received":120,',
+    '"elapsed_ms":340}\n\n',
+    `event: complete\ndata: ${JSON.stringify(answer)}\n\n`,
+  ]));
+  vi.stubGlobal('fetch', fetchMock);
+  const stages: string[] = [];
+  const chars: number[] = [];
+
+  const result = await lexicalAskStream(
+    'gh:demo', 'How does parse work?', 'gemini', 'gemini-3.1-flash-lite', [], true, 6,
+    { graph: true, expectedSnapshotId: 'snap-1', expectedEvidenceDigest: 'ev-1', expectedConsentDigest: 'cs-1' },
+    {
+      onStage: (e) => stages.push(e.stage),
+      onProgress: (e) => chars.push(e.chars_received),
+    },
+  );
+  expect(result).toEqual(answer);
+  expect(stages).toEqual(['retrieving_graph']);
+  expect(chars).toEqual([120]);
+  expect(fetchMock).toHaveBeenCalledWith('/api/lexical/chat/stream', expect.objectContaining({ method: 'POST' }));
+});
+
+it('falls back once to POST /api/lexical/chat on HTTP 404/405 only', async () => {
+  const answer = {
+    question: 'q', status: 'answered', answer: 'ok', citations: [],
+    provider: 'ollama', model: 'm', retrieval: 'lexical_graph',
+    evidence_count: 1, stale_files: [], message: null,
+  };
+  const fetchMock = vi.fn()
+    .mockResolvedValueOnce(new Response('Not found', { status: 404 }))
+    .mockResolvedValueOnce(new Response(JSON.stringify(answer), { status: 200 }));
+  vi.stubGlobal('fetch', fetchMock);
+
+  await expect(lexicalAskStream('C:\\repo', 'q', 'ollama', 'm', [], false)).resolves.toEqual(answer);
+  expect(fetchMock.mock.calls.map((c) => c[0])).toEqual(['/api/lexical/chat/stream', '/api/lexical/chat']);
+});
+
+it('surfaces SSE error events as ApiError and never auto-retries truncated streams', async () => {
+  const fetchMock = vi.fn()
+    .mockResolvedValueOnce(makeSseResponse([
+      'event: error\ndata: {"status":409,"error_code":"consent_mismatch","message":"Preview expired"}\n\n',
+    ]))
+    .mockResolvedValueOnce(makeSseResponse([
+      'event: stage\ndata: {"stage":"calling_provider","elapsed_ms":100}\n\n',
+    ]));
+  vi.stubGlobal('fetch', fetchMock);
+
+  await expect(lexicalAskStream('gh:demo', 'q', 'gemini', 'm', [], true))
+    .rejects.toEqual(expect.objectContaining({ name: 'ApiError', status: 409, message: 'Preview expired' }));
+
+  await expect(lexicalAskStream('gh:demo', 'q', 'gemini', 'm', [], true))
+    .rejects.toThrow(/Not retried automatically/i);
+  // Strictly 1 call for each invocation — zero automatic retries!
+  expect(fetchMock).toHaveBeenCalledTimes(2);
 });
