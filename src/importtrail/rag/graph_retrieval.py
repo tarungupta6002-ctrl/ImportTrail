@@ -189,11 +189,16 @@ def _query_terms(text: str) -> set[str]:
         low = raw.lower()
         if len(low) >= 2 and low not in _STOP:
             out.add(low)
-        spaced = _CAMEL_RE.sub(lambda m: f"{m.group(1) or m.group(3)} {m.group(2) or m.group(4)}", raw)
-        for piece in spaced.replace("_", " ").split():
-            pl = piece.lower()
-            if len(pl) >= 2 and pl not in _STOP:
-                out.add(pl)
+        # Skip camelCase regex work for pure lowercase/uppercase/digit tokens.
+        if not raw.islower() and not raw.isupper():
+            spaced = _CAMEL_RE.sub(r"\1\3 \2\4", raw)
+        else:
+            spaced = raw
+        if "_" in spaced or " " in spaced:
+            for piece in spaced.replace("_", " ").split():
+                pl = piece.lower()
+                if len(pl) >= 2 and pl not in _STOP:
+                    out.add(pl)
     return out
 
 
@@ -351,6 +356,37 @@ def retrieve_graph(index: SQLiteIndex, query: str, provider: EmbeddingProvider |
     qterms = _query_terms(query)
     wants_test = bool(qterms & {"test", "tests", "spec", "specs", "mock", "fixture"})
     wants_type = bool(qterms & {"type", "types", "dts", "declaration", "interface", "signature"})
+    # Per-call memoization prevents repeatedly tokenizing the same chunks/paths across BFS hops and seeds.
+    overlap_cache: dict[str, tuple[int, int]] = {}
+    path_hits_cache: dict[str, int] = {}
+    file_overlap_cache: dict[str, float] = {}
+
+    def _cached_overlap(ch: Chunk) -> tuple[int, int]:
+        cached = overlap_cache.get(ch.id)
+        if cached is None:
+            cached = _chunk_overlap(ch, qterms)
+            overlap_cache[ch.id] = cached
+        return cached
+
+    def _cached_path_hits(path: str) -> int:
+        cached = path_hits_cache.get(path)
+        if cached is None:
+            cached = len(_query_terms(path.replace("/", " ").replace(".", " ")) & qterms)
+            path_hits_cache[path] = cached
+        return cached
+
+    def _cached_file_overlap(path: str) -> float:
+        cached = file_overlap_cache.get(path)
+        if cached is None:
+            best = 0.0
+            for ch in chunks_by_path.get(path, ()):
+                nh, bh = _cached_overlap(ch)
+                val = nh * 1.0 + bh * 0.25
+                if val > best:
+                    best = val
+            cached = min(3.0, best)
+            file_overlap_cache[path] = cached
+        return cached
 
     def _direct_called_ids(seed_chunk_id: str) -> set[str]:
         ids: set[str] = set()
@@ -376,15 +412,8 @@ def retrieve_graph(index: SQLiteIndex, query: str, provider: EmbeddingProvider |
             score += 1.2 if not wants_type else 1.8
         if "test_of" in kinds:
             score += 1.5 if wants_test else 0.5
-        path_hits = len(_query_terms(neighbor.replace("/", " ").replace(".", " ")) & qterms)
-        score += 1.2 * min(3, path_hits)
-        best_chunk_overlap = 0.0
-        for ch in chunks_by_path.get(neighbor, ()):
-            nh, bh = _chunk_overlap(ch, qterms)
-            val = nh * 1.0 + bh * 0.25
-            if val > best_chunk_overlap:
-                best_chunk_overlap = val
-        score += min(3.0, best_chunk_overlap)
+        score += 1.2 * min(3, _cached_path_hits(neighbor))
+        score += _cached_file_overlap(neighbor)
         score *= _hub_damp(file_in_deg.get(neighbor, 0))
         return (-round(score, 6), neighbor, movement)
 
@@ -398,7 +427,7 @@ def retrieve_graph(index: SQLiteIndex, query: str, provider: EmbeddingProvider |
             if ch.id in seed_ids:
                 continue
             is_direct = ch.id in seed_direct_ids
-            nh, bh = _chunk_overlap(ch, qterms)
+            nh, bh = _cached_overlap(ch)
             kind_bonus = 0.8 if ch.kind in ("function", "method") else 0.4 if ch.kind == "class" else 0.0
             rel = (5.0 if is_direct else 0.0) + nh * 2.0 + min(3.0, bh * 0.5) + kind_bonus
             # Normalized multiplier keeps context chunks ranked by call/query relevance.

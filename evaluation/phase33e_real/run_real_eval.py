@@ -9,6 +9,7 @@ from __future__ import annotations
 from collections import Counter
 from hashlib import sha256
 import json
+import os
 from pathlib import Path
 import statistics
 import subprocess
@@ -26,19 +27,29 @@ from importtrail.rag.service import (
     search_codebase_lexical,
 )
 
-BASE = Path(r"C:\Users\Tarun Gupta\.gemini\antigravity\brain\68b36a00-dcd3-4bee-9d4f-47745b35d5d6\scratch")
 OUT_DIR = Path(__file__).resolve().parent
+BASE = Path(os.environ.get("IMPORTTRAIL_EVAL_REPOS_DIR") or (OUT_DIR / "repos")).expanduser()
 DATASET_OUT = OUT_DIR / "dataset_frozen.json"
 RESULTS_OUT = OUT_DIR / "results_offline.json"
 PILOT_OUT = OUT_DIR / "pilot_10.json"
 
+
+def _resolve_repo_path(base: Path, name: str, *subdirs: str) -> Path:
+    """Resolve a cloned evaluation repo portably across Windows, Linux, and macOS."""
+    for sub in (*subdirs, ""):
+        candidate = (base / sub / name) if sub else (base / name)
+        if candidate.is_dir():
+            return candidate
+    return base / name
+
+
 REPO_PATHS: dict[str, tuple[str, str, Path]] = {
-    "picomatch": ("https://github.com/micromatch/picomatch", "JS CommonJS glob matching engine", BASE / "unseen_repos" / "picomatch"),
-    "dayjs": ("https://github.com/iamkun/dayjs", "JS date/time library with class & plugins", BASE / "unseen_repos" / "dayjs"),
-    "tailwind-merge": ("https://github.com/dcastil/tailwind-merge", "TS monorepo class conflict resolver & LRU cache", BASE / "unseen_repos" / "tailwind-merge"),
-    "ufo": ("https://github.com/unjs/ufo", "TS URL parsing, encoding & normalization library", BASE / "unseen_repos" / "ufo"),
-    "nanostores": ("https://github.com/nanostores/nanostores", "JS reactive state atoms & lifecycle hooks", BASE / "unseen_repos" / "nanostores"),
-    "marked": ("https://github.com/markedjs/marked", "TS Markdown lexer, parser & renderer", BASE / "ext_repos" / "marked"),
+    "picomatch": ("https://github.com/micromatch/picomatch", "JS CommonJS glob matching engine", _resolve_repo_path(BASE, "picomatch", "unseen_repos")),
+    "dayjs": ("https://github.com/iamkun/dayjs", "JS date/time library with class & plugins", _resolve_repo_path(BASE, "dayjs", "unseen_repos")),
+    "tailwind-merge": ("https://github.com/dcastil/tailwind-merge", "TS monorepo class conflict resolver & LRU cache", _resolve_repo_path(BASE, "tailwind-merge", "unseen_repos")),
+    "ufo": ("https://github.com/unjs/ufo", "TS URL parsing, encoding & normalization library", _resolve_repo_path(BASE, "ufo", "unseen_repos")),
+    "nanostores": ("https://github.com/nanostores/nanostores", "JS reactive state atoms & lifecycle hooks", _resolve_repo_path(BASE, "nanostores", "unseen_repos")),
+    "marked": ("https://github.com/markedjs/marked", "TS Markdown lexer, parser & renderer", _resolve_repo_path(BASE, "marked", "ext_repos")),
 }
 
 
@@ -231,6 +242,12 @@ def build_cases() -> list[dict[str, Any]]:
 
 
 def main() -> None:
+    missing = [name for name, (_url, _arch, path) in REPO_PATHS.items() if not path.is_dir()]
+    if missing:
+        raise SystemExit(
+            f"Missing evaluation repositories ({', '.join(missing)}) under {BASE}. "
+            "Set IMPORTTRAIL_EVAL_REPOS_DIR to a directory containing the cloned repositories."
+        )
     repos_meta: dict[str, Any] = {}
     for name, (url, arch, path) in REPO_PATHS.items():
         commit = subprocess.check_output(["git", "-C", str(path), "rev-parse", "HEAD"], text=True).strip()

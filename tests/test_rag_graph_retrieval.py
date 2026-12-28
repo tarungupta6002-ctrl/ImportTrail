@@ -266,3 +266,67 @@ def test_retrieve_graph_preserves_seeds_caps_neighbor_chunks_and_avoids_alpha_bi
         assert all(count <= 2 for count in ctx_counts.values())
         assert rep.seed_count == sum(h.reason == "hybrid_seed" for h in rep.hits)
 
+
+def test_fast_tokenizers_preserve_identifier_splitting_and_stemming() -> None:
+    from importtrail.rag.graph_retrieval import _query_terms
+    from importtrail.rag.retrieval import _split_identifier, _text_token_set
+
+    assert _split_identifier("simple") == ["simple"]
+    assert _split_identifier("CONST") == ["const"]
+    assert _split_identifier("parseURL") == ["parse", "url"]
+    assert _split_identifier("HTMLParser") == ["html", "parser"]
+    assert _split_identifier("snake_case_name") == ["snake", "case", "name"]
+    assert _split_identifier("getHTTPResponseCode") == ["get", "http", "response", "code"]
+
+    qterms = _query_terms("parseURL snake_case simple CONST HTMLParser")
+    for expected in ("parseurl", "parse", "url", "snake", "case", "simple", "const", "html", "parser"):
+        assert expected in qterms
+
+    tokens = _text_token_set("parsing parseURL snake_case simple CONST")
+    for expected in ("parsing", "pars", "parseurl", "parse", "url", "snake", "case", "simple", "simpl", "const"):
+        assert expected in tokens
+
+
+def test_retrieve_graph_memoizes_chunk_overlap_across_seeds(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Each chunk must be scored via _chunk_overlap at most once per retrieve_graph call."""
+    from importtrail.rag import graph_retrieval
+    from importtrail.rag.indexing import index_repository_lexical, open_lexical_index
+
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "cache"))
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+    repo = tmp_path / "dense_repo"
+    repo.mkdir()
+    # Shared hub imported by multiple seeds so BFS visits the same neighbor repeatedly.
+    (repo / "shared.ts").write_text(
+        "export function sharedHelperOne(v: number) { return v + 1; }\n"
+        "export function sharedHelperTwo(v: number) { return v + 2; }\n"
+        "export function sharedHelperThree(v: number) { return v + 3; }\n",
+        encoding="utf-8",
+    )
+    for i in range(4):
+        (repo / f"caller_{i}.ts").write_text(
+            "import { sharedHelperOne } from './shared';\n"
+            f"export function pipelineCaller{i}(x: number) {{ return sharedHelperOne(x + {i}); }}\n",
+            encoding="utf-8",
+        )
+    index_repository_lexical(repo)
+    seen_ids: list[str] = []
+    orig = graph_retrieval._chunk_overlap
+
+    def _spy(chunk, qterms):
+        seen_ids.append(chunk.id)
+        return orig(chunk, qterms)
+
+    monkeypatch.setattr(graph_retrieval, "_chunk_overlap", _spy)
+    with open_lexical_index(repo) as idx:
+        rep = graph_retrieval.retrieve_graph(
+            idx, "pipeline caller shared helper", provider=None,
+            direction="dependencies", max_hops=2, seed_limit=4,
+            context_limit=10, limit=6,
+        )
+    assert rep.hits
+    # No chunk ID should be tokenized/scored more than once in the same call.
+    assert len(seen_ids) == len(set(seen_ids)), f"duplicate _chunk_overlap calls: {seen_ids}"
+

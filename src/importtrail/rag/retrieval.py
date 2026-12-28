@@ -74,9 +74,15 @@ def _stem_token(word: str) -> str:
 
 def _split_identifier(token: str) -> list[str]:
     """Split camelCase, PascalCase, and snake_case tokens into lowercase words."""
-    spaced = _CAMEL_BOUNDARY.sub(lambda m: f"{m.group(1) or m.group(3)} {m.group(2) or m.group(4)}", token)
+    if not token:
+        return []
+    if token.islower() and "_" not in token:
+        return [token]
+    if token.isupper() and "_" not in token:
+        return [token.lower()]
+    spaced = _CAMEL_BOUNDARY.sub(r"\1\3 \2\4", token)
     parts = [part.lower() for part in spaced.replace("_", " ").split() if part]
-    return parts or ([token.lower()] if token else [])
+    return parts or [token.lower()]
 
 
 def extract_query_terms(query: str) -> tuple[str, ...]:
@@ -133,11 +139,14 @@ def _text_token_set(text: str) -> set[str]:
     tokens: set[str] = set()
     for raw in _QUERY_TERMS.findall(text):
         low = raw.lower()
-        tokens.add(low)
-        tokens.add(_stem_token(low))
-        for part in _split_identifier(raw):
-            tokens.add(part)
-            tokens.add(_stem_token(part))
+        if low not in tokens:
+            tokens.add(low)
+            tokens.add(_stem_token(low))
+        if not raw.islower() or "_" in raw:
+            for part in _split_identifier(raw):
+                if part not in tokens:
+                    tokens.add(part)
+                    tokens.add(_stem_token(part))
     return tokens
 
 
