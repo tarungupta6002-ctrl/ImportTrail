@@ -7,6 +7,8 @@ import {
   CORE_LIB_DIRS,
   HTTP_ROUTE_BASENAMES,
   HTTP_ROUTE_DIRS,
+  NON_PROD_DIRS,
+  NON_PROD_INTENT_WORDS,
   ROLE_MULTIPLIERS,
   ROUTE_INTENT_WORDS,
   SCRIPT_INTENT_WORDS,
@@ -20,6 +22,7 @@ import {
   TYPE_PATH_DIRS,
   isCoreLibPath,
   isHttpRoutePath,
+  isNonProdPath,
   isTestPath,
   isTypeOnlyPath,
   isTypePath,
@@ -36,6 +39,8 @@ describe('rankingRules shared parity with backend ranking_rules.json', () => {
     expect([...CLASS_INTENT_WORDS].sort()).toEqual([...rules.class_intent_words].sort());
     expect([...TYPE_INTENT_WORDS].sort()).toEqual([...rules.type_intent_words].sort());
     expect([...ROUTE_INTENT_WORDS].sort()).toEqual([...rules.route_intent_words].sort());
+    expect([...NON_PROD_INTENT_WORDS].sort()).toEqual([...rules.non_prod_intent_words].sort());
+    expect([...NON_PROD_DIRS]).toEqual(rules.non_prod_dirs);
     expect([...TEST_PATH_SUBSTRINGS]).toEqual(rules.test_path_substrings);
     expect([...TEST_PATH_DIRS]).toEqual(rules.test_path_dirs);
     expect([...TYPE_ONLY_EXTENSIONS]).toEqual(rules.type_only_extensions);
@@ -60,6 +65,10 @@ describe('rankingRules shared parity with backend ranking_rules.json', () => {
     expect(isTypeOnlyPath('src/index.d.ts')).toBe(true);
     expect(isTypePath('src/types/external.ts')).toBe(true);
     expect(isHttpRoutePath('src/app/api/orders/[id]/route.ts')).toBe(true);
+    expect(isNonProdPath('docs/resources/js/copy.js')).toBe(true);
+    expect(isNonProdPath('benchmark/bulk/code/sample.js')).toBe(true);
+    expect(isNonProdPath('examples/basic.js')).toBe(true);
+    expect(isNonProdPath('src/core/finalize.ts')).toBe(false);
     expect(isCoreLibPath('src/core/finalize.ts')).toBe(true);
 
     expect(roleMultiplier('tests for patches plugin', '__tests__/patch.js', new Set(['tests', 'patches', 'plugin']))).toBe(1.3);

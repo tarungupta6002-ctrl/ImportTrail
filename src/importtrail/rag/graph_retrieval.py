@@ -13,11 +13,13 @@ from importtrail.ml.embeddings import EmbeddingProvider
 from importtrail.ml.models import Chunk
 from importtrail.models import ImportKind, ImportRecord
 from importtrail.rag.retrieval import (
+    _NON_PROD_INTENT_WORDS,
     _TEST_INTENT_WORDS,
     _TYPE_INTENT_WORDS,
     _concept_groups,
     _fresh_paths,
     _has_test_intent,
+    _is_non_prod_path,
     _is_test_path,
     _is_type_only_path,
     _text_token_set,
@@ -377,6 +379,7 @@ def retrieve_graph(index: SQLiteIndex, query: str, provider: EmbeddingProvider |
     concept_groups, _concept_labels = _concept_groups(query)
     wants_test = _has_test_intent(query, qwords) or bool(qterms & _TEST_INTENT_WORDS)
     wants_type = bool(qwords & _TYPE_INTENT_WORDS) or bool(qterms & _TYPE_INTENT_WORDS)
+    wants_non_prod = bool(qwords & _NON_PROD_INTENT_WORDS)
     # Per-call memoization prevents repeatedly tokenizing the same chunks/paths across BFS hops and seeds.
     overlap_cache: dict[str, tuple[int, int]] = {}
     path_hits_cache: dict[str, int] = {}
@@ -540,45 +543,85 @@ def retrieve_graph(index: SQLiteIndex, query: str, provider: EmbeddingProvider |
                         old = context.get(chunk.id)
                         if old is None or _candidate_key(candidate) < _candidate_key(old):
                             context[chunk.id] = candidate
-    # Track how many distinct seeds directly call each callee chunk (relevance-gated).
+    # Track verified direct callees from seeds — INCLUDING same-file local calls —
+    # strictly gated on query-concept relevance so generic utilities are never promoted.
     seed_callers_by_callee: dict[str, set[str]] = defaultdict(set)
+    seed_call_counts_by_callee: dict[str, int] = defaultdict(int)
+    top_seed_id_for_callees = (
+        sorted(seed_hits, key=lambda h: (h.seed_rank, h.chunk.id))[0].chunk.id
+        if seed_hits else None
+    )
+    direct_callee_hits: dict[str, GraphRetrievalHit] = {}
     if direction in ("dependencies", "both"):
         for seed in seed_hits:
             for edge in calls_from.get(seed.chunk.id, ()):
                 callee_id = edge["callee_chunk_id"]
-                if callee_id not in seed_ids and callee_id in chunks_by_id:
-                    seed_callers_by_callee[callee_id].add(seed.chunk.id)
+                if callee_id in seed_ids or callee_id not in chunks_by_id:
+                    continue
+                seed_callers_by_callee[callee_id].add(seed.chunk.id)
+                seed_call_counts_by_callee[callee_id] += 1
+                if callee_id not in direct_callee_hits:
+                    callee_chunk = chunks_by_id[callee_id]
+                    same_file = callee_chunk.path == seed.chunk.path
+                    step_obj = None if same_file else _sql_step(seed.chunk.path, callee_chunk.path, "dependency", best_edge)
+                    route_tuple = (callee_chunk.path,) if same_file else (seed.chunk.path, callee_chunk.path)
+                    steps_tuple = () if step_obj is None else (step_obj,)
+                    direct_callee_hits[callee_id] = GraphRetrievalHit(
+                        callee_chunk, 0, seed.score * 0.85, "graph_context",
+                        seed.chunk.id, seed.seed_rank, seed.score, route_tuple, steps_tuple,
+                    )
 
-    def _is_relevant_shared_callee(chunk: Chunk) -> bool:
-        if len(seed_callers_by_callee.get(chunk.id, ())) < 2:
-            return False
+    def _is_relevant_promoted_callee(chunk: Chunk) -> bool:
         if _is_test_path(chunk.path) and not wants_test:
             return False
         if _is_type_only_path(chunk.path) and not wants_type:
             return False
+        if _is_non_prod_path(chunk.path) and not wants_non_prod:
+            return False
         if not qterms:
             return False
         name_hit = bool(chunk.name and (_query_terms(chunk.name) & qterms))
+        if not name_hit and chunk.name:
+            # Allow stem-aligned symbol matches (e.g. "finalize" matching "finalizing"/"finaliz").
+            name_toks = _text_token_set(chunk.name)
+            name_hit = any(bool(g & name_toks) for g in concept_groups)
         path_hit = _cached_path_hits(chunk.path) > 0
-        return name_hit or path_hit
+        caller_set = seed_callers_by_callee.get(chunk.id, ())
+        # Shared callee called by >= 2 distinct seeds with name or path match.
+        if len(caller_set) >= 2 and (name_hit or path_hit):
+            return True
+        # Direct callee of the #1 seed whose own symbol name matches a query concept.
+        if (
+            top_seed_id_for_callees is not None
+            and top_seed_id_for_callees in caller_set
+            and name_hit
+            and chunk.kind in ("function", "method", "class")
+        ):
+            return True
+        return False
 
     shared_callee_ids = {
         cid for cid in seed_callers_by_callee
-        if cid in chunks_by_id and _is_relevant_shared_callee(chunks_by_id[cid])
+        if cid in chunks_by_id and _is_relevant_promoted_callee(chunks_by_id[cid])
     }
 
     fresh_at_end, newly_stale = _fresh_paths(root, files)
     stale.update(newly_stale)
     fresh_seeds = [hit for hit in seed_hits
                    if all(path in fresh_at_end for path in hit.dependency_path)]
-    # Collect top shared relevant callees discovered from >= 2 seeds (excluding generic utilities
-    # whose name/path do not match any query concept).
+    # Collect top verified relevant callees (cross-file from context OR same-file direct calls).
+    promoted_pool: dict[str, GraphRetrievalHit] = {}
+    for cid in shared_callee_ids:
+        cand = context.get(cid) or direct_callee_hits.get(cid)
+        if cand is not None and all(path in fresh_at_end for path in cand.dependency_path):
+            promoted_pool[cid] = cand
     shared_callee_hits = sorted(
-        (
-            hit for cid, hit in context.items()
-            if cid in shared_callee_ids and all(path in fresh_at_end for path in hit.dependency_path)
+        promoted_pool.values(),
+        key=lambda h: (
+            -len(seed_callers_by_callee.get(h.chunk.id, ())),
+            -seed_call_counts_by_callee.get(h.chunk.id, 0),
+            _candidate_key(h),
         ),
-        key=lambda h: (-len(seed_callers_by_callee.get(h.chunk.id, ())), _candidate_key(h)),
     )[:2]
     # When user explicitly asks for callers/usages (`direction == "dependents"`),
     # promote verified callers of the #1 seed (from either context or other seeds)

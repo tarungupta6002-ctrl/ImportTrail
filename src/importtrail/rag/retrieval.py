@@ -36,11 +36,13 @@ _CLASS_INTENT_WORDS: frozenset[str] = frozenset(_RANKING_RULES["class_intent_wor
 _TYPE_INTENT_WORDS: frozenset[str] = frozenset(_RANKING_RULES["type_intent_words"])
 _ROUTE_INTENT_WORDS: frozenset[str] = frozenset(_RANKING_RULES["route_intent_words"])
 _UI_INTENT_WORDS: frozenset[str] = frozenset(_RANKING_RULES["ui_intent_words"])
+_NON_PROD_INTENT_WORDS: frozenset[str] = frozenset(_RANKING_RULES["non_prod_intent_words"])
 _TEST_PATH_SUBSTRINGS: tuple[str, ...] = tuple(_RANKING_RULES["test_path_substrings"])
 _TEST_PATH_DIRS: tuple[str, ...] = tuple(_RANKING_RULES["test_path_dirs"])
 _TYPE_ONLY_EXTENSIONS: tuple[str, ...] = tuple(_RANKING_RULES["type_only_extensions"])
 _TYPE_ONLY_BASENAMES: frozenset[str] = frozenset(_RANKING_RULES["type_only_basenames"])
 _TYPE_PATH_DIRS: tuple[str, ...] = tuple(_RANKING_RULES["type_path_dirs"])
+_NON_PROD_DIRS: tuple[str, ...] = tuple(_RANKING_RULES["non_prod_dirs"])
 _HTTP_ROUTE_BASENAMES: frozenset[str] = frozenset(_RANKING_RULES["http_route_basenames"])
 _HTTP_ROUTE_DIRS: tuple[str, ...] = tuple(_RANKING_RULES["http_route_dirs"])
 _CORE_LIB_DIRS: tuple[str, ...] = tuple(_RANKING_RULES["core_lib_dirs"])
@@ -57,6 +59,8 @@ def _stem_token(word: str) -> str:
     if word.endswith("ation") and len(word) > 6:
         return word[:-3]
     if word.endswith(("ition", "ution", "etion")) and len(word) > 6:
+        return word[:-3]
+    if word.endswith("tion") and len(word) > 6 and word[-5] not in "aiu":
         return word[:-3]
     if word.endswith("ies") and len(word) > 4:
         return word[:-3] + "y"
@@ -371,6 +375,11 @@ def _is_http_route_path(path: str) -> bool:
     return any(low.startswith(f"{d}/") or f"/{d}/" in low for d in _HTTP_ROUTE_DIRS)
 
 
+def _is_non_prod_path(path: str) -> bool:
+    low = path.replace("\\", "/").lower()
+    return any(low.startswith(f"{d}/") or f"/{d}/" in low for d in _NON_PROD_DIRS)
+
+
 def _is_core_lib_path(path: str) -> bool:
     low = path.replace("\\", "/").lower()
     return any(low.startswith(f"{d}/") or f"/{d}/" in low for d in _CORE_LIB_DIRS)
@@ -410,6 +419,8 @@ def _file_role_multiplier(path: str, query_words: set[str], *, wants_test: bool 
         return _ROLE_MULTS["non_type_when_type_requested"]
     if is_type_only:
         return _ROLE_MULTS["type_unrequested"]
+    if _is_non_prod_path(path) and not (query_words & _NON_PROD_INTENT_WORDS):
+        return _ROLE_MULTS["non_prod_unrequested"]
     is_cli = low.startswith("bin/") or "/bin/" in low
     is_script = is_cli or low.startswith("scripts/") or "/seed-" in low or low.startswith("seed-")
     if is_script:

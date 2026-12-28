@@ -36,6 +36,19 @@ export const CONCEPT_EQUIVALENTS: Readonly<Record<string, readonly string[]>> = 
   configuration: ['config', 'configure', 'configured'],
   deserialize: ['deserialization', 'deserialized', 'deserializer'],
   deserialization: ['deserialize', 'deserialized', 'deserializer'],
+  describe: ['described', 'describing', 'description'],
+  described: ['describe', 'describing', 'description'],
+  describing: ['describe', 'described', 'description'],
+  description: ['describe', 'described', 'describing'],
+  evict: ['evicted', 'evicting', 'eviction'],
+  evicted: ['evict', 'evicting', 'eviction'],
+  evicting: ['evict', 'evicted', 'eviction'],
+  eviction: ['evict', 'evicted', 'evicting'],
+  generate: ['generated', 'generating', 'generation', 'generator'],
+  generated: ['generate', 'generating', 'generation', 'generator'],
+  generating: ['generate', 'generated', 'generation', 'generator'],
+  generation: ['generate', 'generated', 'generating', 'generator'],
+  generator: ['generate', 'generated', 'generating', 'generation'],
   handle: ['handler', 'handlers', 'handling'],
   handler: ['handle', 'handling', 'handlers'],
   handling: ['handle', 'handler', 'handlers'],
@@ -70,6 +83,10 @@ export const CONCEPT_EQUIVALENTS: Readonly<Record<string, readonly string[]>> = 
   routing: ['route', 'router', 'routes'],
   serialization: ['serialize', 'serialized', 'serializer'],
   serialize: ['serialization', 'serialized', 'serializer'],
+  stringify: ['stringified', 'stringifying', 'stringification'],
+  stringified: ['stringify', 'stringifying', 'stringification'],
+  stringifying: ['stringify', 'stringified', 'stringification'],
+  stringification: ['stringify', 'stringified', 'stringifying'],
   tokenization: ['tokenize', 'tokenized', 'tokenizer'],
   tokenize: ['tokenization', 'tokenized', 'tokenizer'],
   valid: ['validate', 'validated', 'validation', 'validator'],
@@ -103,12 +120,21 @@ export const UI_INTENT_WORDS = new Set([
   'banner', 'button', 'card', 'component', 'components', 'dialog',
   'drawer', 'footer', 'header', 'modal', 'page', 'panel',
 ]);
+export const NON_PROD_INTENT_WORDS = new Set([
+  'bench', 'benchmark', 'benchmarks', 'demo', 'demos', 'doc', 'docs',
+  'documentation', 'example', 'examples', 'guide', 'perf', 'performance',
+  'readme', 'sample', 'samples',
+]);
 
 export const TEST_PATH_SUBSTRINGS = ['.test.', '.spec.', '.test-d.'] as const;
 export const TEST_PATH_DIRS = ['test', 'tests', '__tests__', 'test-d'] as const;
 export const TYPE_ONLY_EXTENSIONS = ['.d.ts', '.d.mts', '.d.cts'] as const;
 export const TYPE_ONLY_BASENAMES = ['types.ts', 'types.tsx', 'interfaces.ts'] as const;
 export const TYPE_PATH_DIRS = ['types', 'typings'] as const;
+export const NON_PROD_DIRS = [
+  'bench', 'benchmark', 'benchmarks', '__performance_tests__',
+  'demo', 'demos', 'doc', 'docs', 'example', 'examples', 'samples',
+] as const;
 export const HTTP_ROUTE_BASENAMES = ['route.ts', 'route.tsx', 'route.js', 'route.jsx', 'route.mjs'] as const;
 export const HTTP_ROUTE_DIRS = ['app/api', 'pages/api', 'controllers', 'routes'] as const;
 export const CORE_LIB_DIRS = ['lib', 'core', 'utils', 'graph', 'ml', 'rag'] as const;
@@ -120,6 +146,7 @@ export const ROLE_MULTIPLIERS = {
   type_unrequested: 0.55,
   type_requested: 1.30,
   non_type_when_type_requested: 0.85,
+  non_prod_unrequested: 0.45,
   script_unrequested: 0.66,
   cli_requested: 1.12,
   http_route_broad: 0.80,
@@ -132,6 +159,9 @@ export function stemToken(word: string): string {
   if ((word.endsWith('ization') || word.endsWith('isation')) && word.length > 8) return word.slice(0, -5);
   if (word.endsWith('ation') && word.length > 6) return word.slice(0, -3);
   if ((word.endsWith('ition') || word.endsWith('ution') || word.endsWith('etion')) && word.length > 6) {
+    return word.slice(0, -3);
+  }
+  if (word.endsWith('tion') && word.length > 6 && !'aiu'.includes(word[word.length - 5])) {
     return word.slice(0, -3);
   }
   if (word.endsWith('ies') && word.length > 4) return `${word.slice(0, -3)}y`;
@@ -172,6 +202,11 @@ export function isHttpRoutePath(path: string): boolean {
   const base = low.slice(low.lastIndexOf('/') + 1);
   if (HTTP_ROUTE_BASENAMES.some((b) => base === b)) return true;
   return HTTP_ROUTE_DIRS.some((dir) => low.startsWith(`${dir}/`) || low.includes(`/${dir}/`));
+}
+
+export function isNonProdPath(path: string): boolean {
+  const low = path.replace(/\\/g, '/').toLowerCase();
+  return NON_PROD_DIRS.some((dir) => low.startsWith(`${dir}/`) || low.includes(`/${dir}/`));
 }
 
 export function isCoreLibPath(path: string): boolean {

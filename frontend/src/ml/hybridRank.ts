@@ -12,9 +12,11 @@ import {
   UI_INTENT_WORDS as FRAMEWORK_UI_INTENT,
   isCoreLibPath,
   isHttpRoutePath,
+  isNonProdPath,
   isTestPath,
   isTypeOnlyPath,
   isTypePath,
+  NON_PROD_INTENT_WORDS as NON_PROD_INTENT,
   stemToken as stem,
 } from './rankingRules';
 
@@ -388,6 +390,9 @@ export function roleMultiplier(query: string, path: string, rawWords: Set<string
     return isTypePath(path) ? ROLE_MULTIPLIERS.type_requested : ROLE_MULTIPLIERS.non_type_when_type_requested;
   }
   if (isTypeOnlyPath(path)) return ROLE_MULTIPLIERS.type_unrequested;
+  if (isNonProdPath(path) && ![...rawWords].some((w) => NON_PROD_INTENT.has(w))) {
+    return ROLE_MULTIPLIERS.non_prod_unrequested;
+  }
   const isCli = low.startsWith('bin/') || low.includes('/bin/');
   const isScript = isCli || low.startsWith('scripts/') || low.includes('/seed-') || low.startsWith('seed-');
   if (isScript) {
