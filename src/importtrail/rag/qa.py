@@ -66,6 +66,9 @@ _CALLEE_INTENT_RE = re.compile(
     r"implementation of|internal(?:s|ly)?|helper(?:s)?)\b",
     re.IGNORECASE,
 )
+# A leading request verb tells the assistant what to do; it is not a concept to find in code.
+_REQUEST_VERB_RE = re.compile(
+    r"^\s*(?:please\s+)?(?:explain|describe|summari[sz]e)\s+(?=\w)", re.IGNORECASE)
 _FOLLOWUP_RE = re.compile(
     r"(?:^\s*(?:and|also|what about|how about|why does|why is|where else|can it|does it|"
     r"when does|what if|is there)\b|\b(?:it|its|this|that|they|them|their|there|above|same)\b)",
@@ -168,8 +171,9 @@ def _clean_for_llm(value: str, *, multiline: bool = False) -> str:
 
 
 def _retrieval_query_for_graph(query: str) -> str:
-    """Strip conversational traversal meta-words after _infer_direction() consumed them."""
-    stripped = re.sub(r"\s+", " ", _TRAVERSAL_META_RE.sub(" ", query)).strip(" ?!,.;:")
+    """Strip request verbs and the traversal meta-words _infer_direction() consumed."""
+    stripped = _TRAVERSAL_META_RE.sub(" ", _REQUEST_VERB_RE.sub("", query))
+    stripped = re.sub(r"\s+", " ", stripped).strip(" ?!,.;:")
     return stripped if len(stripped) >= 2 else query
 
 

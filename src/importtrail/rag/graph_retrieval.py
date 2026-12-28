@@ -303,9 +303,11 @@ def retrieve_graph(index: SQLiteIndex, query: str, provider: EmbeddingProvider |
     if base.configuration_stale:
         return GraphRetrievalReport(query, direction, max_hops, (), base.stale_files,
                                     True, 0, 0)
-    if not base.hits and not seed_chunk_ids:
+    if not base.hits:
+        # Client hints may refine verified evidence but never replace it: IDs carry no proof of
+        # relevance, and sharing one query word with a chunk does not make a question answerable.
         return GraphRetrievalReport(query, direction, max_hops, (), base.stale_files,
-                                    False, 0, 0)
+                                    False, 0, 0, 0, len(set(seed_chunk_ids)))
     root = Path(index.metadata.repository_root)
     with index.snapshot():
         if index.needs_rebuild:
@@ -479,8 +481,8 @@ def retrieve_graph(index: SQLiteIndex, query: str, provider: EmbeddingProvider |
     # AND require query-concept relevance so unrelated/adversarial hints cannot bypass safeguards.
     hints_accepted = 0
     hints_rejected = 0
-    if seed_chunk_ids:
-        base_top_score = seed_hits[0].score if seed_hits else 0.05
+    if seed_chunk_ids and seed_hits:
+        base_top_score = seed_hits[0].score
         hint_rank = len(seed_hits) + 1
         for raw_id in dict.fromkeys(seed_chunk_ids[:20]):
             if raw_id in seed_ids:
@@ -503,9 +505,6 @@ def retrieve_graph(index: SQLiteIndex, query: str, provider: EmbeddingProvider |
             ))
             seed_ids.add(chunk.id)
             hint_rank += 1
-        if not seed_hits:
-            return GraphRetrievalReport(query, direction, max_hops, (), tuple(sorted(stale)),
-                                        False, 0, 0, hints_accepted, hints_rejected)
     context: dict[str, GraphRetrievalHit] = {}
     if max_hops and context_limit and file_limit:
         for seed in seed_hits:

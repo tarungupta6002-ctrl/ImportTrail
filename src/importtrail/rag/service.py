@@ -233,7 +233,7 @@ def search_codebase_lexical(root: Path | str, query: str, *,
                 limit=limit,
                 seed_chunk_ids=hints,
                 filter_stop_words=True,
-                require_coverage=not bool(hints),
+                require_coverage=True,
             )
         return retrieve(index, query, mode="lexical", provider=None, limit=limit)
 
