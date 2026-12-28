@@ -12,7 +12,7 @@ import networkx as nx
 from importtrail.ml.embeddings import EmbeddingProvider
 from importtrail.ml.models import Chunk
 from importtrail.models import ImportKind, ImportRecord
-from importtrail.rag.retrieval import _fresh_paths, retrieve
+from importtrail.rag.retrieval import _fresh_paths, _is_test_path, _is_type_only_path, extract_query_terms, retrieve
 from importtrail.rag.storage import SQLiteIndex
 
 TraversalDirection = Literal["dependencies", "dependents", "both"]
@@ -353,7 +353,7 @@ def retrieve_graph(index: SQLiteIndex, query: str, provider: EmbeddingProvider |
         calls_from[caller_id].append(edge)
         calls_to[callee_id].append(edge)
 
-    qterms = _query_terms(query)
+    qterms = _query_terms(query) | {t.lower() for t in extract_query_terms(query) if len(t) >= 2}
     wants_test = bool(qterms & {"test", "tests", "spec", "specs", "mock", "fixture"})
     wants_type = bool(qterms & {"type", "types", "dts", "declaration", "interface", "signature"})
     # Per-call memoization prevents repeatedly tokenizing the same chunks/paths across BFS hops and seeds.
@@ -507,19 +507,62 @@ def retrieve_graph(index: SQLiteIndex, query: str, provider: EmbeddingProvider |
                         old = context.get(chunk.id)
                         if old is None or _candidate_key(candidate) < _candidate_key(old):
                             context[chunk.id] = candidate
+    # Track how many distinct seeds directly call each callee chunk (relevance-gated).
+    seed_callers_by_callee: dict[str, set[str]] = defaultdict(set)
+    if direction in ("dependencies", "both"):
+        for seed in seed_hits:
+            for edge in calls_from.get(seed.chunk.id, ()):
+                callee_id = edge["callee_chunk_id"]
+                if callee_id not in seed_ids and callee_id in chunks_by_id:
+                    seed_callers_by_callee[callee_id].add(seed.chunk.id)
+
+    def _is_relevant_shared_callee(chunk: Chunk) -> bool:
+        if len(seed_callers_by_callee.get(chunk.id, ())) < 2:
+            return False
+        if _is_test_path(chunk.path) and not wants_test:
+            return False
+        if _is_type_only_path(chunk.path) and not wants_type:
+            return False
+        if not qterms:
+            return False
+        name_hit = bool(chunk.name and (_query_terms(chunk.name) & qterms))
+        path_hit = _cached_path_hits(chunk.path) > 0
+        return name_hit or path_hit
+
+    shared_callee_ids = {
+        cid for cid in seed_callers_by_callee
+        if cid in chunks_by_id and _is_relevant_shared_callee(chunks_by_id[cid])
+    }
+
     fresh_at_end, newly_stale = _fresh_paths(root, files)
     stale.update(newly_stale)
     fresh_seeds = [hit for hit in seed_hits
                    if all(path in fresh_at_end for path in hit.dependency_path)]
-    # Preserve relevant original seeds first so neighbor expansion never evicts a matched seed.
-    kept_seeds = sorted(fresh_seeds, key=lambda h: (h.seed_rank, h.chunk.id))[:limit]
-    remaining_slots = max(0, limit - len(kept_seeds))
+    # Collect top shared relevant callees discovered from >= 2 seeds (excluding generic utilities
+    # whose name/path do not match any query concept).
+    shared_callee_hits = sorted(
+        (
+            hit for cid, hit in context.items()
+            if cid in shared_callee_ids and all(path in fresh_at_end for path in hit.dependency_path)
+        ),
+        key=lambda h: (-len(seed_callers_by_callee.get(h.chunk.id, ())), _candidate_key(h)),
+    )[:2]
+    promoted_ids = {hit.chunk.id for hit in shared_callee_hits}
+    # Preserve top seeds; when shared relevant callees were found in dependency traversal,
+    # reserve slots within the final limit so thin callers cannot crowd out core implementations.
+    all_seeds_sorted = sorted(fresh_seeds, key=lambda h: (h.seed_rank, h.chunk.id))
+    seed_budget = max(1, limit - len(shared_callee_hits)) if (shared_callee_hits and limit >= 3) else limit
+    kept_seeds = all_seeds_sorted[:seed_budget]
+    remaining_slots = max(0, limit - len(kept_seeds) - len(shared_callee_hits))
     # Enforce per-file diversity across final graph_context results deterministically.
     ranked_context_all = sorted((hit for hit in context.values()
-                                 if all(path in fresh_at_end for path in hit.dependency_path)),
+                                 if hit.chunk.id not in promoted_ids
+                                 and all(path in fresh_at_end for path in hit.dependency_path)),
                                 key=_candidate_key)
     diverse_context: list[GraphRetrievalHit] = []
     per_file_count: dict[str, int] = defaultdict(int)
+    for hit in shared_callee_hits:
+        per_file_count[hit.chunk.path] += 1
     for hit in ranked_context_all:
         if len(diverse_context) >= min(context_limit, remaining_slots):
             break
@@ -527,7 +570,11 @@ def retrieve_graph(index: SQLiteIndex, query: str, provider: EmbeddingProvider |
             continue
         diverse_context.append(hit)
         per_file_count[hit.chunk.path] += 1
-    ranked = [*kept_seeds, *diverse_context]
+    # Place promoted shared callees right after the #1 seed (keeping #1 seed intact).
+    if shared_callee_hits and kept_seeds:
+        ranked = [kept_seeds[0], *shared_callee_hits, *kept_seeds[1:], *diverse_context]
+    else:
+        ranked = [*kept_seeds, *shared_callee_hits, *diverse_context]
     hits = tuple(_attach_v3_meta(replace(hit, rank=rank)) for rank, hit in enumerate(ranked, 1))
     return GraphRetrievalReport(query, direction, max_hops, hits, tuple(sorted(stale)),
                                 False, sum(hit.reason == "hybrid_seed" for hit in hits),

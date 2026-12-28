@@ -678,14 +678,19 @@ def _compute_evidence_digest(repo_scope: str, evidence: list[dict[str, Any]]) ->
 def _order_multifile_candidates(
     candidates: list[tuple[Any, str, tuple[GraphStep, ...], tuple[str, ...], tuple[dict[str, Any], ...], tuple[dict[str, Any], ...]]],
 ) -> list[tuple[Any, str, tuple[GraphStep, ...], tuple[str, ...], tuple[dict[str, Any], ...], tuple[dict[str, Any], ...]]]:
-    """Prioritize seed results while ensuring multi-file diversity when available."""
+    """Promote a different-file seed into slot 2 without evicting seeds past the limit."""
     if len(candidates) <= 1:
         return candidates
     first_path = candidates[0][0].path
-    second_file_idx = next((i for i, item in enumerate(candidates[1:], 1) if item[0].path != first_path), None)
+    second_file_idx = next(
+        (
+            i for i, item in enumerate(candidates[1:], 1)
+            if item[0].path != first_path and item[1] in ("hybrid_seed", "lexical_match")
+        ),
+        None,
+    )
     if second_file_idx is None or second_file_idx <= 2:
         return candidates
-    # Promote the highest-ranked different-file chunk into slot 2 so tight budgets retain multi-file context.
     reordered = list(candidates)
     promoted = reordered.pop(second_file_idx)
     reordered.insert(1, promoted)
@@ -762,7 +767,7 @@ def _build_evidence_bundle(
                               require_coverage=True)
             raw_candidates = tuple((hit.chunk, "lexical_match", (), (hit.chunk.path,), (), ())
                                    for hit in result.hits)
-            candidates = _order_multifile_candidates(_dedupe_overlapping(raw_candidates))[:limit]
+            candidates = _order_multifile_candidates(_dedupe_overlapping(raw_candidates)[:limit])
         elif retrieval in ("lexical_graph", "browser_hybrid_graph"):
             # Require keyword concept coverage only when no validated browser hybrid hints exist.
             require_cov = not bool(valid_hint_ids)
@@ -785,7 +790,7 @@ def _build_evidence_bundle(
                  hit.symbol_docs, hit.call_edges)
                 for hit in result.hits
             )
-            candidates = _order_multifile_candidates(_dedupe_overlapping(raw_candidates))[:limit]
+            candidates = _order_multifile_candidates(_dedupe_overlapping(raw_candidates)[:limit])
         elif retrieval == "graph":
             assert embedding_provider is not None
             result = retrieve_graph(index, effective_query, embedding_provider,
@@ -798,13 +803,13 @@ def _build_evidence_bundle(
                  hit.symbol_docs, hit.call_edges)
                 for hit in result.hits
             )
-            candidates = _order_multifile_candidates(_dedupe_overlapping(raw_candidates))[:limit]
+            candidates = _order_multifile_candidates(_dedupe_overlapping(raw_candidates)[:limit])
         else:
             assert embedding_provider is not None
             result = retrieve(index, effective_query, provider=embedding_provider, limit=limit)
             raw_candidates = tuple((hit.chunk, "hybrid_seed", (), (hit.chunk.path,), (), ())
                                    for hit in result.hits)
-            candidates = _order_multifile_candidates(_dedupe_overlapping(raw_candidates))[:limit]
+            candidates = _order_multifile_candidates(_dedupe_overlapping(raw_candidates)[:limit])
     except (RuntimeError, OSError, ValueError):
         return _EvidenceBundle(
             "retrieval_error", retrieval, out_dir, effective_query, None, [], {}, None, (),

@@ -416,12 +416,14 @@ def _has_test_intent(query: str, query_words: set[str]) -> bool:
 
 
 def _file_role_multiplier(path: str, query_words: set[str], *, wants_test: bool | None = None) -> float:
-    """Apply intent-aware weighting to test/seed/script/type and UI page files."""
+    """Apply intent-aware weighting to test/seed/script/type, HTTP routes, and UI files."""
     low = path.lower()
+    base = low.rsplit("/", 1)[-1]
     if wants_test is None:
         wants_test = bool(query_words & _TEST_INTENT_WORDS)
     wants_script = bool(query_words & _SCRIPT_INTENT_WORDS)
     wants_ui = bool(query_words & {"page", "modal", "button", "dialog", "banner", "header", "footer", "drawer", "panel", "card", "component"})
+    wants_route = bool(query_words & {"route", "routes", "endpoint", "endpoints", "controller", "controllers", "middleware", "api", "http", "request", "requests", "response", "webhook"})
     if _is_test_path(path) and not wants_test:
         return 0.60
     if _is_type_only_path(path) and not (query_words & _TYPE_INTENT_WORDS):
@@ -432,10 +434,21 @@ def _file_role_multiplier(path: str, query_words: set[str], *, wants_test: bool 
         if wants_script:
             return 1.12 if is_cli else 1.0
         return 0.66
+    # Separate HTTP route/endpoint wrappers from core shared library modules unless route intent is explicit.
+    is_http_route = (
+        base in ("route.ts", "route.tsx", "route.js", "route.jsx", "route.mjs")
+        or "/app/api/" in low or low.startswith("app/api/")
+        or "/pages/api/" in low or low.startswith("pages/api/")
+        or "/controllers/" in low or low.startswith("controllers/")
+    )
+    if is_http_route:
+        return 1.08 if wants_route else 0.80
     # Prefer core logic modules over UI wrapper components unless the query asks for UI.
     if not wants_ui and (
         "/lib/" in low or low.startswith("lib/")
-        or "/graph/" in low or "/api/" in low or "/ml/" in low or "/rag/" in low
+        or "/core/" in low or low.startswith("core/")
+        or "/utils/" in low or low.startswith("utils/")
+        or "/graph/" in low or "/ml/" in low or "/rag/" in low
     ):
         return 1.16
     return 1.0
