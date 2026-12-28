@@ -71,6 +71,7 @@ where = ["src"]
 [tool.setuptools.package-data]
 importtrail = ["py.typed"]
 "importtrail.api" = ["static/*", "static/assets/*"]
+"importtrail.rag" = ["ranking_rules.json"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

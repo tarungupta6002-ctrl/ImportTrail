@@ -5,6 +5,7 @@ prune evaluation/phase33e
 prune evaluation/phase33e_real
 recursive-include tests *.py
 recursive-include src/importtrail/api/static *
+include src/importtrail/rag/ranking_rules.json
 include .env.example
 include README.md
 include README.pypi.md

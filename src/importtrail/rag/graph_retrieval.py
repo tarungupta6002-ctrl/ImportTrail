@@ -12,7 +12,18 @@ import networkx as nx
 from importtrail.ml.embeddings import EmbeddingProvider
 from importtrail.ml.models import Chunk
 from importtrail.models import ImportKind, ImportRecord
-from importtrail.rag.retrieval import _fresh_paths, _is_test_path, _is_type_only_path, extract_query_terms, retrieve
+from importtrail.rag.retrieval import (
+    _TEST_INTENT_WORDS,
+    _TYPE_INTENT_WORDS,
+    _concept_groups,
+    _fresh_paths,
+    _has_test_intent,
+    _is_test_path,
+    _is_type_only_path,
+    _text_token_set,
+    extract_query_terms,
+    retrieve,
+)
 from importtrail.rag.storage import SQLiteIndex
 
 TraversalDirection = Literal["dependencies", "dependents", "both"]
@@ -83,14 +94,22 @@ class GraphRetrievalReport:
     configuration_stale: bool
     seed_count: int
     context_count: int
+    hints_accepted: int = 0
+    hints_rejected: int = 0
 
     def to_dict(self) -> dict[str, Any]:
         """Return a deterministic JSON-native report."""
-        return {"query": self.query, "direction": self.direction,
-                "max_hops": self.max_hops, "hits": [hit.to_dict() for hit in self.hits],
-                "stale_files": list(self.stale_files),
-                "configuration_stale": self.configuration_stale,
-                "seed_count": self.seed_count, "context_count": self.context_count}
+        payload: dict[str, Any] = {
+            "query": self.query, "direction": self.direction,
+            "max_hops": self.max_hops, "hits": [hit.to_dict() for hit in self.hits],
+            "stale_files": list(self.stale_files),
+            "configuration_stale": self.configuration_stale,
+            "seed_count": self.seed_count, "context_count": self.context_count,
+        }
+        if self.hints_accepted or self.hints_rejected:
+            payload["hints_accepted"] = self.hints_accepted
+            payload["hints_rejected"] = self.hints_rejected
+        return payload
 
 
 def _neighbors(graph: nx.DiGraph, path: str, direction: TraversalDirection,
@@ -353,9 +372,11 @@ def retrieve_graph(index: SQLiteIndex, query: str, provider: EmbeddingProvider |
         calls_from[caller_id].append(edge)
         calls_to[callee_id].append(edge)
 
+    qwords = {t.lower() for t in _QUERY_TOKEN_RE.findall(query)}
     qterms = _query_terms(query) | {t.lower() for t in extract_query_terms(query) if len(t) >= 2}
-    wants_test = bool(qterms & {"test", "tests", "spec", "specs", "mock", "fixture"})
-    wants_type = bool(qterms & {"type", "types", "dts", "declaration", "interface", "signature"})
+    concept_groups, _concept_labels = _concept_groups(query)
+    wants_test = _has_test_intent(query, qwords) or bool(qterms & _TEST_INTENT_WORDS)
+    wants_type = bool(qwords & _TYPE_INTENT_WORDS) or bool(qterms & _TYPE_INTENT_WORDS)
     # Per-call memoization prevents repeatedly tokenizing the same chunks/paths across BFS hops and seeds.
     overlap_cache: dict[str, tuple[int, int]] = {}
     path_hits_cache: dict[str, int] = {}
@@ -451,16 +472,28 @@ def retrieve_graph(index: SQLiteIndex, query: str, provider: EmbeddingProvider |
     seed_ids = {hit.chunk.id for hit in seeds}
     seed_hits = [GraphRetrievalHit(hit.chunk, 0, hit.score, "hybrid_seed", hit.chunk.id,
                                    hit.rank, hit.score, (hit.chunk.path,), ()) for hit in seeds]
-    # Merge validated client-supplied hint chunk IDs strictly against fresh repo chunks.
+    # Merge validated client-supplied hint chunk IDs strictly against fresh repo chunks
+    # AND require query-concept relevance so unrelated/adversarial hints cannot bypass safeguards.
+    hints_accepted = 0
+    hints_rejected = 0
     if seed_chunk_ids:
         base_top_score = seed_hits[0].score if seed_hits else 0.05
         hint_rank = len(seed_hits) + 1
         for raw_id in dict.fromkeys(seed_chunk_ids[:20]):
             if raw_id in seed_ids:
+                hints_accepted += 1
                 continue
             chunk = chunks_by_id.get(raw_id)
             if chunk is None or chunk.path not in valid_paths:
+                hints_rejected += 1
                 continue
+            if concept_groups:
+                hint_toks = _text_token_set(f"{chunk.path} {chunk.name or ''} {chunk.text[:4500]}")
+                matches_concept = any(bool(group & hint_toks) for group in concept_groups)
+                if not matches_concept:
+                    hints_rejected += 1
+                    continue
+            hints_accepted += 1
             score = max(0.01, base_top_score * 0.92)
             seed_hits.append(GraphRetrievalHit(
                 chunk, 0, score, "hybrid_seed", chunk.id, hint_rank, score, (chunk.path,), ()
@@ -469,7 +502,7 @@ def retrieve_graph(index: SQLiteIndex, query: str, provider: EmbeddingProvider |
             hint_rank += 1
         if not seed_hits:
             return GraphRetrievalReport(query, direction, max_hops, (), tuple(sorted(stale)),
-                                        False, 0, 0)
+                                        False, 0, 0, hints_accepted, hints_rejected)
     context: dict[str, GraphRetrievalHit] = {}
     if max_hops and context_limit and file_limit:
         for seed in seed_hits:
@@ -547,13 +580,43 @@ def retrieve_graph(index: SQLiteIndex, query: str, provider: EmbeddingProvider |
         ),
         key=lambda h: (-len(seed_callers_by_callee.get(h.chunk.id, ())), _candidate_key(h)),
     )[:2]
-    promoted_ids = {hit.chunk.id for hit in shared_callee_hits}
-    # Preserve top seeds; when shared relevant callees were found in dependency traversal,
-    # reserve slots within the final limit so thin callers cannot crowd out core implementations.
-    all_seeds_sorted = sorted(fresh_seeds, key=lambda h: (h.seed_rank, h.chunk.id))
-    seed_budget = max(1, limit - len(shared_callee_hits)) if (shared_callee_hits and limit >= 3) else limit
+    # When user explicitly asks for callers/usages (`direction == "dependents"`),
+    # promote verified callers of the #1 seed (from either context or other seeds)
+    # ahead of the definition without losing the definition.
+    promoted_caller_hits: list[GraphRetrievalHit] = []
+    if direction == "dependents" and fresh_seeds:
+        all_seeds_tmp = sorted(fresh_seeds, key=lambda h: (h.seed_rank, h.chunk.id))
+        top_seed_id = all_seeds_tmp[0].chunk.id
+        candidate_pool: dict[str, GraphRetrievalHit] = {
+            h.chunk.id: h for h in all_seeds_tmp[1:]
+        }
+        for cid, hit in context.items():
+            candidate_pool.setdefault(cid, hit)
+        verified_caller_ids = {
+            edge["caller_chunk_id"] for edge in calls_to.get(top_seed_id, ())
+            if edge["caller_chunk_id"] in candidate_pool
+        }
+        if verified_caller_ids:
+            promoted_caller_hits = sorted(
+                (
+                    candidate_pool[cid] for cid in verified_caller_ids
+                    if all(path in fresh_at_end for path in candidate_pool[cid].dependency_path)
+                    and (wants_test or not _is_test_path(candidate_pool[cid].chunk.path))
+                    and (wants_type or not _is_type_only_path(candidate_pool[cid].chunk.path))
+                ),
+                key=_candidate_key,
+            )[:2]
+    promoted_hits = promoted_caller_hits if promoted_caller_hits else shared_callee_hits
+    promoted_ids = {hit.chunk.id for hit in promoted_hits}
+    # Preserve top seeds (excluding any already placed in promoted_hits);
+    # reserve slots within the final limit for promoted callees/callers.
+    all_seeds_sorted = [
+        h for h in sorted(fresh_seeds, key=lambda h: (h.seed_rank, h.chunk.id))
+        if h.chunk.id not in promoted_ids
+    ]
+    seed_budget = max(1, limit - len(promoted_hits)) if (promoted_hits and limit >= 3) else limit
     kept_seeds = all_seeds_sorted[:seed_budget]
-    remaining_slots = max(0, limit - len(kept_seeds) - len(shared_callee_hits))
+    remaining_slots = max(0, limit - len(kept_seeds) - len(promoted_hits))
     # Enforce per-file diversity across final graph_context results deterministically.
     ranked_context_all = sorted((hit for hit in context.values()
                                  if hit.chunk.id not in promoted_ids
@@ -561,7 +624,7 @@ def retrieve_graph(index: SQLiteIndex, query: str, provider: EmbeddingProvider |
                                 key=_candidate_key)
     diverse_context: list[GraphRetrievalHit] = []
     per_file_count: dict[str, int] = defaultdict(int)
-    for hit in shared_callee_hits:
+    for hit in promoted_hits:
         per_file_count[hit.chunk.path] += 1
     for hit in ranked_context_all:
         if len(diverse_context) >= min(context_limit, remaining_slots):
@@ -570,12 +633,16 @@ def retrieve_graph(index: SQLiteIndex, query: str, provider: EmbeddingProvider |
             continue
         diverse_context.append(hit)
         per_file_count[hit.chunk.path] += 1
-    # Place promoted shared callees right after the #1 seed (keeping #1 seed intact).
-    if shared_callee_hits and kept_seeds:
+    # Place promoted callers ahead of definition seed when asking for usages/callers;
+    # otherwise place shared relevant callees right after the #1 seed.
+    if promoted_caller_hits and kept_seeds:
+        ranked = [*promoted_caller_hits, *kept_seeds, *diverse_context]
+    elif shared_callee_hits and kept_seeds:
         ranked = [kept_seeds[0], *shared_callee_hits, *kept_seeds[1:], *diverse_context]
     else:
-        ranked = [*kept_seeds, *shared_callee_hits, *diverse_context]
+        ranked = [*kept_seeds, *promoted_hits, *diverse_context]
     hits = tuple(_attach_v3_meta(replace(hit, rank=rank)) for rank, hit in enumerate(ranked, 1))
     return GraphRetrievalReport(query, direction, max_hops, hits, tuple(sorted(stale)),
                                 False, sum(hit.reason == "hybrid_seed" for hit in hits),
-                                sum(hit.reason == "graph_context" for hit in hits))
+                                sum(hit.reason == "graph_context" for hit in hits),
+                                hints_accepted, hints_rejected)

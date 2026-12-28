@@ -3,6 +3,8 @@
 from collections import Counter
 from dataclasses import dataclass
 from hashlib import sha256
+from importlib import resources
+import json
 from math import isfinite, log, sqrt
 from pathlib import Path
 import re
@@ -17,78 +19,32 @@ RetrievalMode = Literal["lexical", "semantic", "hybrid"]
 MatchConfidence = Literal["strong", "moderate", "weak"]
 _QUERY_TERMS = re.compile(r"\w+", re.UNICODE)
 _CAMEL_BOUNDARY = re.compile(r"([a-z0-9])([A-Z])|([A-Z]+)([A-Z][a-z])")
-_STOP_WORDS = frozenset({
-    "a", "about", "across", "an", "and", "app", "application", "are", "as", "at",
-    "be", "been", "being", "by", "can", "code", "codebase", "could", "did", "do",
-    "does", "done", "during", "execute", "executed", "executes", "execution",
-    "file", "files", "find", "for", "from", "get", "got", "had", "has", "have",
-    "how", "if", "implemented", "in", "into", "is", "it", "its", "make", "makes",
-    "me", "mechanism", "module", "modules", "not", "of", "on", "or", "our",
-    "overview", "perform", "performed", "performs", "repo", "repository", "should",
-    "show", "so", "tell", "that", "the", "these", "this", "those", "to", "up",
-    "us", "used", "using", "was", "we", "were", "what", "when", "where", "which",
-    "who", "why", "will", "with", "work", "works", "would", "you", "your",
-})
+
+_RANKING_RULES: dict[str, Any] = json.loads(
+    resources.files("importtrail.rag").joinpath("ranking_rules.json").read_text(encoding="utf-8")
+)
+_STOP_WORDS: frozenset[str] = frozenset(_RANKING_RULES["stop_words"])
 # Strictly domain-general software-engineering derivational & abbreviation equivalents.
 # Expanded inside a single concept group so coverage requirements are never relaxed.
 _CONCEPT_EQUIVALENTS: dict[str, tuple[str, ...]] = {
-    "authentication": ("auth", "authenticate", "authenticated"),
-    "authenticate": ("auth", "authentication", "authenticated"),
-    "authenticated": ("auth", "authentication", "authenticate"),
-    "auth": ("authentication", "authenticate", "authenticated"),
-    "authorization": ("auth", "authorize", "authorized", "authz"),
-    "authorize": ("authorization", "authorized", "authz"),
-    "authz": ("authorization", "authorize"),
-    "initialization": ("init", "initialize", "initialized"),
-    "initialize": ("init", "initialization", "initialized"),
-    "init": ("initialize", "initialization"),
-    "configuration": ("config", "configure", "configured"),
-    "configure": ("config", "configuration", "configured"),
-    "config": ("configuration", "configure"),
-    "validation": ("valid", "validate", "validated", "validator"),
-    "validate": ("validation", "validated", "validator"),
-    "validator": ("validate", "validation"),
-    "normalization": ("normalize", "normalized", "normalizer"),
-    "normalize": ("normalization", "normalized", "normalizer"),
-    "optimization": ("optimize", "optimized", "optimizer"),
-    "optimize": ("optimization", "optimized"),
-    "serialization": ("serialize", "serialized", "serializer"),
-    "serialize": ("serialization", "serialized", "serializer"),
-    "deserialization": ("deserialize", "deserialized", "deserializer"),
-    "deserialize": ("deserialization", "deserialized", "deserializer"),
-    "tokenization": ("tokenize", "tokenized", "tokenizer"),
-    "tokenize": ("tokenization", "tokenized", "tokenizer"),
-    "routing": ("route", "router", "routes"),
-    "router": ("route", "routes", "routing"),
-    "route": ("router", "routes", "routing"),
-    "caching": ("cache", "cached"),
-    "cache": ("caching", "cached"),
-    "handling": ("handle", "handler", "handlers"),
-    "handler": ("handle", "handling", "handlers"),
-    "handle": ("handler", "handling"),
-    "parsing": ("parse", "parser", "parsed"),
-    "parser": ("parse", "parsing"),
-    "parse": ("parser", "parsing"),
-    "management": ("manage", "managed", "manager"),
-    "managed": ("manage", "management", "manager"),
-    "manager": ("manage", "managed", "management"),
-    "manage": ("managed", "management", "manager"),
+    k: tuple(v) for k, v in _RANKING_RULES["concept_equivalents"].items()
 }
-_TEST_INTENT_WORDS = frozenset({"tests", "testing", "spec", "specs", "mock", "mocks", "fixture", "fixtures", "assert", "vitest", "pytest", "jest"})
+_TEST_INTENT_WORDS: frozenset[str] = frozenset(_RANKING_RULES["test_intent_words"])
 _TEST_VERB_RE = re.compile(r"\b(?:function|method|helper|matcher|to|can|will|should|would|does|did|do)\s+test\b|\btest\s+(?:whether|if|that|against)\b", re.IGNORECASE)
-_SCRIPT_INTENT_WORDS = frozenset({
-    "script", "scripts", "seed", "seeding", "migration", "migrate",
-    "cli", "command", "commands", "argv", "args", "argument", "arguments",
-    "flag", "flags", "entrypoint",
-})
-_CLASS_INTENT_WORDS = frozenset({
-    "class", "classes", "constructor", "hierarchy", "extends",
-    "implements", "inheritance", "properties", "fields", "overview",
-})
-_TYPE_INTENT_WORDS = frozenset({
-    "type", "types", "typing", "typings", "declaration", "declarations",
-    "dts", "interface", "interfaces", "signature", "signatures", "overload",
-})
+_SCRIPT_INTENT_WORDS: frozenset[str] = frozenset(_RANKING_RULES["script_intent_words"])
+_CLASS_INTENT_WORDS: frozenset[str] = frozenset(_RANKING_RULES["class_intent_words"])
+_TYPE_INTENT_WORDS: frozenset[str] = frozenset(_RANKING_RULES["type_intent_words"])
+_ROUTE_INTENT_WORDS: frozenset[str] = frozenset(_RANKING_RULES["route_intent_words"])
+_UI_INTENT_WORDS: frozenset[str] = frozenset(_RANKING_RULES["ui_intent_words"])
+_TEST_PATH_SUBSTRINGS: tuple[str, ...] = tuple(_RANKING_RULES["test_path_substrings"])
+_TEST_PATH_DIRS: tuple[str, ...] = tuple(_RANKING_RULES["test_path_dirs"])
+_TYPE_ONLY_EXTENSIONS: tuple[str, ...] = tuple(_RANKING_RULES["type_only_extensions"])
+_TYPE_ONLY_BASENAMES: frozenset[str] = frozenset(_RANKING_RULES["type_only_basenames"])
+_TYPE_PATH_DIRS: tuple[str, ...] = tuple(_RANKING_RULES["type_path_dirs"])
+_HTTP_ROUTE_BASENAMES: frozenset[str] = frozenset(_RANKING_RULES["http_route_basenames"])
+_HTTP_ROUTE_DIRS: tuple[str, ...] = tuple(_RANKING_RULES["http_route_dirs"])
+_CORE_LIB_DIRS: tuple[str, ...] = tuple(_RANKING_RULES["core_lib_dirs"])
+_ROLE_MULTS: dict[str, float] = {k: float(v) for k, v in _RANKING_RULES["role_multipliers"].items()}
 _KIND_BONUS = {"function": 1.32, "method": 1.30, "class": 1.12, "module": 0.92}
 
 
@@ -379,13 +335,10 @@ _COMMENT_LINE_PREFIX = re.compile(r"^\s*(?://|/\*|\*)")
 
 
 def _is_test_path(path: str) -> bool:
-    low = path.lower()
-    return (
-        ".test." in low or ".spec." in low or ".test-d." in low
-        or low.startswith(("test/", "tests/", "__tests__/", "test-d/"))
-        or "/test/" in low or "/tests/" in low
-        or "/__tests__/" in low or "/test-d/" in low
-    )
+    low = path.replace("\\", "/").lower()
+    if any(sub in low for sub in _TEST_PATH_SUBSTRINGS):
+        return True
+    return any(low.startswith(f"{d}/") or f"/{d}/" in low for d in _TEST_PATH_DIRS)
 
 
 def _exact_exported_declaration_line(chunk: Chunk, ident_lower: str) -> int | None:
@@ -400,9 +353,27 @@ def _exact_exported_declaration_line(chunk: Chunk, ident_lower: str) -> int | No
 
 
 def _is_type_only_path(path: str) -> bool:
-    low = path.lower()
+    low = path.replace("\\", "/").lower()
     base = low.rsplit("/", 1)[-1]
-    return low.endswith((".d.ts", ".d.mts", ".d.cts")) or base in ("types.ts", "types.tsx", "interfaces.ts")
+    return low.endswith(_TYPE_ONLY_EXTENSIONS) or base in _TYPE_ONLY_BASENAMES
+
+
+def _is_type_path(path: str) -> bool:
+    low = path.replace("\\", "/").lower()
+    return _is_type_only_path(low) or any(low.startswith(f"{d}/") or f"/{d}/" in low for d in _TYPE_PATH_DIRS)
+
+
+def _is_http_route_path(path: str) -> bool:
+    low = path.replace("\\", "/").lower()
+    base = low.rsplit("/", 1)[-1]
+    if base in _HTTP_ROUTE_BASENAMES:
+        return True
+    return any(low.startswith(f"{d}/") or f"/{d}/" in low for d in _HTTP_ROUTE_DIRS)
+
+
+def _is_core_lib_path(path: str) -> bool:
+    low = path.replace("\\", "/").lower()
+    return any(low.startswith(f"{d}/") or f"/{d}/" in low for d in _CORE_LIB_DIRS)
 
 
 def _has_test_intent(query: str, query_words: set[str]) -> bool:
@@ -417,40 +388,40 @@ def _has_test_intent(query: str, query_words: set[str]) -> bool:
 
 def _file_role_multiplier(path: str, query_words: set[str], *, wants_test: bool | None = None) -> float:
     """Apply intent-aware weighting to test/seed/script/type, HTTP routes, and UI files."""
-    low = path.lower()
-    base = low.rsplit("/", 1)[-1]
+    low = path.replace("\\", "/").lower()
     if wants_test is None:
         wants_test = bool(query_words & _TEST_INTENT_WORDS)
     wants_script = bool(query_words & _SCRIPT_INTENT_WORDS)
-    wants_ui = bool(query_words & {"page", "modal", "button", "dialog", "banner", "header", "footer", "drawer", "panel", "card", "component"})
-    wants_route = bool(query_words & {"route", "routes", "endpoint", "endpoints", "controller", "controllers", "middleware", "api", "http", "request", "requests", "response", "webhook"})
-    if _is_test_path(path) and not wants_test:
-        return 0.60
-    if _is_type_only_path(path) and not (query_words & _TYPE_INTENT_WORDS):
-        return 0.55
+    wants_type = bool(query_words & _TYPE_INTENT_WORDS)
+    wants_ui = bool(query_words & _UI_INTENT_WORDS)
+    wants_route = bool(query_words & _ROUTE_INTENT_WORDS)
+    is_test = _is_test_path(path)
+    if wants_test:
+        if is_test:
+            return _ROLE_MULTS["test_requested"]
+        return _ROLE_MULTS["non_test_when_test_requested"]
+    if is_test:
+        return _ROLE_MULTS["test_unrequested"]
+    is_type_only = _is_type_only_path(path)
+    is_type = _is_type_path(path)
+    if wants_type:
+        if is_type:
+            return _ROLE_MULTS["type_requested"]
+        return _ROLE_MULTS["non_type_when_type_requested"]
+    if is_type_only:
+        return _ROLE_MULTS["type_unrequested"]
     is_cli = low.startswith("bin/") or "/bin/" in low
     is_script = is_cli or low.startswith("scripts/") or "/seed-" in low or low.startswith("seed-")
     if is_script:
         if wants_script:
-            return 1.12 if is_cli else 1.0
-        return 0.66
+            return _ROLE_MULTS["cli_requested"] if is_cli else 1.0
+        return _ROLE_MULTS["script_unrequested"]
     # Separate HTTP route/endpoint wrappers from core shared library modules unless route intent is explicit.
-    is_http_route = (
-        base in ("route.ts", "route.tsx", "route.js", "route.jsx", "route.mjs")
-        or "/app/api/" in low or low.startswith("app/api/")
-        or "/pages/api/" in low or low.startswith("pages/api/")
-        or "/controllers/" in low or low.startswith("controllers/")
-    )
-    if is_http_route:
-        return 1.08 if wants_route else 0.80
+    if _is_http_route_path(path):
+        return _ROLE_MULTS["http_route_requested"] if wants_route else _ROLE_MULTS["http_route_broad"]
     # Prefer core logic modules over UI wrapper components unless the query asks for UI.
-    if not wants_ui and (
-        "/lib/" in low or low.startswith("lib/")
-        or "/core/" in low or low.startswith("core/")
-        or "/utils/" in low or low.startswith("utils/")
-        or "/graph/" in low or "/ml/" in low or "/rag/" in low
-    ):
-        return 1.16
+    if not wants_ui and _is_core_lib_path(path):
+        return _ROLE_MULTS["core_lib"]
     return 1.0
 
 

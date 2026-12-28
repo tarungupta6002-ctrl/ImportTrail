@@ -1,5 +1,22 @@
 /** Client-side hybrid RRF ranker combining browser semantic and backend FTS5 hits. */
 import type { GraphRankContext, LexicalHit, MatchConfidence, MLChunk, MLSearchResult } from '../api/types';
+import {
+  CLASS_INTENT_WORDS as CLASS_INTENT,
+  CONCEPT_EQUIVALENTS,
+  ROLE_MULTIPLIERS,
+  ROUTE_INTENT_WORDS as ROUTE_INTENT,
+  SCRIPT_INTENT_WORDS as SCRIPT_INTENT,
+  STOP_WORDS,
+  TEST_INTENT_WORDS as TEST_INTENT,
+  TYPE_INTENT_WORDS as TYPE_INTENT,
+  UI_INTENT_WORDS as FRAMEWORK_UI_INTENT,
+  isCoreLibPath,
+  isHttpRoutePath,
+  isTestPath,
+  isTypeOnlyPath,
+  isTypePath,
+  stemToken as stem,
+} from './rankingRules';
 
 export type { GraphRankContext };
 
@@ -77,36 +94,7 @@ export interface HybridSearchOutcome {
 
 const TOKEN_RE = /\w+/g;
 const CAMEL_RE = /([a-z0-9])([A-Z])|([A-Z]+)([A-Z][a-z])/g;
-const STOP_WORDS = new Set([
-  'a', 'about', 'an', 'and', 'app', 'application', 'are', 'as', 'at', 'be',
-  'been', 'being', 'by', 'can', 'code', 'codebase', 'could', 'did', 'do',
-  'does', 'done', 'file', 'files', 'find', 'for', 'from', 'get', 'got',
-  'had', 'has', 'have', 'how', 'if', 'implemented', 'in', 'into', 'is', 'it',
-  'its', 'make', 'makes', 'me', 'not', 'of', 'on', 'or', 'our', 'repo',
-  'repository', 'should', 'show', 'so', 'tell', 'that', 'the', 'these', 'this',
-  'those', 'to', 'up', 'us', 'used', 'using', 'was', 'we', 'were', 'what',
-  'when', 'where', 'which', 'who', 'why', 'will', 'with', 'work', 'works',
-  'would', 'you', 'your',
-]);
-const TEST_INTENT = new Set(['tests', 'testing', 'spec', 'specs', 'mock', 'mocks', 'fixture', 'fixtures', 'assert', 'vitest', 'pytest', 'jest']);
 const TEST_VERB_RE = /\b(?:function|method|helper|matcher|to|can|will|should|would|does|did|do)\s+test\b|\btest\s+(?:whether|if|that|against)\b/i;
-const SCRIPT_INTENT = new Set([
-  'script', 'scripts', 'seed', 'seeding', 'migration', 'migrate',
-  'cli', 'command', 'commands', 'argv', 'args', 'argument', 'arguments',
-  'flag', 'flags', 'entrypoint',
-]);
-const CLASS_INTENT = new Set([
-  'class', 'classes', 'constructor', 'hierarchy', 'extends',
-  'implements', 'inheritance', 'properties', 'fields', 'overview',
-]);
-const TYPE_INTENT = new Set([
-  'type', 'types', 'typing', 'typings', 'declaration', 'declarations',
-  'dts', 'interface', 'interfaces', 'signature', 'signatures', 'overload',
-]);
-const FRAMEWORK_UI_INTENT = new Set([
-  'react', 'hook', 'hooks', 'component', 'components', 'render', 'jsx', 'tsx',
-  'page', 'modal', 'button', 'dialog', 'banner', 'header', 'footer', 'drawer', 'panel', 'card',
-]);
 const USAGE_INTENT_RE = /\b(where\s+(?:is|are)\b.{1,48}\b(?:used|called|referenced|invoked|imported)|who\s+calls|what\s+calls|which\s+(?:files?|components?|routes?|handlers?|endpoints?|functions?|modules?|pages?)\s+(?:call|use|invoke|import|reference)|callers?\s+of|usages?\s+of|references?\s+to|dependents?\s+of|invoked\s+by|called\s+by|api\s+route|endpoint|route\s+handler|http\s+handler)\b/i;
 const GENERIC_HANDLER_NAMES = new Set([
   'get', 'post', 'put', 'patch', 'delete', 'head', 'options', 'handler', 'route', 'default', 'index', 'main', 'run',
@@ -118,8 +106,7 @@ function isUsageIntent(query: string): boolean {
 }
 
 function isRouteFile(path: string): boolean {
-  const low = path.toLowerCase();
-  return low.includes('/api/') || low.startsWith('api/') || low.endsWith('/route.ts') || low.endsWith('/route.js') || low.includes('/routes/');
+  return isHttpRoutePath(path);
 }
 
 function chunkInvokesSymbol(callerText: string, symbolName: string | null): boolean {
@@ -130,24 +117,6 @@ function chunkInvokesSymbol(callerText: string, symbolName: string | null): bool
   return new RegExp(`\\b${escaped}\\s*\\(`).test(callerText);
 }
 
-function stem(word: string): string {
-  if (word.length <= 3) return word;
-  if (word.endsWith('ies') && word.length > 4) return `${word.slice(0, -3)}y`;
-  if (word.endsWith('izer') && word.length > 5) return word.slice(0, -2);
-  if (word.endsWith('ator') && word.length > 5) return word.slice(0, -2);
-  if (word.endsWith('ing') && word.length > 5) return word.slice(0, -3);
-  if (word.endsWith('ed') && word.length > 4) {
-    const s = word.slice(0, -2);
-    if (s.length > 3 && s[s.length - 1] === s[s.length - 2]) return s.slice(0, -1);
-    return s;
-  }
-  if (word.endsWith('es') && word.length > 4 && 'sxzho'.includes(word[word.length - 3])) return word.slice(0, -2);
-  let out = word;
-  if (out.endsWith('s') && !out.endsWith('ss') && out.length > 3) out = out.slice(0, -1);
-  if (out.endsWith('e') && out.length > 4) return out.slice(0, -1);
-  return out;
-}
-
 function splitIdentifier(token: string): string[] {
   const spaced = token.replace(CAMEL_RE, (_, a?: string, b?: string, c?: string, d?: string) => `${a || c} ${b || d}`);
   return spaced.replace(/_/g, ' ').split(/\s+/).map((p) => p.toLowerCase()).filter(Boolean);
@@ -156,6 +125,7 @@ function splitIdentifier(token: string): string[] {
 function buildConceptGroups(query: string): { groups: Set<string>[]; labels: string[]; exactIdents: string[]; rawWords: Set<string> } {
   const tokens = query.match(TOKEN_RE) ?? [];
   const rawWords = new Set(tokens.map((t) => t.toLowerCase()));
+  const isSingleIdent = /^[A-Za-z_][A-Za-z0-9_]*$/.test(query.trim());
   const seen = new Set<string>();
   const groups: Set<string>[] = [];
   const labels: string[] = [];
@@ -166,14 +136,29 @@ function buildConceptGroups(query: string): { groups: Set<string>[]; labels: str
     if (low.length < 2 || STOP_WORDS.has(low) || seen.has(low)) continue;
     seen.add(low);
     const variants = new Set<string>([low, stem(low)]);
+    if (!isSingleIdent) {
+      for (const eq of CONCEPT_EQUIVALENTS[low] ?? []) {
+        variants.add(eq);
+        variants.add(stem(eq));
+      }
+    }
     for (const part of splitIdentifier(raw)) {
       if (part.length >= 2 && !STOP_WORDS.has(part)) {
         variants.add(part);
         variants.add(stem(part));
+        if (!isSingleIdent) {
+          for (const eq of CONCEPT_EQUIVALENTS[part] ?? []) {
+            variants.add(eq);
+            variants.add(stem(eq));
+          }
+        }
       }
     }
-    groups.push(variants);
-    labels.push(low);
+    for (const sw of STOP_WORDS) variants.delete(sw);
+    if (variants.size > 0) {
+      groups.push(variants);
+      labels.push(low);
+    }
     if ((raw.includes('_') || /[a-z0-9][A-Z]/.test(raw)) && raw.length >= 4) {
       exactIdents.push(low);
     }
@@ -340,7 +325,7 @@ function scoreChunkLines(
     if (wantsError) {
       if (isThrowOrErr) score += 3.5;
     } else if (isThrowOrErr) {
-      score -= 6.5;
+      score -= wantsCalc && !hasArith ? 9.5 : 6.5;
     } else if (/\bError\b|\bInvalid\b|\bToast\b/.test(rawLine) && /['"`]/.test(rawLine)) {
       score -= 2.5;
     }
@@ -387,45 +372,33 @@ function hasTestIntent(query: string, rawWords: Set<string>): boolean {
   return !TEST_VERB_RE.test(query);
 }
 
-function isTypeOnlyPath(path: string): boolean {
-  const low = path.toLowerCase();
-  const base = low.slice(low.lastIndexOf('/') + 1);
-  return (
-    low.endsWith('.d.ts') ||
-    low.endsWith('.d.mts') ||
-    low.endsWith('.d.cts') ||
-    base === 'types.ts' ||
-    base === 'types.tsx' ||
-    base === 'interfaces.ts'
-  );
-}
-
-function roleMultiplier(query: string, path: string, rawWords: Set<string>, text = '', name: string | null = null, usageIntent = false): number {
-  const low = path.toLowerCase();
+export function roleMultiplier(query: string, path: string, rawWords: Set<string>, text = '', name: string | null = null, usageIntent = false): number {
+  const low = path.replace(/\\/g, '/').toLowerCase();
   const wantsTest = hasTestIntent(query, rawWords);
   const wantsScript = [...rawWords].some((w) => SCRIPT_INTENT.has(w));
-  const wantsUi = [...rawWords].some((w) => FRAMEWORK_UI_INTENT.has(w));
-  const isTest =
-    low.includes('.test.') ||
-    low.includes('.spec.') ||
-    low.startsWith('test/') ||
-    low.startsWith('tests/') ||
-    low.startsWith('__tests__/') ||
-    low.includes('/test/') ||
-    low.includes('/tests/') ||
-    low.includes('/__tests__/');
-  if (isTest && !wantsTest) return 0.60;
-  if (isTypeOnlyPath(path) && ![...rawWords].some((w) => TYPE_INTENT.has(w))) return 0.55;
+  const wantsType = [...rawWords].some((w) => TYPE_INTENT.has(w));
+  const wantsRoute = [...rawWords].some((w) => ROUTE_INTENT.has(w));
+  const wantsUi = [...rawWords].some((w) => FRAMEWORK_UI_INTENT.has(w) || w === 'react' || w === 'hook' || w === 'hooks' || w === 'render' || w === 'jsx' || w === 'tsx');
+  const isTest = isTestPath(path);
+  if (wantsTest) {
+    return isTest ? ROLE_MULTIPLIERS.test_requested : ROLE_MULTIPLIERS.non_test_when_test_requested;
+  }
+  if (isTest) return ROLE_MULTIPLIERS.test_unrequested;
+  if (wantsType) {
+    return isTypePath(path) ? ROLE_MULTIPLIERS.type_requested : ROLE_MULTIPLIERS.non_type_when_type_requested;
+  }
+  if (isTypeOnlyPath(path)) return ROLE_MULTIPLIERS.type_unrequested;
   const isCli = low.startsWith('bin/') || low.includes('/bin/');
   const isScript = isCli || low.startsWith('scripts/') || low.includes('/seed-') || low.startsWith('seed-');
   if (isScript) {
-    if (wantsScript) return isCli ? 1.12 : 1.0;
-    return 0.66;
+    if (wantsScript) return isCli ? ROLE_MULTIPLIERS.cli_requested : 1.0;
+    return ROLE_MULTIPLIERS.script_unrequested;
   }
-  // When asking *how* something works (not where it is used/called or which endpoint handles it),
-  // lightly damp generic HTTP route adapter symbols so core implementations remain competitive.
-  if (!usageIntent && name && isRouteFile(path) && GENERIC_HANDLER_NAMES.has(name.toLowerCase())) {
-    return 0.84;
+  // Separate HTTP route/endpoint adapters from core library modules unless route/usage intent is explicit.
+  if (isHttpRoutePath(path)) {
+    if (wantsRoute || usageIntent) return ROLE_MULTIPLIERS.http_route_requested;
+    if (name && GENERIC_HANDLER_NAMES.has(name.toLowerCase())) return ROLE_MULTIPLIERS.http_route_broad;
+    return ROLE_MULTIPLIERS.http_route_broad;
   }
   // Gently damp thin framework hook wrappers when the query is about core non-UI logic.
   if (
@@ -438,8 +411,8 @@ function roleMultiplier(query: string, path: string, rawWords: Set<string>, text
   ) {
     return 0.85;
   }
-  if (!wantsUi && !usageIntent && (low.includes('/lib/') || low.startsWith('lib/') || low.includes('/graph/') || low.includes('/ml/') || low.includes('/rag/'))) {
-    return 1.14;
+  if (!wantsUi && !usageIntent && isCoreLibPath(path)) {
+    return ROLE_MULTIPLIERS.core_lib;
   }
   return 1.0;
 }

@@ -774,8 +774,7 @@ def _build_evidence_bundle(
                                    for hit in result.hits)
             candidates = _order_multifile_candidates(_dedupe_overlapping(raw_candidates)[:limit])
         elif retrieval in ("lexical_graph", "browser_hybrid_graph"):
-            # Require keyword concept coverage only when no validated browser hybrid hints exist.
-            require_cov = not bool(valid_hint_ids)
+            # Never disable backend concept coverage safeguards based on client-supplied hints.
             graph_query = _retrieval_query_for_graph(effective_query)
             result = retrieve_graph(
                 index, graph_query, None, direction=resolved_direction,
@@ -784,9 +783,12 @@ def _build_evidence_bundle(
                 limit=max(limit * 2, limit),
                 seed_chunk_ids=valid_hint_ids,
                 filter_stop_words=True,
-                require_coverage=require_cov,
+                require_coverage=True,
             )
             if valid_hint_ids:
+                hints_accepted = result.hints_accepted
+                hints_rejected += result.hints_rejected
+            if valid_hint_ids and hints_accepted > 0:
                 effective_retrieval = "browser_hybrid_graph"
             else:
                 effective_retrieval = "lexical_graph"
@@ -845,32 +847,29 @@ def _build_evidence_bundle(
     evidence: list[dict[str, Any]] = []
     citations: dict[str, AnswerCitation] = {}
     remaining = max_context_chars
-    if max_input_tokens is not None:
-        overhead_tokens = _estimate_tokens(_SYSTEM) + _estimate_tokens(question) + sum(
-            _estimate_tokens(t.content) + 16 for t in history
-        ) + 64
-        allowed_evidence_tokens = max(0, max_input_tokens - overhead_tokens)
-        remaining = min(remaining, int(allowed_evidence_tokens * 3.0))
+    safe_question = _clean_for_llm(question)
+    base_tokens = (
+        _estimate_tokens(_SYSTEM)
+        + sum(_estimate_tokens(_HISTORY_FRAME + _clean_for_llm(turn.content)) for turn in history)
+    )
 
-    for slot_idx, (chunk, reason, steps, path, sym_docs, call_edges) in enumerate(candidates):
-        if remaining < 180:
-            break
-        if slot_idx == 0 and len(candidates) >= 2:
-            per_chunk_budget = min(remaining, max(600, int(max_context_chars * 0.50)))
-        else:
-            per_chunk_budget = remaining
-        packed = _pack_chunk_excerpts(chunk, qterms, per_chunk_budget)
-        if packed is None:
-            continue
-        raw_excerpt, exact_ranges = packed
-        safe_code = _clean_for_llm(raw_excerpt, multiline=True)
+    def _calc_total_tokens(items: list[dict[str, Any]]) -> int:
+        user_payload = json.dumps({"question": safe_question, "evidence": items}, ensure_ascii=False)
+        return base_tokens + _estimate_tokens(user_payload)
+
+    def _build_item(
+        identifier: str,
+        chunk: Any,
+        reason: str,
+        steps: tuple[GraphStep, ...],
+        path: tuple[str, ...],
+        sym_docs: tuple[dict[str, Any], ...],
+        call_edges: tuple[dict[str, Any], ...],
+        safe_code: str,
+        exact_ranges: tuple[tuple[int, int], ...],
+    ) -> dict[str, Any]:
         first_line = exact_ranges[0][0]
         last_line = exact_ranges[-1][1]
-        identifier = f"E{len(evidence) + 1}"
-        citations[identifier] = AnswerCitation(
-            identifier, chunk.path, first_line, last_line, chunk.id, reason, steps,
-            symbol_name=chunk.name, symbol_kind=chunk.kind, excerpt_ranges=exact_ranges,
-        )
         item_payload: dict[str, Any] = {
             "id": identifier,
             "data_trust": "untrusted_repository_code",
@@ -903,6 +902,57 @@ def _build_evidence_bundle(
                 }
                 for edge in call_edges[:6]
             ]
+        return item_payload
+
+    for slot_idx, (chunk, reason, steps, path, sym_docs, call_edges) in enumerate(candidates):
+        if remaining < 180:
+            break
+        if slot_idx == 0 and len(candidates) >= 2:
+            per_chunk_budget = min(remaining, max(600, int(max_context_chars * 0.50)))
+        else:
+            per_chunk_budget = remaining
+        if max_input_tokens is not None:
+            headroom_tokens = max_input_tokens - _calc_total_tokens(evidence)
+            if headroom_tokens <= 40:
+                break
+            per_chunk_budget = min(per_chunk_budget, max(180, int(headroom_tokens * 2.2)))
+
+        identifier = f"E{len(evidence) + 1}"
+        accepted_pair: tuple[dict[str, Any], tuple[tuple[int, int], ...], str] | None = None
+        budget_try = per_chunk_budget
+        for _attempt in range(4):
+            if budget_try < 180:
+                break
+            packed = _pack_chunk_excerpts(chunk, qterms, budget_try)
+            if packed is None:
+                break
+            raw_excerpt, exact_ranges = packed
+            safe_code = _clean_for_llm(raw_excerpt, multiline=True)
+            item_payload = _build_item(
+                identifier, chunk, reason, steps, path, sym_docs, call_edges, safe_code, exact_ranges
+            )
+            if max_input_tokens is None:
+                accepted_pair = (item_payload, exact_ranges, safe_code)
+                break
+            cand_tokens = _calc_total_tokens([*evidence, item_payload])
+            if cand_tokens <= max_input_tokens:
+                accepted_pair = (item_payload, exact_ranges, safe_code)
+                break
+            overflow = cand_tokens - max_input_tokens
+            next_budget = min(int(budget_try * 0.72), max(180, len(safe_code) - int(overflow * 2.5) - 64))
+            if next_budget >= budget_try:
+                next_budget = budget_try - max(64, int(overflow * 2.5))
+            budget_try = next_budget
+
+        if accepted_pair is None:
+            continue
+        item_payload, exact_ranges, safe_code = accepted_pair
+        first_line = exact_ranges[0][0]
+        last_line = exact_ranges[-1][1]
+        citations[identifier] = AnswerCitation(
+            identifier, chunk.path, first_line, last_line, chunk.id, reason, steps,
+            symbol_name=chunk.name, symbol_kind=chunk.kind, excerpt_ranges=exact_ranges,
+        )
         evidence.append(item_payload)
         remaining -= len(safe_code)
 
@@ -914,13 +964,7 @@ def _build_evidence_bundle(
         )
 
     digest = _compute_evidence_digest(repo_scope, evidence)
-    safe_question = _clean_for_llm(question)
-    user_payload = json.dumps({"question": safe_question, "evidence": evidence}, ensure_ascii=False)
-    input_tokens = (
-        _estimate_tokens(_SYSTEM)
-        + sum(_estimate_tokens(_HISTORY_FRAME + _clean_for_llm(turn.content)) for turn in history)
-        + _estimate_tokens(user_payload)
-    )
+    input_tokens = _calc_total_tokens(evidence)
     return _EvidenceBundle(
         "ready", effective_retrieval, out_dir, effective_query, snapshot_id,
         evidence, citations, digest, result.stale_files, hints_accepted, hints_rejected,

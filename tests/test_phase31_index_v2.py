@@ -329,8 +329,8 @@ def test_role_damping_for_type_only_files_and_verb_test_intent(
     assert _has_test_intent("Where is the authCheck test?", {"where", "is", "the", "authcheck", "test"}) is True
     assert _has_test_intent("How are listeners cleaned up in tests?", {"how", "are", "listeners", "cleaned", "up", "in", "tests"}) is True
     assert _file_role_multiplier("lib/types.ts", {"merge", "configs"}) < 1.0
-    assert _file_role_multiplier("lib/types.ts", {"merge", "types"}) == 1.16
-    assert _file_role_multiplier("src/types.ts", {"merge", "types"}) == 1.0
+    assert _file_role_multiplier("lib/types.ts", {"merge", "types"}) == 1.30
+    assert _file_role_multiplier("src/types.ts", {"merge", "types"}) == 1.30
     assert _file_role_multiplier("deep-map/path.d.ts", {"path", "update"}) < 1.0
     assert _file_role_multiplier("test/braces.js", {"brace", "parse"}, wants_test=False) < 1.0
 
