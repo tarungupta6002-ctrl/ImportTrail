@@ -17,7 +17,6 @@ import {
   ragStatus,
 } from '../api/client';
 import type {
-  AnswerCitation,
   AnswerResponse,
   ChatConfig,
   ChatProvider,
@@ -28,17 +27,27 @@ import type {
   IndexStatus,
   LexicalSearchResponse,
   LexicalStatus,
-  ProviderAvailabilityState,
   ProviderDetail,
-  RetrievalMode,
   SearchResponse,
+  TraversalDirection,
 } from '../api/types';
 import { rankHybridResults } from '../ml/hybridRank';
 import { CodeSnippet } from './CodeSnippet';
-import { ChevronDownIcon, ChevronRightIcon } from './Icons';
-import { InfoTooltip } from './InfoTooltip';
 import { SearchSkeleton } from './Skeletons';
 import type { SharedBrowserSemanticState } from './ml/MLDashboard';
+import { ChatComposer } from './chat/ChatComposer';
+import { ChatSettingsDrawer } from './chat/ChatSettingsDrawer';
+import { EvidencePreviewDrawer } from './chat/EvidencePreviewDrawer';
+import {
+  ABSTENTION_LABEL,
+  ERROR_CODE_FRIENDLY,
+  RETRIEVAL_LABEL,
+  STATE_LABEL,
+  formatLineRanges,
+  friendlyProviderError,
+  friendlyReason,
+  uniqueCitations,
+} from './chat/chatFormatting';
 
 type SearchMode = 'keyword' | 'semantic';
 
@@ -66,52 +75,6 @@ const ALL_PROVIDERS: ChatProvider[] = ['ollama', 'gemini', 'openai', 'groq', 'op
 const REMOTE: ChatProvider[] = ['gemini', 'openai', 'groq', 'openrouter'];
 const MAX_HINT_IDS = 20;
 
-const STATE_LABEL: Record<ProviderAvailabilityState, string> = {
-  available: 'Available',
-  configured: 'Configured (unverified)',
-  not_configured: 'Not configured',
-  unavailable: 'Unavailable',
-  local_only: 'Local setup required',
-};
-
-const RETRIEVAL_LABEL: Record<RetrievalMode, string> = {
-  lexical: 'Keyword search (FTS5 · BM25)',
-  lexical_graph: 'GraphRAG (keyword + dependencies)',
-  browser_hybrid_graph: 'Browser hybrid + GraphRAG',
-  hybrid: 'Semantic hybrid search',
-  graph: 'Semantic GraphRAG',
-};
-
-const REASON_LABEL: Record<string, string> = {
-  lexical_match: 'Keyword match',
-  hybrid_seed: 'Direct match',
-  graph_context: 'Connected via imports',
-  graph_caller: 'Calls this code',
-  graph_callee: 'Called by this code',
-  graph_dependency: 'Dependency',
-  graph_dependent: 'Dependent',
-  graph_test: 'Related test',
-  graph_declaration: 'Type declaration',
-};
-
-const ABSTENTION_LABEL: Record<string, string> = {
-  no_evidence: 'No matching source code was found in the current index.',
-  low_relevance: 'Retrieved matches were not strong enough to support an answer.',
-  model_abstained: 'The AI model reported that the shared code excerpts do not answer this question.',
-  invalid_citations: 'The AI response did not include verifiable citations to the shared excerpts, so it was not shown as verified.',
-};
-
-const ERROR_CODE_FRIENDLY: Record<string, string> = {
-  rate_limited: 'The AI provider is temporarily rate-limiting requests. Wait a moment before trying again.',
-  auth_error: 'The AI provider rejected server credentials. Check server configuration or choose another provider.',
-  timeout: 'The request timed out before the AI provider responded. Try again with a shorter question.',
-  provider_unavailable: 'The AI provider returned a gateway error and may or may not have processed this request. Check before retrying to avoid duplicate charges.',
-  quota_exceeded: 'Daily usage limit reached for this session or server. Keyword search remains available.',
-  context_too_large: 'The selected code excerpts exceeded the provider context limit. Try a narrower question.',
-  invalid_response: 'The AI provider returned an unexpected or oversized response.',
-  retrieval_error: 'Could not read the repository index. Try refreshing the index and retrying.',
-};
-
 function isProviderSelectable(detail: ProviderDetail | undefined): boolean {
   if (!detail) return false;
   return detail.state === 'available' || detail.state === 'configured';
@@ -119,33 +82,6 @@ function isProviderSelectable(detail: ProviderDetail | undefined): boolean {
 
 function isAbortError(cause: unknown): boolean {
   return cause instanceof DOMException && cause.name === 'AbortError';
-}
-
-function formatLineRanges(start: number, end: number, ranges?: [number, number][]): string {
-  if (ranges && ranges.length > 1) {
-    return ranges.map(([s, e]) => (s === e ? `L${s}` : `L${s}-L${e}`)).join(', ');
-  }
-  return start === end ? `L${start}` : `L${start}-L${end}`;
-}
-
-function uniqueCitations(citations: AnswerCitation[]) {
-  const unique = new Map<string, AnswerCitation>();
-  for (const item of citations) {
-    const key = `${item.path}\0${item.start_line}\0${item.end_line}`;
-    if (!unique.has(key)) unique.set(key, item);
-  }
-  return [...unique.values()];
-}
-
-function friendlyReason(reason: string): string {
-  return REASON_LABEL[reason] ?? reason.replace(/_/g, ' ');
-}
-
-function friendlyProviderError(errorCode?: string | null, fallback?: string | null): string {
-  if (errorCode && ERROR_CODE_FRIENDLY[errorCode]) {
-    return ERROR_CODE_FRIENDLY[errorCode];
-  }
-  return fallback || 'The AI provider could not complete this request.';
 }
 
 function isLocalBrowserFallbackSafe(err: unknown): boolean {
@@ -211,6 +147,8 @@ export function CodebaseChat({
   const [provider, setProvider] = useState<ChatProvider>('ollama');
   const [model, setModel] = useState('');
   const [useGraph, setUseGraph] = useState(true);
+  const [direction, setDirection] = useState<TraversalDirection | null>(null);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const [consent, setConsent] = useState(false);
   const [needsConsentRetry, setNeedsConsentRetry] = useState(false);
   const [question, setQuestion] = useState('');
@@ -238,6 +176,7 @@ export function CodebaseChat({
   const activeAbortRef = useRef<AbortController | null>(null);
   const consentInputRef = useRef<HTMLInputElement | null>(null);
   const previewCardRef = useRef<HTMLDivElement | null>(null);
+  const composerInputRef = useRef<HTMLTextAreaElement | null>(null);
 
   const browserSemanticActive = Boolean(
     browserSemantic && browserSemantic.root === root && browserSemantic.ready && browserSemantic.engine,
@@ -276,6 +215,8 @@ export function CodebaseChat({
     setExpandedCitationIds({});
     setLastFailedQuestion(null);
     setBrowserFallbackNotice(null);
+    setSettingsOpen(false);
+    autoOpenedForMissingModelRef.current = null;
     clearPreviewAndConsent();
 
     if (!usesSharedLexical) {
@@ -398,13 +339,30 @@ export function CodebaseChat({
     provider,
     model: chosenModel,
     graph: useGraph,
+    direction,
     history: boundedHistory,
     lexicalVersion: sharedLexicalVersion,
     browserReady: browserSemanticActive,
-  }), [root, question, provider, chosenModel, useGraph, boundedHistory, sharedLexicalVersion, browserSemanticActive]);
+  }), [root, question, provider, chosenModel, useGraph, direction, boundedHistory, sharedLexicalVersion, browserSemanticActive]);
 
   const previewIsFresh = Boolean(preview && previewSignature === currentSignature);
   const previewReady = Boolean(previewIsFresh && preview?.status === 'ready');
+  const needsProviderWarning = !isKeyword && (
+    (useLexicalForChat ? Boolean(chatConfig) : Boolean(providers)) && !providerUsable
+  );
+  const effectiveSettingsOpen = settingsOpen || needsProviderWarning;
+  const autoOpenedForMissingModelRef = useRef<string | null>(null);
+
+  // Auto-open settings once per repository when local chat has no model configured yet.
+  // Never tie open state directly to live `chosenModel` or the input would unmount mid-keystroke.
+  useEffect(() => {
+    if (isKeyword || useLexicalForChat || !providers || !providerUsable) return;
+    if (chosenModel) return;
+    const key = `${root}:${provider}`;
+    if (autoOpenedForMissingModelRef.current === key) return;
+    autoOpenedForMissingModelRef.current = key;
+    setSettingsOpen(true);
+  }, [chosenModel, isKeyword, provider, providerUsable, providers, root, useLexicalForChat]);
 
   // Immediately revoke consent if any input tied to the preview changes.
   useEffect(() => {
@@ -555,6 +513,7 @@ export function CodebaseChat({
       provider,
       model: chosenModel,
       graph: useGraph,
+      direction,
       history: boundedHistory,
       lexicalVersion: sharedLexicalVersion,
       browserReady: browserSemanticActive,
@@ -580,6 +539,7 @@ export function CodebaseChat({
         model: chosenModel || undefined,
         limit: 6,
         graph: useGraph,
+        direction,
         hintChunkIds: hintIds,
         history: boundedHistory,
         signal: controller.signal,
@@ -690,6 +650,7 @@ export function CodebaseChat({
           root, query, provider, chosenModel, boundedHistory, consent, 6,
           {
             graph: useGraph,
+            direction,
             hintChunkIds: hintIds,
             expectedSnapshotId: snapId,
             expectedEvidenceDigest: evDigest,
@@ -876,315 +837,113 @@ export function CodebaseChat({
       </form>
     ) : (
       <>
-        <div className="chat-ai-config">
-          <div className="chat-ai-retrieval">
-            <span className="chat-grounding-pill">
-              Grounding: <strong>{groundingText}</strong>
-              {useLexicalForChat && (
-                <InfoTooltip
-                  label="About grounding mode"
-                  text={browserSemanticActive
-                    ? `Reusing ${browserSemantic?.count ?? 0} browser-local embeddings already loaded in ML Insights, combined with backend dependency links. No extra download occurs.`
-                    : 'Uses keyword matching plus verified import/call links. Optional: load browser semantic search in ML Insights to combine meaning search.'}
-                />
-              )}
-            </span>
-            {useLexicalForChat && (
-              <span className="chat-history-badge" aria-label="Conversation history count">
-                History: {boundedHistory.length}/{maxHistoryTurns} turns
-              </span>
-            )}
-          </div>
-          {useLexicalForChat && !browserSemanticActive && (
-            <p className="chat-browser-hint">
-              Using keyword GraphRAG (no embedding model downloaded automatically). Load browser semantic search in <strong>ML Insights</strong> if you want hybrid meaning + keyword retrieval.
-            </p>
-          )}
-          {browserFallbackNotice && (
-            <p className="chat-fallback-note" role="status">{browserFallbackNotice}</p>
-          )}
-          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-            <label className="text-sm">Provider
-              <select aria-label="Provider" value={provider} onChange={(event) => {
-                const next = event.target.value as ChatProvider;
-                setProvider(next);
-                setConsent(false);
-                setNeedsConsentRetry(false);
-                const nextCfg = chatConfig?.providers.find((item) => item.id === next);
-                setModel(nextCfg && nextCfg.models.length > 0 ? nextCfg.models[0] : '');
-              }} className="input mt-1 w-full">
-                {ALL_PROVIDERS.map((item) => {
-                  const cfgItem = useLexicalForChat ? chatConfig?.providers.find((entry) => entry.id === item) : undefined;
-                  const detail = cfgItem ? { state: cfgItem.state } : providers?.[item];
-                  const disabled = Boolean(detail && detail.state !== 'available' && detail.state !== 'configured');
-                  const label = detail
-                    ? STATE_LABEL[detail.state]
-                    : (item === 'ollama' ? (hosted ? 'Local setup required' : 'Checking…') : 'Checking…');
-                  return <option key={item} value={item} disabled={disabled}>{item} · {label}</option>;
-                })}</select>
-            </label>
-            <label className="text-sm sm:col-span-1 lg:col-span-2">Chat model
-              {mustPickAllowlisted && allowlistedModels.length > 0 ? (
-                <select aria-label="Chat model" value={allowlistedModels.includes(model) ? model : allowlistedModels[0]}
-                  disabled={!providerUsable} onChange={(event) => { setModel(event.target.value); setConsent(false); }}
-                  className="input mt-1 w-full">
-                  {allowlistedModels.map((entry) => <option key={entry} value={entry}>{entry}</option>)}
-                </select>
-              ) : (
-                <input aria-label="Chat model" value={model} disabled={(!providerUsable && Boolean(providers || chatConfig)) || mustPickAllowlisted}
-                  onChange={(event) => { setModel(event.target.value); setConsent(false); }}
-                  placeholder={mustPickAllowlisted ? 'Server allowlist required' : 'Model available in the selected service'}
-                  className="input mt-1 w-full" />
-              )}</label>
-          </div>
-          {useLexicalForChat && (
-            <label className="chat-graph-toggle">
-              <input
-                type="checkbox"
-                checked={useGraph}
-                onChange={(event) => { setUseGraph(event.target.checked); setConsent(false); }}
-              />
-              <span>Include related callers &amp; dependencies (GraphRAG)</span>
-            </label>
-          )}
-          {(useLexicalForChat ? Boolean(chatConfig) : Boolean(providers)) && !providerUsable && (
-            <p className="text-sm text-amber-700" role="status">
-              {hosted
-                ? 'No hosted AI chat provider and model allowlist are currently configured. Keyword search works without API keys.'
-                : 'Selected provider is unavailable. Start Ollama locally or configure a provider API key.'}
-            </p>
-          )}
-          {!useLexicalForChat && isRemoteProvider && (
-            <label className={`flex gap-2 text-sm${needsConsentRetry && !consent ? ' text-amber-700 font-medium' : ''}`}>
-              <input ref={consentInputRef} type="checkbox" checked={consent}
-                onChange={(event) => {
-                  setConsent(event.target.checked);
-                  if (event.target.checked) setNeedsConsentRetry(false);
-                }} />
-              <span>
-                I consent to send up to 6 retrieved code excerpts (up to {maxContextChars} chars) from this repository to {provider} for this question.
-                {needsConsentRetry && !consent && ' (Re-confirm consent to retry your last question.)'}
-              </span>
-            </label>
-          )}
-        </div>
-        <form
-          onSubmit={(event) => {
-            event.preventDefault();
+        <ChatSettingsDrawer
+          open={effectiveSettingsOpen}
+          onToggleOpen={() => setSettingsOpen((prev) => !prev)}
+          onClose={() => setSettingsOpen(false)}
+          groundingText={groundingText}
+          useLexicalForChat={useLexicalForChat}
+          browserSemanticActive={browserSemanticActive}
+          browserSemanticCount={browserSemantic?.count ?? 0}
+          browserFallbackNotice={browserFallbackNotice}
+          historyCount={boundedHistory.length}
+          maxHistoryTurns={maxHistoryTurns}
+          hosted={hosted}
+          provider={provider}
+          chosenModel={chosenModel}
+          model={model}
+          providers={providers}
+          chatConfig={chatConfig}
+          providerUsable={providerUsable}
+          mustPickAllowlisted={mustPickAllowlisted}
+          allowlistedModels={allowlistedModels}
+          useGraph={useGraph}
+          direction={direction}
+          onProviderChange={(next) => {
+            setProvider(next);
+            setConsent(false);
+            setNeedsConsentRetry(false);
+            const nextCfg = chatConfig?.providers.find((item) => item.id === next);
+            const nextModel = nextCfg && nextCfg.models.length > 0 ? nextCfg.models[0] : '';
+            setModel(nextModel);
+            if (!nextModel) setSettingsOpen(true);
+          }}
+          onModelChange={(next) => { setModel(next); setConsent(false); }}
+          onGraphChange={(next) => { setUseGraph(next); setConsent(false); }}
+          onDirectionChange={(next) => { setDirection(next); setConsent(false); }}
+          isRemoteProvider={isRemoteProvider}
+          maxContextChars={maxContextChars}
+          consent={consent}
+          needsConsentRetry={needsConsentRetry}
+          consentInputRef={consentInputRef}
+          onConsentChange={(checked) => {
+            setConsent(checked);
+            if (checked) setNeedsConsentRetry(false);
+          }}
+        />
+        {preview && (
+          <EvidencePreviewDrawer
+            preview={preview}
+            previewIsFresh={previewIsFresh}
+            previewReady={previewReady}
+            requiresPreviewFirst={requiresPreviewFirst}
+            conflictNotice={conflictNotice}
+            boundedHistory={boundedHistory}
+            showPreviewHistory={showPreviewHistory}
+            onToggleHistory={() => setShowPreviewHistory((prev) => !prev)}
+            expandedIds={previewExpandedIds}
+            onToggleItem={(id) => setPreviewExpandedIds((prev) => ({ ...prev, [id]: !prev[id] }))}
+            provider={provider}
+            chosenModel={chosenModel}
+            isRemoteProvider={isRemoteProvider}
+            providerUsable={providerUsable}
+            consent={consent}
+            needsConsentRetry={needsConsentRetry}
+            consentInputRef={consentInputRef}
+            onConsentChange={(checked) => {
+              setConsent(checked);
+              if (checked) setNeedsConsentRetry(false);
+            }}
+            busy={busy}
+            onSend={() => void submit('ask')}
+            github={github}
+            sourceFiles={sourceFiles}
+            onFocusFile={focusFileInGraph}
+            cardRef={previewCardRef}
+          />
+        )}
+        <ChatComposer
+          value={question}
+          onChange={setQuestion}
+          onSubmit={() => {
             if (requiresPreviewFirst) void runPreview();
             else void submit('ask');
           }}
-          className="chat-search-form"
-        >
-          <input aria-label="Codebase question" value={question} maxLength={maxQuestionChars} disabled={busy || !indexUsable}
-            onChange={(event) => setQuestion(event.target.value)}
-            placeholder="Ask a question about this codebase"
-            className="input min-w-0 flex-1" />
-          {!useLexicalForChat && (
-            <button type="button" onClick={() => void submit('search')}
-              disabled={busy || !semanticIndexUsable} className="button button-secondary">Search</button>
-          )}
-          {requiresPreviewFirst ? (
-            <button type="submit" disabled={askDisabled || !question.trim()} className="button button-primary">
-              {preview ? 'Refresh preview' : 'Preview evidence'}
-            </button>
-          ) : (
-            <>
-              {useLexicalForChat && (
-                <button type="button" disabled={busy || !lexicalIndexUsable || !question.trim()}
-                  onClick={() => void runPreview()} className="button button-secondary">
-                  Preview evidence
-                </button>
-              )}
-              <button type="submit" disabled={askDisabled} className="button button-primary">
-                {useLexicalForChat ? 'Ask AI' : 'Ask'}
-              </button>
-            </>
-          )}
-          {busy && busyAction !== 'index' && (
-            <button type="button" onClick={cancelActiveRequest} className="button button-secondary">
-              Cancel
-            </button>
-          )}
-          <button type="button" disabled={busy}
-            onClick={() => {
-              abortInFlight();
-              requestSeq.current += 1;
-              setAnswers([]); setHistory([]); setSearch(null); setLexSearch(null);
-              setExpandedCitationIds({});
-              setQuestion(''); setLastFailedQuestion(null); setError(null);
-              setBrowserFallbackNotice(null);
-              clearPreviewAndConsent();
-            }}
-            className="button button-ghost">{useLexicalForChat ? 'Clear conversation' : 'Reset conversation'}</button>
-        </form>
-        {preview && !previewIsFresh && (
-          <div className="chat-stale-preview-banner" role="status">
-            <span>Inputs changed since this preview. Consent was cleared — click <strong>{requiresPreviewFirst ? 'Refresh preview' : 'Preview evidence'}</strong> to inspect the updated excerpts before sending.</span>
-          </div>
-        )}
-        {preview && (
-          <div ref={previewCardRef} className="chat-preview-card" aria-label="Evidence preview">
-            <div className="chat-preview-head">
-              <div>
-                <p className="eyebrow">EVIDENCE PREVIEW · ZERO AI CALLS</p>
-                <h3 className="font-semibold">Review what will be shared</h3>
-              </div>
-              <div className="chat-preview-chips">
-                <span className="chat-meta-chip">{RETRIEVAL_LABEL[preview.retrieval] ?? preview.retrieval}</span>
-                {preview.direction && <span className="chat-meta-chip">Traversal: {preview.direction}</span>}
-                <span className="chat-meta-chip">{provider}{chosenModel ? ` · ${chosenModel}` : ''}</span>
-                <span className="chat-meta-chip">~{preview.input_tokens_estimate.toLocaleString()} input tokens</span>
-                {preview.hints_accepted > 0 && (
-                  <span className="chat-meta-chip chat-meta-chip-accent">{preview.hints_accepted} browser hint{preview.hints_accepted === 1 ? '' : 's'} used</span>
-                )}
-                {preview.hints_rejected > 0 && (
-                  <span className="chat-meta-chip">{preview.hints_rejected} hint{preview.hints_rejected === 1 ? '' : 's'} ignored</span>
-                )}
-              </div>
-            </div>
-            {conflictNotice && (
-              <div className="chat-conflict-banner" role="alert">{conflictNotice}</div>
-            )}
-            {preview.stale_files.length > 0 && (
-              <p className="text-sm text-amber-700">Stale files excluded: {preview.stale_files.join(', ')}. Refresh index for up-to-date results.</p>
-            )}
-            {boundedHistory.length > 0 && (
-              <div className="chat-history-disclosure">
-                <button
-                  type="button"
-                  className="chat-disclosure-toggle"
-                  aria-expanded={showPreviewHistory}
-                  onClick={() => setShowPreviewHistory((prev) => !prev)}
-                >
-                  {showPreviewHistory ? <ChevronDownIcon width={14} height={14} /> : <ChevronRightIcon width={14} height={14} />}
-                  <span>Also sharing {boundedHistory.length} prior conversation {boundedHistory.length === 1 ? 'turn' : 'turns'} as untrusted context</span>
-                </button>
-                {showPreviewHistory && (
-                  <ul className="chat-history-preview-list">
-                    {boundedHistory.map((turn, idx) => (
-                      <li key={idx}>
-                        <strong>{turn.role === 'user' ? 'You' : 'Assistant'}:</strong>{' '}
-                        <span>{turn.content.length > 260 ? `${turn.content.slice(0, 260)}…` : turn.content}</span>
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </div>
-            )}
-            {preview.status === 'insufficient_evidence' ? (
-              <div className="chat-insufficient-box" role="status">
-                <strong>Not enough code evidence found</strong>
-                <p>{preview.message || ABSTENTION_LABEL[preview.abstention_reason ?? 'no_evidence']}</p>
-                <p className="text-xs">Nothing was sent to {provider}. Try mentioning a specific file, function, or concept.</p>
-              </div>
-            ) : preview.status === 'retrieval_error' ? (
-              <div className="chat-error-box" role="alert">
-                <strong>Preview unavailable</strong>
-                <p>{preview.message || 'Could not retrieve evidence from the index.'}</p>
-              </div>
-            ) : (
-              <>
-                <ul className="chat-evidence-list">
-                  {preview.evidence.map((item) => {
-                    const isOpen = Boolean(previewExpandedIds[item.id]);
-                    const rangeText = formatLineRanges(item.start_line, item.end_line, item.excerpt_ranges);
-                    return (
-                      <li key={item.id} className="chat-evidence-item">
-                        <div className="chat-evidence-header">
-                          <div className="chat-evidence-title">
-                            <span className="chat-ev-id">{item.id}</span>
-                            {github && sourceFiles.includes(item.path) ? (
-                              <a className="citation-link font-mono text-xs" href={githubSource(github, item.path, item.start_line, item.end_line)} target="_blank" rel="noopener noreferrer">
-                                {item.path}:{rangeText} ↗
-                              </a>
-                            ) : (
-                              <button type="button" className="citation-link font-mono text-xs" onClick={() => focusFileInGraph(item.path)}>
-                                {item.path}:{rangeText}
-                              </button>
-                            )}
-                            {item.symbol_name && (
-                              <span className="chat-symbol-tag">{item.symbol_name}</span>
-                            )}
-                            <span className="chat-reason-tag">{friendlyReason(item.reason)}</span>
-                          </div>
-                          <div className="chat-evidence-actions">
-                            {sourceFiles.includes(item.path) && (
-                              <button type="button" className="citation-link text-xs" onClick={() => focusFileInGraph(item.path)}>
-                                Show in graph
-                              </button>
-                            )}
-                            <button
-                              type="button"
-                              className="ml-expand-btn"
-                              aria-expanded={isOpen}
-                              onClick={() => setPreviewExpandedIds((prev) => ({ ...prev, [item.id]: !prev[item.id] }))}
-                            >
-                              {isOpen ? 'Hide excerpt' : 'Show excerpt'}
-                            </button>
-                          </div>
-                        </div>
-                        {item.graph_evidence && item.graph_evidence.length > 0 && (
-                          <div className="chat-graph-steps">
-                            {item.graph_evidence.slice(0, 3).map((step, sIdx) => (
-                              <span key={sIdx} className="chat-graph-step">
-                                {step.dependency_source}:{step.line} → {step.dependency_target} ({step.specifier})
-                              </span>
-                            ))}
-                          </div>
-                        )}
-                        {item.call_edges && item.call_edges.length > 0 && (
-                          <p className="chat-call-summary">
-                            Calls: {item.call_edges.slice(0, 4).map((edge) => edge.via_symbol).join(', ')}
-                          </p>
-                        )}
-                        {isOpen && (
-                          <CodeSnippet
-                            code={item.code}
-                            filePath={item.path}
-                            startLine={item.start_line}
-                            excerptRanges={item.excerpt_ranges}
-                            compact={false}
-                          />
-                        )}
-                      </li>
-                    );
-                  })}
-                </ul>
-                {isRemoteProvider && (
-                  <div className="chat-consent-footer">
-                    <label className={`chat-consent-label${needsConsentRetry && !consent ? ' chat-consent-attn' : ''}`}>
-                      <input
-                        ref={consentInputRef}
-                        type="checkbox"
-                        checked={consent}
-                        disabled={!previewReady || busy}
-                        onChange={(event) => {
-                          setConsent(event.target.checked);
-                          if (event.target.checked) setNeedsConsentRetry(false);
-                        }}
-                      />
-                      <span>
-                        I confirm sending the {preview.evidence_count} redacted {preview.evidence_count === 1 ? 'excerpt' : 'excerpts'} above
-                        {' '}(~{preview.input_tokens_estimate.toLocaleString()} tokens
-                        {boundedHistory.length > 0 ? `, plus ${boundedHistory.length} prior ${boundedHistory.length === 1 ? 'turn' : 'turns'}` : ''})
-                        {' '}to <strong>{provider}</strong>{chosenModel ? ` (${chosenModel})` : ''} for this question only.
-                      </span>
-                    </label>
-                    <button
-                      type="button"
-                      className="button button-primary"
-                      disabled={busy || !previewReady || !consent || !providerUsable || !chosenModel}
-                      onClick={() => void submit('ask')}
-                    >
-                      Send question to AI
-                    </button>
-                  </div>
-                )}
-              </>
-            )}
-          </div>
-        )}
+          onCancel={cancelActiveRequest}
+          onClear={() => {
+            abortInFlight();
+            requestSeq.current += 1;
+            setAnswers([]); setHistory([]); setSearch(null); setLexSearch(null);
+            setExpandedCitationIds({});
+            setQuestion(''); setLastFailedQuestion(null); setError(null);
+            setBrowserFallbackNotice(null);
+            clearPreviewAndConsent();
+          }}
+          onSearch={() => void submit('search')}
+          onPreview={() => void runPreview()}
+          disabled={!indexUsable}
+          busy={busy}
+          busyAction={busyAction}
+          maxLength={maxQuestionChars}
+          showSearchButton={!useLexicalForChat}
+          showPreviewButton={useLexicalForChat}
+          requiresPreviewFirst={requiresPreviewFirst}
+          hasPreview={Boolean(preview)}
+          askDisabled={askDisabled}
+          clearLabel={useLexicalForChat ? 'Clear conversation' : 'Reset conversation'}
+          showStarters={indexUsable && answers.length === 0 && !preview}
+          inputRef={composerInputRef}
+        />
       </>
     )}
     {busy && <SearchSkeleton

@@ -141,7 +141,7 @@ it('links GitHub citations to the selected commit and line range', async () => {
     github={{ repository_id: 'gh:demo', owner: 'example', repo: 'demo', commit: 'b'.repeat(40),
       requested_ref: 'main', file_count: 1, source_url: 'https://github.com/example/demo' }} />);
   await screen.findByText(/1 indexed files/);
-  await user.type(screen.getByLabelText('Chat model'), 'local');
+  await user.type(await screen.findByLabelText('Chat model'), 'local');
   await user.type(screen.getByLabelText('Codebase question'), 'main');
   await user.click(screen.getByRole('button', { name: 'Ask' }));
   expect(await screen.findByRole('link', { name: 'E1 ↗' })).toHaveAttribute('href',
@@ -340,7 +340,10 @@ it('supports hosted lexical AI chat with preview, digest consent, citations, and
       requested_ref: 'main', file_count: 1, source_url: 'https://github.com/example/demo' }} />);
   expect(await screen.findByText(/1 indexed files · 2 chunks/)).toBeInTheDocument();
   await user.click(screen.getByRole('tab', { name: /^AI chat$/i }));
+  expect(screen.getByText(/gemini · gemini-2\.0-flash/i)).toBeInTheDocument();
+  await user.click(screen.getByRole('button', { name: /Settings/i }));
   expect(await screen.findByRole('option', { name: 'gemini-2.0-flash' })).toBeInTheDocument();
+  await user.click(screen.getByRole('button', { name: /Settings/i }));
   await user.type(screen.getByLabelText('Codebase question'), 'How does server health work?');
 
   // Preview first -> zero LLM call, shows exact redacted excerpt + token estimate.
@@ -469,7 +472,7 @@ it('shows one clickable source citation for duplicate source spans', async () =>
   const user = userEvent.setup();
   render(<CodebaseChat root={ROOT} sourceFiles={['a.ts']} onSelectFile={vi.fn()} />);
   await screen.findByText(/1 indexed files/);
-  await user.type(screen.getByLabelText('Chat model'), 'local');
+  await user.type(await screen.findByLabelText('Chat model'), 'local');
   await user.type(screen.getByLabelText('Codebase question'), 'main');
   await user.click(screen.getByRole('button', { name: 'Ask' }));
   expect(await screen.findByRole('button', { name: 'E1' })).toBeInTheDocument();
@@ -499,7 +502,7 @@ it('keeps oversized answers out of follow-up history', async () => {
   const user = userEvent.setup();
   render(<CodebaseChat root={ROOT} sourceFiles={['a.ts']} onSelectFile={vi.fn()} />);
   await screen.findByText(/1 indexed files/);
-  await user.type(screen.getByLabelText('Chat model'), 'local');
+  await user.type(await screen.findByLabelText('Chat model'), 'local');
   await user.type(screen.getByLabelText('Codebase question'), 'first');
   await user.click(screen.getByRole('button', { name: 'Ask' }));
   await screen.findByText('A'.repeat(4097));
@@ -514,7 +517,7 @@ it('blocks reset and question edits while a request is pending', async () => {
   const user = userEvent.setup();
   render(<CodebaseChat root={ROOT} sourceFiles={['a.ts']} onSelectFile={vi.fn()} />);
   await screen.findByText(/1 indexed files/);
-  await user.type(screen.getByLabelText('Chat model'), 'local');
+  await user.type(await screen.findByLabelText('Chat model'), 'local');
   await user.type(screen.getByLabelText('Codebase question'), 'first');
   await user.click(screen.getByRole('button', { name: 'Ask' }));
   expect(screen.getByRole('button', { name: 'Reset conversation' })).toBeDisabled();
@@ -641,6 +644,7 @@ it('guides re-consent after preview when retrying a failed remote ask and clears
   render(<CodebaseChat root="gh:hosted" sourceFiles={['src/api/client.ts']} onSelectFile={vi.fn()} serverMode="hosted" />);
   await user.click(screen.getByRole('tab', { name: 'AI chat' }));
   await screen.findByText(/2 indexed files/);
+  await user.click(screen.getByRole('button', { name: /Settings/i }));
   expect(screen.getByLabelText('Chat model')).toHaveValue('gemini-2.0-flash');
 
   // Switch provider to groq (no models configured) -> stale gemini model must be cleared!
@@ -794,6 +798,7 @@ it('forwards browser hybrid chunk hints, invalidates consent on input changes, a
   const consentBox = screen.getByRole('checkbox', { name: /I confirm sending/i });
   await user.click(consentBox);
   expect(consentBox).toBeChecked();
+  await user.click(screen.getByRole('button', { name: /Settings/i }));
   await user.selectOptions(screen.getByLabelText('Chat model'), 'gemini-2.5-flash');
   expect(consentBox).not.toBeChecked();
   expect(screen.getByText(/Inputs changed since this preview/i)).toBeInTheDocument();
