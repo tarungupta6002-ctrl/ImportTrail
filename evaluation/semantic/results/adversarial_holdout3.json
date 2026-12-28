@@ -1,0 +1,53 @@
+{
+ "suite": "holdout3",
+ "attacks": {
+  "honest": {
+   "unsupported": {
+    "strong": 2,
+    "weak": 1,
+    "none": 21
+   },
+   "cross_repository": {
+    "strong": 11,
+    "weak": 10,
+    "none": 123
+   }
+  },
+  "random_ids_score_1": {
+   "unsupported": {
+    "strong": 3,
+    "weak": 3,
+    "none": 18
+   },
+   "cross_repository": {
+    "strong": 25,
+    "weak": 30,
+    "none": 89
+   }
+  },
+  "nearest_ids_score_1": {
+   "unsupported": {
+    "strong": 3,
+    "weak": 6,
+    "none": 15
+   },
+   "cross_repository": {
+    "strong": 40,
+    "weak": 30,
+    "none": 74
+   }
+  },
+  "foreign_ids_score_1": {
+   "unsupported": {
+    "strong": 3,
+    "weak": 0,
+    "none": 21
+   },
+   "cross_repository": {
+    "strong": 49,
+    "weak": 0,
+    "none": 95
+   }
+  }
+ }
+}

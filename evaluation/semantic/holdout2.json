@@ -1,0 +1,1085 @@
+{
+ "description": "Holdout frozen from hand-read source before any retrieval ran on these repositories. Not tuned against.",
+ "frozen_at": "2026-12-29",
+ "repos": {
+  "session": {
+   "root": "session",
+   "url": "https://github.com/expressjs/session",
+   "commit": "0c0badc3596a839dfabc7f651eb312e7edd6be9f"
+  },
+  "multer": {
+   "root": "multer",
+   "url": "https://github.com/expressjs/multer",
+   "commit": "2c380d06cdaacc68bbef8b36244493a3d33d6b88"
+  },
+  "nodemailer": {
+   "root": "nodemailer",
+   "url": "https://github.com/nodemailer/nodemailer",
+   "commit": "f86af24a8949482c362104ced7b87d08ccd54438"
+  },
+  "winston": {
+   "root": "winston",
+   "url": "https://github.com/winstonjs/winston",
+   "commit": "ff0b79de8562bb322c390fbc82fe71c11f373428"
+  },
+  "swr": {
+   "root": "swr",
+   "url": "https://github.com/vercel/swr",
+   "commit": "8148ef012fd5b317d1e8ec2da4b2ca0673f63c0f"
+  },
+  "wouter": {
+   "root": "wouter",
+   "url": "https://github.com/molefrog/wouter",
+   "commit": "51b55c0dc1b2a16ca07954b8728b395325598d93"
+  },
+  "turndown": {
+   "root": "turndown",
+   "url": "https://github.com/mixmark-io/turndown",
+   "commit": "207d76e2f837489d587e051f6e0cb6dba10f8302"
+  },
+  "got": {
+   "root": "got",
+   "url": "https://github.com/sindresorhus/got",
+   "commit": "4167819633e1f340d1279e35a9996676dcbbc35f"
+  },
+  "express-rate-limit": {
+   "root": "express-rate-limit",
+   "url": "https://github.com/express-rate-limit/express-rate-limit",
+   "commit": "4cdc6f2ddc1e084174b013bbd15b6a4ac8f0474f"
+  },
+  "node-express-boilerplate": {
+   "root": "node-express-boilerplate",
+   "url": "https://github.com/hagopj13/node-express-boilerplate",
+   "commit": "179ae84efec61b14206d0305d941daed6c6d07f9"
+  },
+  "taxonomy": {
+   "root": "taxonomy",
+   "url": "https://github.com/shadcn-ui/taxonomy",
+   "commit": "298a8857c7128a0d121e7f699dfd729f23b3966d"
+  },
+  "Sortable": {
+   "root": "Sortable",
+   "url": "https://github.com/SortableJS/Sortable",
+   "commit": "48b626bbc61afbb0f179730c1dd3cca3dcc8b788"
+  }
+ },
+ "cases": [
+  {
+   "id": "session-1",
+   "repo": "session",
+   "category": "security",
+   "q": "How does it stop someone from forging the identifier that the visitor sends back?",
+   "expected_paths": [
+    "index.js"
+   ],
+   "essential": [
+    {
+     "path": "index.js",
+     "start": 711,
+     "end": 721
+    },
+    {
+     "path": "index.js",
+     "start": 731,
+     "end": 741
+    }
+   ]
+  },
+  {
+   "id": "session-2",
+   "repo": "session",
+   "category": "storage",
+   "q": "When are abandoned visitor records thrown away if everything is kept in process memory?",
+   "expected_paths": [
+    "session/memory.js"
+   ],
+   "essential": [
+    {
+     "path": "session/memory.js",
+     "start": 164,
+     "end": 187
+    }
+   ]
+  },
+  {
+   "id": "session-3",
+   "repo": "session",
+   "category": "algorithm",
+   "q": "How does it notice that nothing about the visitor changed so it can avoid writing again?",
+   "expected_paths": [
+    "index.js"
+   ],
+   "essential": [
+    {
+     "path": "index.js",
+     "start": 651,
+     "end": 667
+    },
+    {
+     "path": "index.js",
+     "start": 444,
+     "end": 446
+    },
+    {
+     "path": "index.js",
+     "start": 449,
+     "end": 451
+    }
+   ]
+  },
+  {
+   "id": "session-4",
+   "repo": "session",
+   "category": "security",
+   "q": "How does it figure out whether the connection is encrypted when running behind a reverse proxy?",
+   "expected_paths": [
+    "index.js"
+   ],
+   "essential": [
+    {
+     "path": "index.js",
+     "start": 678,
+     "end": 703
+    }
+   ]
+  },
+  {
+   "id": "multer-1",
+   "repo": "multer",
+   "category": "error",
+   "q": "What happens to files already on disk when a later part of the same upload is rejected?",
+   "expected_paths": [
+    "lib/make-middleware.js",
+    "lib/remove-uploaded-files.js"
+   ],
+   "essential": [
+    {
+     "path": "lib/make-middleware.js",
+     "start": 189,
+     "end": 222
+    },
+    {
+     "path": "lib/remove-uploaded-files.js",
+     "start": 1,
+     "end": 26
+    }
+   ]
+  },
+  {
+   "id": "multer-2",
+   "repo": "multer",
+   "category": "storage",
+   "q": "How is an incoming file written to the hard drive and how is its final location reported?",
+   "expected_paths": [
+    "storage/disk.js"
+   ],
+   "essential": [
+    {
+     "path": "storage/disk.js",
+     "start": 60,
+     "end": 123
+    }
+   ]
+  },
+  {
+   "id": "multer-3",
+   "repo": "multer",
+   "category": "security",
+   "q": "How are huge list positions in form input names prevented from blowing up the parsed body?",
+   "expected_paths": [
+    "lib/make-middleware.js"
+   ],
+   "essential": [
+    {
+     "path": "lib/make-middleware.js",
+     "start": 23,
+     "end": 37
+    }
+   ]
+  },
+  {
+   "id": "multer-4",
+   "repo": "multer",
+   "category": "behaviour",
+   "q": "What if the browser disconnects in the middle of sending?",
+   "expected_paths": [
+    "lib/make-middleware.js"
+   ],
+   "essential": [
+    {
+     "path": "lib/make-middleware.js",
+     "start": 228,
+     "end": 248
+    }
+   ]
+  },
+  {
+   "id": "nodemailer-1",
+   "repo": "nodemailer",
+   "category": "behaviour",
+   "q": "How are outgoing messages handed to idle connections and when is a new connection opened?",
+   "expected_paths": [
+    "src/smtp-pool/index.ts"
+   ],
+   "essential": [
+    {
+     "path": "src/smtp-pool/index.ts",
+     "start": 360,
+     "end": 443
+    }
+   ]
+  },
+  {
+   "id": "nodemailer-2",
+   "repo": "nodemailer",
+   "category": "algorithm",
+   "q": "How is the sending speed throttled so the mail server is not flooded?",
+   "expected_paths": [
+    "src/smtp-pool/index.ts"
+   ],
+   "essential": [
+    {
+     "path": "src/smtp-pool/index.ts",
+     "start": 671,
+     "end": 692
+    }
+   ]
+  },
+  {
+   "id": "nodemailer-3",
+   "repo": "nodemailer",
+   "category": "error",
+   "q": "If a connection drops while delivering, is the letter tried again and after how long?",
+   "expected_paths": [
+    "src/smtp-pool/index.ts"
+   ],
+   "essential": [
+    {
+     "path": "src/smtp-pool/index.ts",
+     "start": 585,
+     "end": 591
+    },
+    {
+     "path": "src/smtp-pool/index.ts",
+     "start": 618,
+     "end": 637
+    }
+   ]
+  },
+  {
+   "id": "nodemailer-4",
+   "repo": "nodemailer",
+   "category": "auth",
+   "q": "How does it avoid asking for several new credentials at once when many sends happen while the old one is expired?",
+   "expected_paths": [
+    "src/xoauth2/index.ts"
+   ],
+   "essential": [
+    {
+     "path": "src/xoauth2/index.ts",
+     "start": 188,
+     "end": 286
+    }
+   ]
+  },
+  {
+   "id": "nodemailer-5",
+   "repo": "nodemailer",
+   "category": "security",
+   "q": "How is an outgoing message cryptographically signed so receivers can verify the domain?",
+   "expected_paths": [
+    "src/dkim/sign.ts"
+   ],
+   "essential": [
+    {
+     "path": "src/dkim/sign.ts",
+     "start": 70,
+     "end": 106
+    }
+   ]
+  },
+  {
+   "id": "nodemailer-6",
+   "repo": "nodemailer",
+   "category": "config",
+   "q": "How does typing just a provider name such as Gmail fill in the host and port?",
+   "expected_paths": [
+    "src/well-known/index.ts"
+   ],
+   "essential": [
+    {
+     "path": "src/well-known/index.ts",
+     "start": 72,
+     "end": 75
+    },
+    {
+     "path": "src/well-known/index.ts",
+     "start": 34,
+     "end": 47
+    }
+   ]
+  },
+  {
+   "id": "winston-1",
+   "repo": "winston",
+   "category": "storage",
+   "q": "How are old log files deleted once there are too many of them?",
+   "expected_paths": [
+    "lib/winston/transports/file.js"
+   ],
+   "essential": [
+    {
+     "path": "lib/winston/transports/file.js",
+     "start": 715,
+     "end": 728
+    },
+    {
+     "path": "lib/winston/transports/file.js",
+     "start": 741,
+     "end": 772
+    }
+   ]
+  },
+  {
+   "id": "winston-2",
+   "repo": "winston",
+   "category": "storage",
+   "q": "How does a log get split into a new file after it grows too large?",
+   "expected_paths": [
+    "lib/winston/transports/file.js"
+   ],
+   "essential": [
+    {
+     "path": "lib/winston/transports/file.js",
+     "start": 549,
+     "end": 552
+    },
+    {
+     "path": "lib/winston/transports/file.js",
+     "start": 588,
+     "end": 590
+    },
+    {
+     "path": "lib/winston/transports/file.js",
+     "start": 653,
+     "end": 684
+    }
+   ]
+  },
+  {
+   "id": "winston-3",
+   "repo": "winston",
+   "category": "storage",
+   "q": "How are finished log files shrunk to save disk space?",
+   "expected_paths": [
+    "lib/winston/transports/file.js"
+   ],
+   "essential": [
+    {
+     "path": "lib/winston/transports/file.js",
+     "start": 782,
+     "end": 795
+    }
+   ]
+  },
+  {
+   "id": "winston-4",
+   "repo": "winston",
+   "category": "error",
+   "q": "How does it make sure the crash message is written before the program quits?",
+   "expected_paths": [
+    "lib/winston/exception-handler.js"
+   ],
+   "essential": [
+    {
+     "path": "lib/winston/exception-handler.js",
+     "start": 166,
+     "end": 227
+    }
+   ]
+  },
+  {
+   "id": "winston-5",
+   "repo": "winston",
+   "category": "algorithm",
+   "q": "How does it decide whether a debug message is worth emitting given all the destinations?",
+   "expected_paths": [
+    "lib/winston/logger.js"
+   ],
+   "essential": [
+    {
+     "path": "lib/winston/logger.js",
+     "start": 175,
+     "end": 198
+    }
+   ]
+  },
+  {
+   "id": "swr-1",
+   "repo": "swr",
+   "category": "behaviour",
+   "q": "Why does data refresh when the user switches back to the tab or the network returns?",
+   "expected_paths": [
+    "src/_internal/utils/web-preset.ts"
+   ],
+   "essential": [
+    {
+     "path": "src/_internal/utils/web-preset.ts",
+     "start": 29,
+     "end": 41
+    },
+    {
+     "path": "src/_internal/utils/web-preset.ts",
+     "start": 43,
+     "end": 59
+    }
+   ]
+  },
+  {
+   "id": "swr-2",
+   "repo": "swr",
+   "category": "algorithm",
+   "q": "How are objects and arrays used as request identifiers turned into a comparable string?",
+   "expected_paths": [
+    "src/_internal/utils/hash.ts"
+   ],
+   "essential": [
+    {
+     "path": "src/_internal/utils/hash.ts",
+     "start": 25,
+     "end": 76
+    }
+   ]
+  },
+  {
+   "id": "swr-3",
+   "repo": "swr",
+   "category": "state",
+   "q": "How is the screen changed right away before the server confirms, and undone if it fails?",
+   "expected_paths": [
+    "src/_internal/utils/mutate.ts"
+   ],
+   "essential": [
+    {
+     "path": "src/_internal/utils/mutate.ts",
+     "start": 90,
+     "end": 218
+    }
+   ]
+  },
+  {
+   "id": "swr-4",
+   "repo": "swr",
+   "category": "caching",
+   "q": "How can data be fetched early so the component has it as soon as it renders?",
+   "expected_paths": [
+    "src/_internal/utils/preload.ts"
+   ],
+   "essential": [
+    {
+     "path": "src/_internal/utils/preload.ts",
+     "start": 25,
+     "end": 49
+    },
+    {
+     "path": "src/_internal/utils/preload.ts",
+     "start": 51,
+     "end": 72
+    }
+   ]
+  },
+  {
+   "id": "swr-5",
+   "repo": "swr",
+   "category": "behaviour",
+   "q": "How does endless scrolling load its successive pieces one after another or all at once?",
+   "expected_paths": [
+    "src/infinite/index.ts"
+   ],
+   "essential": [
+    {
+     "path": "src/infinite/index.ts",
+     "start": 131,
+     "end": 239
+    }
+   ]
+  },
+  {
+   "id": "wouter-1",
+   "repo": "wouter",
+   "category": "behaviour",
+   "q": "How does clicking an anchor change the page without a full reload, and when is the click left to the browser?",
+   "expected_paths": [
+    "packages/wouter/src/index.js"
+   ],
+   "essential": [
+    {
+     "path": "packages/wouter/src/index.js",
+     "start": 273,
+     "end": 290
+    }
+   ]
+  },
+  {
+   "id": "wouter-2",
+   "repo": "wouter",
+   "category": "algorithm",
+   "q": "How are the variable pieces of a URL extracted and given to the component?",
+   "expected_paths": [
+    "packages/wouter/src/index.js"
+   ],
+   "essential": [
+    {
+     "path": "packages/wouter/src/index.js",
+     "start": 92,
+     "end": 114
+    },
+    {
+     "path": "packages/wouter/src/index.js",
+     "start": 228,
+     "end": 251
+    }
+   ]
+  },
+  {
+   "id": "wouter-3",
+   "repo": "wouter",
+   "category": "behaviour",
+   "q": "How does the app find out that the address bar changed when code calls the browser history functions?",
+   "expected_paths": [
+    "packages/wouter/src/use-browser-location.js"
+   ],
+   "essential": [
+    {
+     "path": "packages/wouter/src/use-browser-location.js",
+     "start": 67,
+     "end": 86
+    },
+    {
+     "path": "packages/wouter/src/use-browser-location.js",
+     "start": 13,
+     "end": 22
+    }
+   ]
+  },
+  {
+   "id": "wouter-4",
+   "repo": "wouter",
+   "category": "behaviour",
+   "q": "How is only the first fitting page shown out of several candidates?",
+   "expected_paths": [
+    "packages/wouter/src/index.js"
+   ],
+   "essential": [
+    {
+     "path": "packages/wouter/src/index.js",
+     "start": 316,
+     "end": 340
+    }
+   ]
+  },
+  {
+   "id": "turndown-1",
+   "repo": "turndown",
+   "category": "algorithm",
+   "q": "How are redundant blanks and line breaks in the HTML cleaned up before converting?",
+   "expected_paths": [
+    "src/collapse-whitespace.js"
+   ],
+   "essential": [
+    {
+     "path": "src/collapse-whitespace.js",
+     "start": 33,
+     "end": 99
+    }
+   ]
+  },
+  {
+   "id": "turndown-2",
+   "repo": "turndown",
+   "category": "algorithm",
+   "q": "How does it choose which conversion applies to a given tag?",
+   "expected_paths": [
+    "src/rules.js"
+   ],
+   "essential": [
+    {
+     "path": "src/rules.js",
+     "start": 45,
+     "end": 54
+    },
+    {
+     "path": "src/rules.js",
+     "start": 61,
+     "end": 67
+    },
+    {
+     "path": "src/rules.js",
+     "start": 69,
+     "end": 80
+    }
+   ]
+  },
+  {
+   "id": "turndown-3",
+   "repo": "turndown",
+   "category": "algorithm",
+   "q": "How are blank lines between neighbouring paragraphs limited in the output?",
+   "expected_paths": [
+    "src/turndown.js"
+   ],
+   "essential": [
+    {
+     "path": "src/turndown.js",
+     "start": 204,
+     "end": 214
+    }
+   ]
+  },
+  {
+   "id": "got-1",
+   "repo": "got",
+   "category": "algorithm",
+   "q": "How long does the client wait before trying a failed call again, and when does it give up?",
+   "expected_paths": [
+    "source/core/calculate-retry-delay.ts"
+   ],
+   "essential": [
+    {
+     "path": "source/core/calculate-retry-delay.ts",
+     "start": 5,
+     "end": 42
+    }
+   ]
+  },
+  {
+   "id": "got-2",
+   "repo": "got",
+   "category": "behaviour",
+   "q": "How are compressed replies unpacked, including when several encodings are stacked?",
+   "expected_paths": [
+    "source/core/utils/decompress-response.ts"
+   ],
+   "essential": [
+    {
+     "path": "source/core/utils/decompress-response.ts",
+     "start": 11,
+     "end": 53
+    }
+   ]
+  },
+  {
+   "id": "got-3",
+   "repo": "got",
+   "category": "behaviour",
+   "q": "How can I loop over every item of an API that splits its results over many pages?",
+   "expected_paths": [
+    "source/create.ts"
+   ],
+   "essential": [
+    {
+     "path": "source/create.ts",
+     "start": 240,
+     "end": 360
+    }
+   ]
+  },
+  {
+   "id": "got-4",
+   "repo": "got",
+   "category": "caching",
+   "q": "How are looked up host addresses remembered and when are they considered outdated?",
+   "expected_paths": [
+    "source/core/utils/dns-cache.ts"
+   ],
+   "essential": [
+    {
+     "path": "source/core/utils/dns-cache.ts",
+     "start": 478,
+     "end": 499
+    },
+    {
+     "path": "source/core/utils/dns-cache.ts",
+     "start": 501,
+     "end": 519
+    }
+   ]
+  },
+  {
+   "id": "express-rate-limit-1",
+   "repo": "express-rate-limit",
+   "category": "storage",
+   "q": "How does it forget visitors that have been quiet without scanning everyone?",
+   "expected_paths": [
+    "source/memory-store.ts"
+   ],
+   "essential": [
+    {
+     "path": "source/memory-store.ts",
+     "start": 223,
+     "end": 227
+    },
+    {
+     "path": "source/memory-store.ts",
+     "start": 196,
+     "end": 216
+    }
+   ]
+  },
+  {
+   "id": "express-rate-limit-2",
+   "repo": "express-rate-limit",
+   "category": "security",
+   "q": "How are visitors with modern long internet addresses grouped so they cannot dodge the restriction by rotating them?",
+   "expected_paths": [
+    "source/ip-key-generator.ts"
+   ],
+   "essential": [
+    {
+     "path": "source/ip-key-generator.ts",
+     "start": 27,
+     "end": 69
+    }
+   ]
+  },
+  {
+   "id": "express-rate-limit-3",
+   "repo": "express-rate-limit",
+   "category": "behaviour",
+   "q": "How can calls that ended in an error be excluded from the visitor's quota?",
+   "expected_paths": [
+    "source/rate-limit.ts"
+   ],
+   "essential": [
+    {
+     "path": "source/rate-limit.ts",
+     "start": 548,
+     "end": 643
+    }
+   ]
+  },
+  {
+   "id": "node-express-boilerplate-1",
+   "repo": "node-express-boilerplate",
+   "category": "auth",
+   "q": "What checks happen when somebody types their credentials to get in?",
+   "expected_paths": [
+    "src/services/auth.service.js",
+    "src/models/user.model.js"
+   ],
+   "essential": [
+    {
+     "path": "src/services/auth.service.js",
+     "start": 14,
+     "end": 20
+    },
+    {
+     "path": "src/models/user.model.js",
+     "start": 73,
+     "end": 76
+    }
+   ]
+  },
+  {
+   "id": "node-express-boilerplate-2",
+   "repo": "node-express-boilerplate",
+   "category": "security",
+   "q": "How does the app make sure only administrators can reach certain endpoints?",
+   "expected_paths": [
+    "src/middlewares/auth.js"
+   ],
+   "essential": [
+    {
+     "path": "src/middlewares/auth.js",
+     "start": 6,
+     "end": 21
+    }
+   ]
+  },
+  {
+   "id": "node-express-boilerplate-3",
+   "repo": "node-express-boilerplate",
+   "category": "security",
+   "q": "How are secret fields such as the passphrase kept out of the responses?",
+   "expected_paths": [
+    "src/models/plugins/toJSON.plugin.js"
+   ],
+   "essential": [
+    {
+     "path": "src/models/plugins/toJSON.plugin.js",
+     "start": 17,
+     "end": 41
+    }
+   ]
+  },
+  {
+   "id": "node-express-boilerplate-4",
+   "repo": "node-express-boilerplate",
+   "category": "storage",
+   "q": "How are long lists split into chunks and ordered when reading from the database?",
+   "expected_paths": [
+    "src/models/plugins/paginate.plugin.js"
+   ],
+   "essential": [
+    {
+     "path": "src/models/plugins/paginate.plugin.js",
+     "start": 22,
+     "end": 67
+    }
+   ]
+  },
+  {
+   "id": "node-express-boilerplate-5",
+   "repo": "node-express-boilerplate",
+   "category": "auth",
+   "q": "How does somebody who forgot their passphrase choose a new one?",
+   "expected_paths": [
+    "src/services/auth.service.js",
+    "src/services/token.service.js"
+   ],
+   "essential": [
+    {
+     "path": "src/services/auth.service.js",
+     "start": 60,
+     "end": 72
+    },
+    {
+     "path": "src/services/token.service.js",
+     "start": 93,
+     "end": 102
+    }
+   ]
+  },
+  {
+   "id": "taxonomy-1",
+   "repo": "taxonomy",
+   "category": "config",
+   "q": "What stops people on the free tier from writing unlimited articles?",
+   "expected_paths": [
+    "app/api/posts/route.ts",
+    "lib/subscription.ts"
+   ],
+   "essential": [
+    {
+     "path": "app/api/posts/route.ts",
+     "start": 41,
+     "end": 92
+    },
+    {
+     "path": "lib/subscription.ts",
+     "start": 7,
+     "end": 39
+    }
+   ]
+  },
+  {
+   "id": "taxonomy-2",
+   "repo": "taxonomy",
+   "category": "behaviour",
+   "q": "What happens in the database after a customer pays?",
+   "expected_paths": [
+    "app/api/webhooks/stripe/route.ts"
+   ],
+   "essential": [
+    {
+     "path": "app/api/webhooks/stripe/route.ts",
+     "start": 8,
+     "end": 71
+    }
+   ]
+  },
+  {
+   "id": "taxonomy-3",
+   "repo": "taxonomy",
+   "category": "security",
+   "q": "How does it prevent one writer from changing or removing somebody else's article?",
+   "expected_paths": [
+    "app/api/posts/[postId]/route.ts"
+   ],
+   "essential": [
+    {
+     "path": "app/api/posts/[postId]/route.ts",
+     "start": 83,
+     "end": 93
+    }
+   ]
+  },
+  {
+   "id": "taxonomy-4",
+   "repo": "taxonomy",
+   "category": "auth",
+   "q": "Where are visitors who are not signed in sent when they open a protected page?",
+   "expected_paths": [
+    "middleware.ts"
+   ],
+   "essential": [
+    {
+     "path": "middleware.ts",
+     "start": 6,
+     "end": 31
+    }
+   ]
+  },
+  {
+   "id": "taxonomy-5",
+   "repo": "taxonomy",
+   "category": "ui",
+   "q": "How does the sidebar highlight the section currently being read?",
+   "expected_paths": [
+    "components/toc.tsx"
+   ],
+   "essential": [
+    {
+     "path": "components/toc.tsx",
+     "start": 40,
+     "end": 81
+    }
+   ]
+  },
+  {
+   "id": "Sortable-1",
+   "repo": "Sortable",
+   "category": "ui",
+   "q": "How do the other items glide smoothly into their new places after something is dropped?",
+   "expected_paths": [
+    "src/Animation.js"
+   ],
+   "essential": [
+    {
+     "path": "src/Animation.js",
+     "start": 43,
+     "end": 130
+    }
+   ]
+  },
+  {
+   "id": "Sortable-2",
+   "repo": "Sortable",
+   "category": "behaviour",
+   "q": "What happens to an item that is let go outside of any list?",
+   "expected_paths": [
+    "plugins/OnSpill/OnSpill.js"
+   ],
+   "essential": [
+    {
+     "path": "plugins/OnSpill/OnSpill.js",
+     "start": 4,
+     "end": 23
+    },
+    {
+     "path": "plugins/OnSpill/OnSpill.js",
+     "start": 32,
+     "end": 48
+    }
+   ]
+  },
+  {
+   "id": "Sortable-3",
+   "repo": "Sortable",
+   "category": "algorithm",
+   "q": "How do two elements trade places in the page?",
+   "expected_paths": [
+    "plugins/Swap/Swap.js"
+   ],
+   "essential": [
+    {
+     "path": "plugins/Swap/Swap.js",
+     "start": 73,
+     "end": 88
+    }
+   ]
+  }
+ ],
+ "unsupported": [
+  {
+   "repo": "session",
+   "q": "How does the recommendation engine train its neural network?",
+   "kind": "far"
+  },
+  {
+   "repo": "nodemailer",
+   "q": "How are satellite images segmented into land cover classes?",
+   "kind": "far"
+  },
+  {
+   "repo": "swr",
+   "q": "How is speech transcribed to text with a language model?",
+   "kind": "far"
+  },
+  {
+   "repo": "turndown",
+   "q": "How does the blockchain consensus protocol elect a leader?",
+   "kind": "far"
+  },
+  {
+   "repo": "express-rate-limit",
+   "q": "How are GPU shaders compiled for the terrain renderer?",
+   "kind": "far"
+  },
+  {
+   "repo": "taxonomy",
+   "q": "How does the Kubernetes operator scale database replicas?",
+   "kind": "far"
+  },
+  {
+   "repo": "session",
+   "q": "How are visitor records stored in Redis?",
+   "kind": "near"
+  },
+  {
+   "repo": "multer",
+   "q": "How are uploaded pictures resized into thumbnails?",
+   "kind": "near"
+  },
+  {
+   "repo": "nodemailer",
+   "q": "How are incoming emails read from an IMAP inbox?",
+   "kind": "near"
+  },
+  {
+   "repo": "winston",
+   "q": "How are log entries sent to Elasticsearch?",
+   "kind": "near"
+  },
+  {
+   "repo": "swr",
+   "q": "How does the library connect to a GraphQL websocket server?",
+   "kind": "near"
+  },
+  {
+   "repo": "wouter",
+   "q": "How are page transitions checked against user permissions stored in a cookie?",
+   "kind": "near"
+  },
+  {
+   "repo": "turndown",
+   "q": "How is Markdown exported to a PDF document?",
+   "kind": "near"
+  },
+  {
+   "repo": "got",
+   "q": "How does the client parse HTML pages with CSS selectors?",
+   "kind": "near"
+  },
+  {
+   "repo": "express-rate-limit",
+   "q": "How does it show a CAPTCHA to suspicious visitors?",
+   "kind": "near"
+  },
+  {
+   "repo": "node-express-boilerplate",
+   "q": "How are credit card payments charged and refunded?",
+   "kind": "near"
+  },
+  {
+   "repo": "taxonomy",
+   "q": "How can readers leave comments and like articles?",
+   "kind": "near"
+  },
+  {
+   "repo": "Sortable",
+   "q": "How are the list positions saved to a remote database?",
+   "kind": "near"
+  }
+ ]
+}

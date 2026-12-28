@@ -1,0 +1,1499 @@
+{
+ "description": "Holdout frozen from hand-read source before any retrieval ran on these repositories. Not tuned against.",
+ "frozen_at": "2026-12-29",
+ "repos": {
+  "nodemon": {
+   "root": "nodemon",
+   "url": "https://github.com/remy/nodemon",
+   "commit": "df00a4e463547383a4c1c5eaab280f395d439c23"
+  },
+  "json-server": {
+   "root": "json-server",
+   "url": "https://github.com/typicode/json-server",
+   "commit": "e1c0e35969caf72df65f6f5e394b366d3c81fca9"
+  },
+  "ioredis": {
+   "root": "ioredis",
+   "url": "https://github.com/redis/ioredis",
+   "commit": "e78c40229f93568532b5112729603955fce07e02"
+  },
+  "agenda": {
+   "root": "agenda",
+   "url": "https://github.com/agenda/agenda",
+   "commit": "215dd8a889e6e99d85161ff3528f1b9fb2573b23"
+  },
+  "bulletproof-nodejs": {
+   "root": "bulletproof-nodejs",
+   "url": "https://github.com/santiq/bulletproof-nodejs",
+   "commit": "7ce1b4690c4e96659cb1ed0d367b08b3ab35a24b"
+  },
+  "proshop_mern": {
+   "root": "proshop_mern",
+   "url": "https://github.com/bradtraversy/proshop_mern",
+   "commit": "1d20b5b09e796e2f00779306c390360e9e573276"
+  },
+  "ink": {
+   "root": "ink",
+   "url": "https://github.com/vadimdemedes/ink",
+   "commit": "57bdd718ab7ca63a184a839adc1824c122346685"
+  },
+  "yargs-parser": {
+   "root": "yargs-parser",
+   "url": "https://github.com/yargs/yargs-parser",
+   "commit": "cd9807bd36343ae565fed0a463b4679a4183fd8d"
+  },
+  "bulletproof-react": {
+   "root": "bulletproof-react/apps/react-vite",
+   "url": "https://github.com/alan2207/bulletproof-react",
+   "commit": "9506629ed003a561c6627735480cce4994244bb4"
+  },
+  "unstorage": {
+   "root": "unstorage",
+   "url": "https://github.com/unjs/unstorage",
+   "commit": "5781aae96f7f34820a99e447df29ceead97e9210"
+  },
+  "node-http-proxy": {
+   "root": "node-http-proxy",
+   "url": "https://github.com/http-party/node-http-proxy",
+   "commit": "9b96cd725127a024dabebec6c7ea8c807272223d"
+  },
+  "react-error-boundary": {
+   "root": "react-error-boundary",
+   "url": "https://github.com/bvaughn/react-error-boundary",
+   "commit": "243520a7cde11f9a389f0ed04a17fd9bd791b8bd"
+  }
+ },
+ "cases": [
+  {
+   "id": "nodemon-1",
+   "repo": "nodemon",
+   "category": "behaviour",
+   "q": "Why does it sometimes give up and wait for a file change instead of restarting my app after a crash?",
+   "expected_paths": [
+    "lib/monitor/run.js"
+   ],
+   "essential": [
+    {
+     "path": "lib/monitor/run.js",
+     "start": 250,
+     "end": 270
+    }
+   ]
+  },
+  {
+   "id": "nodemon-2",
+   "repo": "nodemon",
+   "category": "behaviour",
+   "q": "How are all the child processes of my app killed on Linux and Windows when it restarts?",
+   "expected_paths": [
+    "lib/monitor/run.js"
+   ],
+   "essential": [
+    {
+     "path": "lib/monitor/run.js",
+     "start": 338,
+     "end": 438
+    }
+   ]
+  },
+  {
+   "id": "nodemon-3",
+   "repo": "nodemon",
+   "category": "algorithm",
+   "q": "If I save ten files at once, how does it avoid restarting ten times?",
+   "expected_paths": [
+    "lib/monitor/watch.js"
+   ],
+   "essential": [
+    {
+     "path": "lib/monitor/watch.js",
+     "start": 209,
+     "end": 217
+    },
+    {
+     "path": "lib/monitor/watch.js",
+     "start": 223,
+     "end": 234
+    }
+   ]
+  },
+  {
+   "id": "nodemon-4",
+   "repo": "nodemon",
+   "category": "config",
+   "q": "Where does it get the settings from, and which one wins: command line, local config or package.json?",
+   "expected_paths": [
+    "lib/config/load.js"
+   ],
+   "essential": [
+    {
+     "path": "lib/config/load.js",
+     "start": 38,
+     "end": 116
+    }
+   ]
+  },
+  {
+   "id": "nodemon-5",
+   "repo": "nodemon",
+   "category": "flow",
+   "q": "What happens step by step between a watched file changing and my script being started again?",
+   "expected_paths": [
+    "lib/monitor/watch.js",
+    "lib/monitor/run.js"
+   ],
+   "essential": [
+    {
+     "path": "lib/monitor/watch.js",
+     "start": 137,
+     "end": 221
+    },
+    {
+     "path": "lib/monitor/watch.js",
+     "start": 223,
+     "end": 234
+    },
+    {
+     "path": "lib/monitor/run.js",
+     "start": 440,
+     "end": 486
+    }
+   ]
+  },
+  {
+   "id": "json-server-1",
+   "repo": "json-server",
+   "category": "behaviour",
+   "q": "When I delete a post, what happens to the comments that point to it?",
+   "expected_paths": [
+    "src/service.ts"
+   ],
+   "essential": [
+    {
+     "path": "src/service.ts",
+     "start": 49,
+     "end": 65
+    },
+    {
+     "path": "src/service.ts",
+     "start": 67,
+     "end": 79
+    },
+    {
+     "path": "src/service.ts",
+     "start": 202,
+     "end": 221
+    }
+   ]
+  },
+  {
+   "id": "json-server-2",
+   "repo": "json-server",
+   "category": "behaviour",
+   "q": "How does it include the related parent or child records in a response?",
+   "expected_paths": [
+    "src/service.ts"
+   ],
+   "essential": [
+    {
+     "path": "src/service.ts",
+     "start": 23,
+     "end": 47
+    }
+   ]
+  },
+  {
+   "id": "json-server-3",
+   "repo": "json-server",
+   "category": "algorithm",
+   "q": "How are the first, previous, next and last page numbers worked out?",
+   "expected_paths": [
+    "src/paginate.ts"
+   ],
+   "essential": [
+    {
+     "path": "src/paginate.ts",
+     "start": 11,
+     "end": 38
+    }
+   ]
+  },
+  {
+   "id": "json-server-4",
+   "repo": "json-server",
+   "category": "api",
+   "q": "How are the sort, page and filter options read out of the URL?",
+   "expected_paths": [
+    "src/app.ts"
+   ],
+   "essential": [
+    {
+     "path": "src/app.ts",
+     "start": 30,
+     "end": 66
+    }
+   ]
+  },
+  {
+   "id": "json-server-5",
+   "repo": "json-server",
+   "category": "flow",
+   "q": "If I edit db.json by hand while the server is running, how do the changes show up without the server reacting to its own writes?",
+   "expected_paths": [
+    "src/bin.ts"
+   ],
+   "essential": [
+    {
+     "path": "src/bin.ts",
+     "start": 187,
+     "end": 196
+    },
+    {
+     "path": "src/bin.ts",
+     "start": 212,
+     "end": 223
+    }
+   ]
+  },
+  {
+   "id": "json-server-6",
+   "repo": "json-server",
+   "category": "flow",
+   "q": "How does a filter such as views_gt=100 in the URL end up selecting the right items?",
+   "expected_paths": [
+    "src/parse-where.ts",
+    "src/matches-where.ts",
+    "src/app.ts"
+   ],
+   "essential": [
+    {
+     "path": "src/parse-where.ts",
+     "start": 6,
+     "end": 29
+    },
+    {
+     "path": "src/matches-where.ts",
+     "start": 24,
+     "end": 80
+    },
+    {
+     "path": "src/app.ts",
+     "start": 30,
+     "end": 66
+    }
+   ]
+  },
+  {
+   "id": "ioredis-1",
+   "repo": "ioredis",
+   "category": "behaviour",
+   "q": "How does the client reconnect after the connection drops, and what happens to pending commands?",
+   "expected_paths": [
+    "lib/redis/event_handler.ts"
+   ],
+   "essential": [
+    {
+     "path": "lib/redis/event_handler.ts",
+     "start": 370,
+     "end": 444
+    }
+   ]
+  },
+  {
+   "id": "ioredis-2",
+   "repo": "ioredis",
+   "category": "caching",
+   "q": "How does it avoid sending the whole Lua script text on every call?",
+   "expected_paths": [
+    "lib/Script.ts"
+   ],
+   "essential": [
+    {
+     "path": "lib/Script.ts",
+     "start": 19,
+     "end": 39
+    },
+    {
+     "path": "lib/Script.ts",
+     "start": 42,
+     "end": 70
+    }
+   ]
+  },
+  {
+   "id": "ioredis-3",
+   "repo": "ioredis",
+   "category": "performance",
+   "q": "How are many separate commands issued in the same tick grouped into one round trip?",
+   "expected_paths": [
+    "lib/autoPipelining.ts"
+   ],
+   "essential": [
+    {
+     "path": "lib/autoPipelining.ts",
+     "start": 30,
+     "end": 84
+    },
+    {
+     "path": "lib/autoPipelining.ts",
+     "start": 203,
+     "end": 224
+    }
+   ]
+  },
+  {
+   "id": "ioredis-4",
+   "repo": "ioredis",
+   "category": "algorithm",
+   "q": "In cluster mode, how does it react when a node says the key has moved somewhere else?",
+   "expected_paths": [
+    "lib/cluster/index.ts"
+   ],
+   "essential": [
+    {
+     "path": "lib/cluster/index.ts",
+     "start": 712,
+     "end": 752
+    },
+    {
+     "path": "lib/cluster/index.ts",
+     "start": 1032,
+     "end": 1092
+    }
+   ]
+  },
+  {
+   "id": "ioredis-5",
+   "repo": "ioredis",
+   "category": "behaviour",
+   "q": "How are reads sent to replicas while writes still go to the primary?",
+   "expected_paths": [
+    "lib/cluster/index.ts"
+   ],
+   "essential": [
+    {
+     "path": "lib/cluster/index.ts",
+     "start": 685,
+     "end": 693
+    },
+    {
+     "path": "lib/cluster/index.ts",
+     "start": 861,
+     "end": 885
+    }
+   ]
+  },
+  {
+   "id": "ioredis-6",
+   "repo": "ioredis",
+   "category": "error",
+   "q": "Why do I only get a warning rather than an error when I give a password to a server that has none?",
+   "expected_paths": [
+    "lib/redis/event_handler.ts"
+   ],
+   "essential": [
+    {
+     "path": "lib/redis/event_handler.ts",
+     "start": 280,
+     "end": 303
+    }
+   ]
+  },
+  {
+   "id": "ioredis-7",
+   "repo": "ioredis",
+   "category": "flow",
+   "q": "How does the client discover the current primary through sentinels and notice a failover?",
+   "expected_paths": [
+    "lib/connectors/SentinelConnector/index.ts"
+   ],
+   "essential": [
+    {
+     "path": "lib/connectors/SentinelConnector/index.ts",
+     "start": 385,
+     "end": 407
+    },
+    {
+     "path": "lib/connectors/SentinelConnector/index.ts",
+     "start": 409,
+     "end": 460
+    }
+   ]
+  },
+  {
+   "id": "agenda-1",
+   "repo": "agenda",
+   "category": "algorithm",
+   "q": "How is the next execution time calculated for a repeating job, for cron strings and phrases like '3 minutes'?",
+   "expected_paths": [
+    "packages/agenda/src/utils/nextRunAt.ts"
+   ],
+   "essential": [
+    {
+     "path": "packages/agenda/src/utils/nextRunAt.ts",
+     "start": 23,
+     "end": 109
+    }
+   ]
+  },
+  {
+   "id": "agenda-2",
+   "repo": "agenda",
+   "category": "algorithm",
+   "q": "How can failed jobs be retried with longer and longer pauses?",
+   "expected_paths": [
+    "packages/agenda/src/utils/backoff.ts",
+    "packages/agenda/src/Job.ts"
+   ],
+   "essential": [
+    {
+     "path": "packages/agenda/src/utils/backoff.ts",
+     "start": 145,
+     "end": 156
+    },
+    {
+     "path": "packages/agenda/src/Job.ts",
+     "start": 628,
+     "end": 709
+    }
+   ]
+  },
+  {
+   "id": "agenda-3",
+   "repo": "agenda",
+   "category": "concurrency",
+   "q": "What prevents two workers from picking up the same job at once?",
+   "expected_paths": [
+    "packages/agenda/src/JobProcessor.ts"
+   ],
+   "essential": [
+    {
+     "path": "packages/agenda/src/JobProcessor.ts",
+     "start": 403,
+     "end": 430
+    }
+   ]
+  },
+  {
+   "id": "agenda-4",
+   "repo": "agenda",
+   "category": "behaviour",
+   "q": "How does it detect a job that hangs, and how can a long job tell it is still alive?",
+   "expected_paths": [
+    "packages/agenda/src/JobProcessor.ts",
+    "packages/agenda/src/Job.ts"
+   ],
+   "essential": [
+    {
+     "path": "packages/agenda/src/JobProcessor.ts",
+     "start": 717,
+     "end": 771
+    },
+    {
+     "path": "packages/agenda/src/Job.ts",
+     "start": 517,
+     "end": 574
+    }
+   ]
+  },
+  {
+   "id": "agenda-5",
+   "repo": "agenda",
+   "category": "behaviour",
+   "q": "How do I shut down but let the jobs that are already running finish first?",
+   "expected_paths": [
+    "packages/agenda/src/JobProcessor.ts"
+   ],
+   "essential": [
+    {
+     "path": "packages/agenda/src/JobProcessor.ts",
+     "start": 203,
+     "end": 302
+    }
+   ]
+  },
+  {
+   "id": "agenda-6",
+   "repo": "agenda",
+   "category": "flow",
+   "q": "When one process saves a new job, how does another process hear about it without waiting for the next poll?",
+   "expected_paths": [
+    "packages/agenda/src/index.ts",
+    "packages/agenda/src/JobProcessor.ts"
+   ],
+   "essential": [
+    {
+     "path": "packages/agenda/src/index.ts",
+     "start": 568,
+     "end": 590
+    },
+    {
+     "path": "packages/agenda/src/JobProcessor.ts",
+     "start": 307,
+     "end": 341
+    }
+   ]
+  },
+  {
+   "id": "agenda-7",
+   "repo": "agenda",
+   "category": "algorithm",
+   "q": "How are weekends excluded when choosing the date of the next run?",
+   "expected_paths": [
+    "packages/agenda/src/utils/dateConstraints.ts"
+   ],
+   "essential": [
+    {
+     "path": "packages/agenda/src/utils/dateConstraints.ts",
+     "start": 47,
+     "end": 85
+    }
+   ]
+  },
+  {
+   "id": "agenda-8",
+   "repo": "agenda",
+   "category": "flow",
+   "q": "How does a job go from being due in the database to its handler running, including the concurrency limits?",
+   "expected_paths": [
+    "packages/agenda/src/JobProcessor.ts",
+    "packages/agenda/src/JobProcessingQueue.ts"
+   ],
+   "essential": [
+    {
+     "path": "packages/agenda/src/JobProcessor.ts",
+     "start": 454,
+     "end": 537
+    },
+    {
+     "path": "packages/agenda/src/JobProcessingQueue.ts",
+     "start": 96,
+     "end": 127
+    },
+    {
+     "path": "packages/agenda/src/JobProcessor.ts",
+     "start": 689,
+     "end": 709
+    }
+   ]
+  },
+  {
+   "id": "bulletproof-nodejs-1",
+   "repo": "bulletproof-nodejs",
+   "category": "auth",
+   "q": "How is a user's password hashed on registration and checked on login?",
+   "expected_paths": [
+    "src/services/auth.ts"
+   ],
+   "essential": [
+    {
+     "path": "src/services/auth.ts",
+     "start": 21,
+     "end": 74
+    },
+    {
+     "path": "src/services/auth.ts",
+     "start": 76,
+     "end": 101
+    }
+   ]
+  },
+  {
+   "id": "bulletproof-nodejs-2",
+   "repo": "bulletproof-nodejs",
+   "category": "auth",
+   "q": "Which headers can carry the token and how is it extracted from the request?",
+   "expected_paths": [
+    "src/api/middlewares/isAuth.ts"
+   ],
+   "essential": [
+    {
+     "path": "src/api/middlewares/isAuth.ts",
+     "start": 13,
+     "end": 25
+    }
+   ]
+  },
+  {
+   "id": "bulletproof-nodejs-3",
+   "repo": "bulletproof-nodejs",
+   "category": "flow",
+   "q": "What gets triggered after someone registers, and how is it kept separate from the signup code?",
+   "expected_paths": [
+    "src/services/auth.ts",
+    "src/subscribers/user.ts"
+   ],
+   "essential": [
+    {
+     "path": "src/services/auth.ts",
+     "start": 21,
+     "end": 74
+    },
+    {
+     "path": "src/subscribers/user.ts",
+     "start": 36,
+     "end": 55
+    }
+   ]
+  },
+  {
+   "id": "bulletproof-nodejs-4",
+   "repo": "bulletproof-nodejs",
+   "category": "architecture",
+   "q": "In what order are the database, dependency injection, background jobs and express started?",
+   "expected_paths": [
+    "src/loaders/index.ts"
+   ],
+   "essential": [
+    {
+     "path": "src/loaders/index.ts",
+     "start": 9,
+     "end": 43
+    }
+   ]
+  },
+  {
+   "id": "bulletproof-nodejs-5",
+   "repo": "bulletproof-nodejs",
+   "category": "dependency",
+   "q": "How do services get their models and logger without importing them directly?",
+   "expected_paths": [
+    "src/loaders/dependencyInjector.ts"
+   ],
+   "essential": [
+    {
+     "path": "src/loaders/dependencyInjector.ts",
+     "start": 8,
+     "end": 30
+    }
+   ]
+  },
+  {
+   "id": "bulletproof-nodejs-6",
+   "repo": "bulletproof-nodejs",
+   "category": "error",
+   "q": "How are unauthorized and unknown route errors turned into JSON responses?",
+   "expected_paths": [
+    "src/loaders/express.ts"
+   ],
+   "essential": [
+    {
+     "path": "src/loaders/express.ts",
+     "start": 42,
+     "end": 69
+    }
+   ]
+  },
+  {
+   "id": "proshop_mern-1",
+   "repo": "proshop_mern",
+   "category": "security",
+   "q": "How does the backend make sure only admins can manage products and orders?",
+   "expected_paths": [
+    "backend/middleware/authMiddleware.js"
+   ],
+   "essential": [
+    {
+     "path": "backend/middleware/authMiddleware.js",
+     "start": 5,
+     "end": 31
+    },
+    {
+     "path": "backend/middleware/authMiddleware.js",
+     "start": 33,
+     "end": 40
+    }
+   ]
+  },
+  {
+   "id": "proshop_mern-2",
+   "repo": "proshop_mern",
+   "category": "dependency",
+   "q": "Which endpoints require a logged in user and which need an administrator?",
+   "expected_paths": [
+    "backend/routes/orderRoutes.js",
+    "backend/middleware/authMiddleware.js"
+   ],
+   "essential": [
+    {
+     "path": "backend/routes/orderRoutes.js",
+     "start": 13,
+     "end": 17
+    },
+    {
+     "path": "backend/middleware/authMiddleware.js",
+     "start": 5,
+     "end": 40
+    }
+   ]
+  },
+  {
+   "id": "proshop_mern-3",
+   "repo": "proshop_mern",
+   "category": "state",
+   "q": "Why does the shopping cart survive a page refresh?",
+   "expected_paths": [
+    "frontend/src/actions/cartActions.js",
+    "frontend/src/store.js"
+   ],
+   "essential": [
+    {
+     "path": "frontend/src/actions/cartActions.js",
+     "start": 9,
+     "end": 25
+    },
+    {
+     "path": "frontend/src/store.js",
+     "start": 56,
+     "end": 74
+    }
+   ]
+  },
+  {
+   "id": "proshop_mern-4",
+   "repo": "proshop_mern",
+   "category": "behaviour",
+   "q": "How is a customer stopped from reviewing the same product twice, and how is the average rating updated?",
+   "expected_paths": [
+    "backend/controllers/productController.js"
+   ],
+   "essential": [
+    {
+     "path": "backend/controllers/productController.js",
+     "start": 113,
+     "end": 149
+    }
+   ]
+  },
+  {
+   "id": "proshop_mern-5",
+   "repo": "proshop_mern",
+   "category": "behaviour",
+   "q": "How does search by name together with paging work in the product listing?",
+   "expected_paths": [
+    "backend/controllers/productController.js"
+   ],
+   "essential": [
+    {
+     "path": "backend/controllers/productController.js",
+     "start": 7,
+     "end": 26
+    }
+   ]
+  },
+  {
+   "id": "proshop_mern-6",
+   "repo": "proshop_mern",
+   "category": "validation",
+   "q": "What limits the type of files that can be uploaded as product pictures?",
+   "expected_paths": [
+    "backend/routes/uploadRoutes.js"
+   ],
+   "essential": [
+    {
+     "path": "backend/routes/uploadRoutes.js",
+     "start": 18,
+     "end": 28
+    }
+   ]
+  },
+  {
+   "id": "proshop_mern-7",
+   "repo": "proshop_mern",
+   "category": "flow",
+   "q": "Trace what happens from clicking add to cart to the item being stored in the browser.",
+   "expected_paths": [
+    "frontend/src/actions/cartActions.js",
+    "frontend/src/reducers/cartReducers.js"
+   ],
+   "essential": [
+    {
+     "path": "frontend/src/actions/cartActions.js",
+     "start": 9,
+     "end": 25
+    },
+    {
+     "path": "frontend/src/reducers/cartReducers.js",
+     "start": 14,
+     "end": 31
+    }
+   ]
+  },
+  {
+   "id": "ink-1",
+   "repo": "ink",
+   "category": "behaviour",
+   "q": "How does pressing Tab move focus between components?",
+   "expected_paths": [
+    "src/components/App.tsx"
+   ],
+   "essential": [
+    {
+     "path": "src/components/App.tsx",
+     "start": 592,
+     "end": 605
+    },
+    {
+     "path": "src/components/App.tsx",
+     "start": 623,
+     "end": 654
+    }
+   ]
+  },
+  {
+   "id": "ink-2",
+   "repo": "ink",
+   "category": "performance",
+   "q": "How is the number of screen redraws per second limited?",
+   "expected_paths": [
+    "src/ink.tsx"
+   ],
+   "essential": [
+    {
+     "path": "src/ink.tsx",
+     "start": 576,
+     "end": 610
+    }
+   ]
+  },
+  {
+   "id": "ink-3",
+   "repo": "ink",
+   "category": "algorithm",
+   "q": "How is long text shortened in the middle or wrapped to the available width?",
+   "expected_paths": [
+    "src/wrap-text.ts"
+   ],
+   "essential": [
+    {
+     "path": "src/wrap-text.ts",
+     "start": 15,
+     "end": 90
+    }
+   ]
+  },
+  {
+   "id": "ink-4",
+   "repo": "ink",
+   "category": "behaviour",
+   "q": "How does it erase the previous frame before drawing the next one in the terminal?",
+   "expected_paths": [
+    "src/log-update.ts"
+   ],
+   "essential": [
+    {
+     "path": "src/log-update.ts",
+     "start": 66,
+     "end": 121
+    }
+   ]
+  },
+  {
+   "id": "ink-5",
+   "repo": "ink",
+   "category": "state",
+   "q": "When several components listen to the keyboard, how does it know when to switch the terminal back to normal mode?",
+   "expected_paths": [
+    "src/components/App.tsx"
+   ],
+   "essential": [
+    {
+     "path": "src/components/App.tsx",
+     "start": 390,
+     "end": 458
+    }
+   ]
+  },
+  {
+   "id": "ink-6",
+   "repo": "ink",
+   "category": "flow",
+   "q": "How does a key press travel from stdin to my useInput callback?",
+   "expected_paths": [
+    "src/components/App.tsx",
+    "src/hooks/use-input.ts"
+   ],
+   "essential": [
+    {
+     "path": "src/components/App.tsx",
+     "start": 307,
+     "end": 313
+    },
+    {
+     "path": "src/hooks/use-input.ts",
+     "start": 176,
+     "end": 257
+    }
+   ]
+  },
+  {
+   "id": "yargs-parser-1",
+   "repo": "yargs-parser",
+   "category": "algorithm",
+   "q": "How does a dotted flag like --server.port become a nested object?",
+   "expected_paths": [
+    "lib/yargs-parser.ts"
+   ],
+   "essential": [
+    {
+     "path": "lib/yargs-parser.ts",
+     "start": 967,
+     "end": 1048
+    }
+   ]
+  },
+  {
+   "id": "yargs-parser-2",
+   "repo": "yargs-parser",
+   "category": "algorithm",
+   "q": "How is it decided whether a value should become a number or stay a string?",
+   "expected_paths": [
+    "lib/yargs-parser.ts",
+    "lib/string-utils.ts"
+   ],
+   "essential": [
+    {
+     "path": "lib/yargs-parser.ts",
+     "start": 764,
+     "end": 787
+    },
+    {
+     "path": "lib/string-utils.ts",
+     "start": 58,
+     "end": 69
+    }
+   ]
+  },
+  {
+   "id": "yargs-parser-3",
+   "repo": "yargs-parser",
+   "category": "config",
+   "q": "How are environment variables with a prefix turned into options?",
+   "expected_paths": [
+    "lib/yargs-parser.ts"
+   ],
+   "essential": [
+    {
+     "path": "lib/yargs-parser.ts",
+     "start": 876,
+     "end": 899
+    }
+   ]
+  },
+  {
+   "id": "yargs-parser-4",
+   "repo": "yargs-parser",
+   "category": "parsing",
+   "q": "How is a single command string split into arguments while respecting quotes?",
+   "expected_paths": [
+    "lib/tokenize-arg-string.ts"
+   ],
+   "essential": [
+    {
+     "path": "lib/tokenize-arg-string.ts",
+     "start": 8,
+     "end": 46
+    }
+   ]
+  },
+  {
+   "id": "bulletproof-react-1",
+   "repo": "bulletproof-react",
+   "category": "security",
+   "q": "Who is allowed to delete a comment, and where is that enforced in the UI?",
+   "expected_paths": [
+    "src/lib/authorization.tsx",
+    "src/features/comments/components/comments-list.tsx"
+   ],
+   "essential": [
+    {
+     "path": "src/lib/authorization.tsx",
+     "start": 14,
+     "end": 26
+    },
+    {
+     "path": "src/features/comments/components/comments-list.tsx",
+     "start": 54,
+     "end": 74
+    }
+   ]
+  },
+  {
+   "id": "bulletproof-react-2",
+   "repo": "bulletproof-react",
+   "category": "dependency",
+   "q": "If I change how roles are checked, which screens and buttons are affected?",
+   "expected_paths": [
+    "src/lib/authorization.tsx",
+    "src/app/routes/app/users.tsx",
+    "src/features/discussions/components/create-discussion.tsx"
+   ],
+   "essential": [
+    {
+     "path": "src/lib/authorization.tsx",
+     "start": 28,
+     "end": 82
+    },
+    {
+     "path": "src/app/routes/app/users.tsx",
+     "start": 17,
+     "end": 28
+    },
+    {
+     "path": "src/features/discussions/components/create-discussion.tsx",
+     "start": 27,
+     "end": 27
+    }
+   ]
+  },
+  {
+   "id": "bulletproof-react-3",
+   "repo": "bulletproof-react",
+   "category": "error",
+   "q": "What happens in the frontend when the API answers with 401?",
+   "expected_paths": [
+    "src/lib/api-client.ts"
+   ],
+   "essential": [
+    {
+     "path": "src/lib/api-client.ts",
+     "start": 21,
+     "end": 42
+    }
+   ]
+  },
+  {
+   "id": "bulletproof-react-4",
+   "repo": "bulletproof-react",
+   "category": "architecture",
+   "q": "How are pages loaded lazily, and how do route loaders share data with the query cache?",
+   "expected_paths": [
+    "src/app/router.tsx",
+    "src/app/routes/app/discussions/discussion.tsx"
+   ],
+   "essential": [
+    {
+     "path": "src/app/router.tsx",
+     "start": 14,
+     "end": 22
+    },
+    {
+     "path": "src/app/router.tsx",
+     "start": 24,
+     "end": 80
+    },
+    {
+     "path": "src/app/routes/app/discussions/discussion.tsx",
+     "start": 15,
+     "end": 36
+    }
+   ]
+  },
+  {
+   "id": "bulletproof-react-5",
+   "repo": "bulletproof-react",
+   "category": "flow",
+   "q": "After I post a comment, how does the list refresh itself?",
+   "expected_paths": [
+    "src/features/comments/api/create-comment.ts",
+    "src/features/comments/api/get-comments.ts"
+   ],
+   "essential": [
+    {
+     "path": "src/features/comments/api/create-comment.ts",
+     "start": 30,
+     "end": 48
+    },
+    {
+     "path": "src/features/comments/api/get-comments.ts",
+     "start": 22,
+     "end": 35
+    }
+   ]
+  },
+  {
+   "id": "bulletproof-react-6",
+   "repo": "bulletproof-react",
+   "category": "security",
+   "q": "How is user written markdown rendered without opening the door to script injection?",
+   "expected_paths": [
+    "src/components/ui/md-preview/md-preview.tsx"
+   ],
+   "essential": [
+    {
+     "path": "src/components/ui/md-preview/md-preview.tsx",
+     "start": 10,
+     "end": 19
+    }
+   ]
+  },
+  {
+   "id": "bulletproof-react-7",
+   "repo": "bulletproof-react",
+   "category": "config",
+   "q": "What happens at startup if a required environment variable is missing?",
+   "expected_paths": [
+    "src/config/env.ts"
+   ],
+   "essential": [
+    {
+     "path": "src/config/env.ts",
+     "start": 3,
+     "end": 39
+    }
+   ]
+  },
+  {
+   "id": "unstorage-1",
+   "repo": "unstorage",
+   "category": "algorithm",
+   "q": "When several drivers are mounted, how does it pick which one handles a key?",
+   "expected_paths": [
+    "src/storage.ts"
+   ],
+   "essential": [
+    {
+     "path": "src/storage.ts",
+     "start": 152,
+     "end": 167
+    },
+    {
+     "path": "src/storage.ts",
+     "start": 538,
+     "end": 556
+    }
+   ]
+  },
+  {
+   "id": "unstorage-2",
+   "repo": "unstorage",
+   "category": "behaviour",
+   "q": "How can one read-only store be layered under a writable one so that deleted entries stay hidden?",
+   "expected_paths": [
+    "src/drivers/overlay.ts"
+   ],
+   "essential": [
+    {
+     "path": "src/drivers/overlay.ts",
+     "start": 31,
+     "end": 50
+    }
+   ]
+  },
+  {
+   "id": "unstorage-3",
+   "repo": "unstorage",
+   "category": "api",
+   "q": "How does the HTTP server map GET, PUT and DELETE onto the storage, and where can I plug in access checks?",
+   "expected_paths": [
+    "src/server.ts"
+   ],
+   "essential": [
+    {
+     "path": "src/server.ts",
+     "start": 57,
+     "end": 137
+    }
+   ]
+  },
+  {
+   "id": "unstorage-4",
+   "repo": "unstorage",
+   "category": "behaviour",
+   "q": "How do listeners get told about changes when the driver itself cannot watch?",
+   "expected_paths": [
+    "src/storage.ts"
+   ],
+   "essential": [
+    {
+     "path": "src/storage.ts",
+     "start": 182,
+     "end": 190
+    },
+    {
+     "path": "src/storage.ts",
+     "start": 355,
+     "end": 368
+    }
+   ]
+  },
+  {
+   "id": "node-http-proxy-1",
+   "repo": "node-http-proxy",
+   "category": "behaviour",
+   "q": "How is the redirect location rewritten so the browser stays on the proxy's host?",
+   "expected_paths": [
+    "lib/http-proxy/passes/web-outgoing.js"
+   ],
+   "essential": [
+    {
+     "path": "lib/http-proxy/passes/web-outgoing.js",
+     "start": 50,
+     "end": 73
+    }
+   ]
+  },
+  {
+   "id": "node-http-proxy-2",
+   "repo": "node-http-proxy",
+   "category": "behaviour",
+   "q": "How does the upstream learn the original client address and protocol?",
+   "expected_paths": [
+    "lib/http-proxy/passes/web-incoming.js"
+   ],
+   "essential": [
+    {
+     "path": "lib/http-proxy/passes/web-incoming.js",
+     "start": 68,
+     "end": 86
+    }
+   ]
+  },
+  {
+   "id": "node-http-proxy-3",
+   "repo": "node-http-proxy",
+   "category": "behaviour",
+   "q": "How can the cookie domain sent back by the backend be changed?",
+   "expected_paths": [
+    "lib/http-proxy/passes/web-outgoing.js",
+    "lib/http-proxy/common.js"
+   ],
+   "essential": [
+    {
+     "path": "lib/http-proxy/passes/web-outgoing.js",
+     "start": 85,
+     "end": 107
+    },
+    {
+     "path": "lib/http-proxy/common.js",
+     "start": 213,
+     "end": 237
+    }
+   ]
+  },
+  {
+   "id": "node-http-proxy-4",
+   "repo": "node-http-proxy",
+   "category": "flow",
+   "q": "How is a websocket connection passed through to the target server?",
+   "expected_paths": [
+    "lib/http-proxy/passes/ws-incoming.js"
+   ],
+   "essential": [
+    {
+     "path": "lib/http-proxy/passes/ws-incoming.js",
+     "start": 30,
+     "end": 40
+    },
+    {
+     "path": "lib/http-proxy/passes/ws-incoming.js",
+     "start": 79,
+     "end": 161
+    }
+   ]
+  },
+  {
+   "id": "node-http-proxy-5",
+   "repo": "node-http-proxy",
+   "category": "dependency",
+   "q": "Which code builds the options for the outgoing request, and which passes rely on it?",
+   "expected_paths": [
+    "lib/http-proxy/common.js",
+    "lib/http-proxy/passes/web-incoming.js",
+    "lib/http-proxy/passes/ws-incoming.js"
+   ],
+   "essential": [
+    {
+     "path": "lib/http-proxy/common.js",
+     "start": 33,
+     "end": 106
+    },
+    {
+     "path": "lib/http-proxy/passes/web-incoming.js",
+     "start": 126,
+     "end": 128
+    },
+    {
+     "path": "lib/http-proxy/passes/ws-incoming.js",
+     "start": 103,
+     "end": 105
+    }
+   ]
+  },
+  {
+   "id": "react-error-boundary-1",
+   "repo": "react-error-boundary",
+   "category": "behaviour",
+   "q": "How does the fallback go away automatically when some of my values change?",
+   "expected_paths": [
+    "lib/components/ErrorBoundary.tsx"
+   ],
+   "essential": [
+    {
+     "path": "lib/components/ErrorBoundary.tsx",
+     "start": 77,
+     "end": 102
+    },
+    {
+     "path": "lib/components/ErrorBoundary.tsx",
+     "start": 151,
+     "end": 164
+    }
+   ]
+  },
+  {
+   "id": "react-error-boundary-2",
+   "repo": "react-error-boundary",
+   "category": "behaviour",
+   "q": "How can errors from an event handler or async code be shown in the fallback?",
+   "expected_paths": [
+    "lib/hooks/useErrorBoundary.ts"
+   ],
+   "essential": [
+    {
+     "path": "lib/hooks/useErrorBoundary.ts",
+     "start": 42,
+     "end": 74
+    }
+   ]
+  },
+  {
+   "id": "react-error-boundary-3",
+   "repo": "react-error-boundary",
+   "category": "error",
+   "q": "What happens if I do not supply any fallback at all?",
+   "expected_paths": [
+    "lib/components/ErrorBoundary.tsx"
+   ],
+   "essential": [
+    {
+     "path": "lib/components/ErrorBoundary.tsx",
+     "start": 104,
+     "end": 137
+    }
+   ]
+  }
+ ],
+ "unsupported": [
+  {
+   "repo": "nodemon",
+   "q": "How does the recommendation model choose which film to suggest next?",
+   "kind": "far"
+  },
+  {
+   "repo": "ink",
+   "q": "How is a tumour outlined in an MRI scan?",
+   "kind": "far"
+  },
+  {
+   "repo": "ioredis",
+   "q": "How does the game engine detect collisions between characters?",
+   "kind": "far"
+  },
+  {
+   "repo": "unstorage",
+   "q": "How are payroll taxes withheld for each employee?",
+   "kind": "far"
+  },
+  {
+   "repo": "yargs-parser",
+   "q": "How is a flight seat map generated and booked?",
+   "kind": "far"
+  },
+  {
+   "repo": "node-http-proxy",
+   "q": "How are drone waypoints planned around obstacles?",
+   "kind": "far"
+  },
+  {
+   "repo": "nodemon",
+   "q": "How are crash reports uploaded to Sentry?",
+   "kind": "near"
+  },
+  {
+   "repo": "nodemon",
+   "q": "How does it cap the memory used by my application?",
+   "kind": "near"
+  },
+  {
+   "repo": "json-server",
+   "q": "How are users logged in with a JWT?",
+   "kind": "near"
+  },
+  {
+   "repo": "json-server",
+   "q": "How are SQL schema migrations applied on startup?",
+   "kind": "near"
+  },
+  {
+   "repo": "ioredis",
+   "q": "How are values encrypted before they are written to Redis?",
+   "kind": "near"
+  },
+  {
+   "repo": "ioredis",
+   "q": "How does it parse an RDB snapshot file from disk?",
+   "kind": "near"
+  },
+  {
+   "repo": "agenda",
+   "q": "How does it send a Slack message when a job fails?",
+   "kind": "near"
+  },
+  {
+   "repo": "bulletproof-nodejs",
+   "q": "How are uploaded profile pictures resized?",
+   "kind": "near"
+  },
+  {
+   "repo": "bulletproof-nodejs",
+   "q": "How does a user enable two factor authentication?",
+   "kind": "near"
+  },
+  {
+   "repo": "proshop_mern",
+   "q": "How are discount coupons validated at checkout?",
+   "kind": "near"
+  },
+  {
+   "repo": "proshop_mern",
+   "q": "How is a shipping confirmation email sent to the customer?",
+   "kind": "near"
+  },
+  {
+   "repo": "ink",
+   "q": "How are PNG images displayed in the terminal?",
+   "kind": "near"
+  },
+  {
+   "repo": "yargs-parser",
+   "q": "How are shell tab completions generated for bash and zsh?",
+   "kind": "near"
+  },
+  {
+   "repo": "bulletproof-react",
+   "q": "How does the app switch the interface to another language?",
+   "kind": "near"
+  },
+  {
+   "repo": "bulletproof-react",
+   "q": "How are live updates pushed over a websocket?",
+   "kind": "near"
+  },
+  {
+   "repo": "unstorage",
+   "q": "How can I run a full text search over stored values?",
+   "kind": "near"
+  },
+  {
+   "repo": "node-http-proxy",
+   "q": "How are backend responses cached so they are not fetched again?",
+   "kind": "near"
+  },
+  {
+   "repo": "react-error-boundary",
+   "q": "How are duplicate errors grouped before being sent to a monitoring service?",
+   "kind": "near"
+  }
+ ]
+}

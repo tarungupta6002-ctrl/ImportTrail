@@ -1,0 +1,114 @@
+# Semantic evidence: experiment, not product code
+
+This folder holds an isolated prototype and its measurements. Nothing in `src/` or `frontend/` imports it.
+The numbers describe **retrieved evidence**, never the accuracy of generated answers: no LLM was called.
+
+## Result on the frozen holdout (`holdout3.json`)
+
+68 answerable questions, 24 unsupported questions and 144 questions asked of the wrong repository, over 12
+repositories not used before. Every variant ran once, after the files below were frozen.
+
+| Variant | Right file sent | Essential lines | Complete (≥80% of lines) | Precision | Unsupported accepted (strong + weak) | Wrong repository accepted (strong + weak) |
+|---|---|---|---|---|---|---|
+| `production` (baseline) | 75.0% | 37.8% | 22.1% | 28.3% | 3 + 0 of 24 | 49 + 0 of 144 |
+| `production_hints` | 76.5% | 43.6% | 26.5% | 31.7% | 3 + 0 | 49 + 0 |
+| `semantic_only` | 72.1% | 46.7% | 32.4% | 39.1% | 2 + 0 | 7 + 6 |
+| `fusion`, no graph | 80.9% | 50.8% | 32.4% | 38.9% | 2 + 1 | 11 + 10 |
+| `fusion_graph`, always expand | 76.5% | 47.9% | 33.8% | 37.3% | 2 + 1 | 11 + 10 |
+| **`graded`, selective graph (primary)** | **80.9%** | **51.0%** | **33.8%** | **39.9%** | **2 + 1** | **11 + 10** |
+| `graded_open`, looser weak level (secondary) | 86.8% | 53.4% | 35.3% | 38.9% | 2 + 3 | 11 + 26 |
+
+`graded` minus `production`, paired bootstrap 95% intervals in percentage points: essential lines +13.3
+(+4.8 to +21.8), complete +11.8 (+2.9 to +20.6), right file +5.9 (−2.9 to +16.2, so not established).
+Unsupported acceptance is unchanged at 3 of 24; one of the three is now labelled weak.
+
+### What got worse
+
+- The gate withholds evidence that lexical search had right: 4 of 68 questions here. On development suites the
+  right-file rate fell from 86.8% to 78.9% (`arch38`) and from 86.7% to 80.0% (`unseen5`).
+- Post hoc idea, **not validated**: where lexical search answers but the gate says none, send the lexical
+  evidence as weak. On `holdout3` that gives 86.8% right file, but 4 of 24 unsupported and 53 of 144
+  wrong-repository questions are accepted again, mostly as weak. It needs a new holdout.
+
+### Graph expansion
+
+On the 17 dependency, architecture and flow questions, always expanding was worse than never expanding (right
+file 70.6% against 76.5%, essential lines 41.7% against 50.1%). Selective expansion was level with no graph
+(76.5%, 51.0%), but its question pattern recognised only 5 of the 17. There is no case for shipping it yet.
+
+### Forged browser scores (`adversarial.py`)
+
+| Client sends | Unsupported accepted (strong + weak) | Wrong repository accepted (strong + weak) |
+|---|---|---|
+| Honest scores | 2 + 1 of 24 | 11 + 10 of 144 |
+| Random real chunks, score 1.0 | 3 + 3 | 25 + 30 |
+| Genuine nearest chunks, score 1.0 | 3 + 6 | 40 + 30 |
+| Chunks of another repository, score 1.0 | 3 + 0 | 49 + 0 |
+
+Forged scores never produce more **strong** evidence than the production baseline, because strong also needs the
+server's own lexical check. They can add **weak** evidence, which stays labelled. Unknown chunks are rejected, and
+the question falls back to lexical behaviour.
+
+## Prototype (`prototype.py`)
+
+1. The browser sends `(chunk ID, cosine)` pairs and the snapshot they were computed on. All of it is untrusted.
+2. The server drops everything if the snapshot is stale, and drops IDs outside the repository's fresh chunks,
+   malformed or non-finite scores, duplicates and anything past 60 candidates.
+3. Remaining candidates are fused with server BM25 results.
+4. The server computes *support* itself: the IDF-weighted share of informative question terms found in the
+   candidate chunks. A client cosine counts for at most 0.40.
+5. `min(0.40, cosine) + 0.40 × support` decides the level:
+   - **Strong**: at least 0.50 and the lexical answerability check passes. Normal cited answer.
+   - **Weak**: at least 0.45 and support of at least 0.20. The preview, prompt and answer all state the limits.
+   - **None**: abstain; the model is not called.
+6. Without usable candidates the production lexical path runs unchanged.
+7. Consent covers the evidence digest, snapshot, level and notice, so a changed level needs new consent.
+   Redaction, repository scope and token limits are the production ones.
+
+`test_prototype.py` covers these rules.
+
+## Protocol
+
+- Questions and expected line spans in `holdout2.json` and `holdout3.json` were written from the source before any
+  retrieval ran on those repositories. The prototype's author wrote them, so an outside question set would be
+  stronger evidence.
+- Thresholds were tuned on `holdout12`, `holdout2` and older development suites. `holdout2` is therefore
+  development data for this prototype. Both holdouts are now spent; tuning on either needs a new one.
+- SHA-256 at freeze: `holdout3.json` `e8153ea4be7909dca336a06eea5a122f209dcae0c3a32b97363a2cc9a2cb643d`,
+  `prototype.py` `c8f1010837495cb618cb88bbd94a286005370521724d0491b4f15f3a5a268836`,
+  `run.py` `5e0d1cf802c869919773b97bfcbe1a2e7141bcaea68400e298e3d26171ca8ddf`.
+- `production_hints` uses the semantic top 20 as hints, which approximates what the browser sends.
+- `results/` has per-question rows for both holdouts and summaries for the development suites. Five of those suites
+  have no line annotations, so their `lines` and `complete` values read 0 and mean "not measured".
+
+## Earlier feasibility study and its correction
+
+A first prototype compared MiniLM, bge-small, jina-code and an ms-marco reranker on `holdout2`. Its fusion used the
+flat rank score instead of the BM25 score, so its **hybrid** results were understated and are withdrawn. The
+numbers here come from the rewritten prototype. Findings that did not depend on that bug: semantic-only search
+found the right file for 65% of `holdout2` questions against 29% for production when nothing was gated, but
+accepted 8 of 18 unsupported questions. The model and reranker comparisons did run on the affected fusion, so
+treat "no gain over MiniLM" as provisional. The reranker's cost, 1.2 to 4.8 seconds per question, stands.
+
+Browser cost of MiniLM q8 on one desktop: 766 chunks indexed in 18 s and 2,392 in 106 s with 4 WASM threads,
+about 2 s from cache, 7 to 8 ms per search, about 420 MiB renderer peak, and a first download near 50 MB. Mobile
+was not measured.
+
+Server cost on a 1,768-chunk repository: peak process memory 84 MiB for `graded` against 72 MiB for `production`.
+Median evidence latency on `holdout3` was 179 ms against 173 ms.
+
+## Reproduce
+
+Clone each repository at the commit in the manifest into `REPOS/<root>` and download
+`Xenova/all-MiniLM-L6-v2` into `MODELS` yourself. No script here downloads anything.
+
+```powershell
+$py = ".venv\Scripts\python.exe"
+$io = "--repos-dir", "REPOS", "--db-dir", "DB", "--work-dir", "WORK"
+& $py evaluation\semantic\export_chunks.py evaluation\semantic\holdout3.json @io
+node evaluation\semantic\embed.mjs WORK MODELS 4
+& $py evaluation\semantic\run.py evaluation\semantic\holdout3.json @io --variant graded --out graded.json
+& $py evaluation\semantic\adversarial.py evaluation\semantic\holdout3.json @io --out adversarial.json
+& $py -m pytest evaluation\semantic\test_prototype.py --basetemp=.pytest_cache/tmp
+node evaluation\semantic\browser_bench.mjs WORK\chunks\holdout3__ink.json MODELS CHROME_EXE WORK 1
+```

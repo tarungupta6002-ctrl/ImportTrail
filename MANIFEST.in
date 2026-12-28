@@ -3,6 +3,7 @@ recursive-include evaluation *.py *.json
 prune evaluation/phase22
 prune evaluation/phase33e
 prune evaluation/phase33e_real
+prune evaluation/semantic
 recursive-include tests *.py
 recursive-include src/importtrail/api/static *
 include src/importtrail/rag/ranking_rules.json
