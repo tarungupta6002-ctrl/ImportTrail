@@ -917,3 +917,63 @@ it('supports cancelling an in-flight evidence preview without losing the questio
   expect(input).toHaveValue('How does auth work?');
   expect(input).toBeEnabled();
 });
+
+it('prevents duplicate requests during active streaming, cancels cleanly, revokes consent on cancel, and invalidates consent on traversal change', async () => {
+  api.ragStatus.mockResolvedValue({
+    indexed: false, state: 'missing', file_count: 0, chunk_count: 0,
+    configuration_stale: false, model: 'fixture', revision: 'r1',
+    ml_extra_installed: false, model_cached: false, model_ready: false,
+    availability_reason: 'Hosted server disables ML.',
+  });
+  api.lexicalStatus.mockResolvedValue({
+    indexed: true, state: 'ready', mode: 'lexical', lexical_ready: true,
+    file_count: 2, chunk_count: 6, configuration_stale: false,
+  });
+  api.lexicalChatConfig.mockResolvedValue({
+    hosted: true, enabled: true,
+    providers: [
+      { id: 'ollama', state: 'local_only', models: [], remote: false, requires_allowlist: true },
+      { id: 'gemini', state: 'configured', models: ['gemini-2.0-flash'], remote: true, requires_allowlist: true },
+    ],
+    limits: { max_context_chars: 8000, max_history_turns: 6, max_question_chars: 1000 },
+  });
+  api.lexicalPreview.mockResolvedValue(MOCK_PREVIEW);
+  api.lexicalAsk.mockImplementation(() => new Promise(() => {}));
+
+  const user = userEvent.setup();
+  render(<CodebaseChat root="gh:hosted" sourceFiles={['src/api/client.ts']} onSelectFile={vi.fn()} serverMode="hosted" />);
+  await user.click(screen.getByRole('tab', { name: 'AI chat' }));
+  await screen.findByText(/2 indexed files/);
+  await user.type(screen.getByLabelText('Codebase question'), 'How does server health work?');
+  await user.click(screen.getByRole('button', { name: 'Preview evidence' }));
+  await screen.findByText('Review what will be shared');
+
+  // Changing traversal direction immediately invalidates remote consent.
+  const consentBox = screen.getByRole('checkbox', { name: /I confirm sending/i });
+  await user.click(consentBox);
+  expect(consentBox).toBeChecked();
+  await user.click(screen.getByRole('button', { name: /Settings/i }));
+  await user.selectOptions(screen.getByLabelText('Graph traversal direction'), 'dependents');
+  expect(consentBox).not.toBeChecked();
+  expect(screen.getByText(/Inputs changed since this preview/i)).toBeInTheDocument();
+
+  // Re-preview with new direction, consent, and start an active stream.
+  await user.click(screen.getByRole('button', { name: 'Refresh preview' }));
+  await screen.findByText('Review what will be shared');
+  await user.click(screen.getByRole('checkbox', { name: /I confirm sending/i }));
+  const sendBtn = screen.getByRole('button', { name: 'Send question to AI' });
+  await user.click(sendBtn);
+
+  // While streaming: LiveProgressBar visible, Send & composer disabled (duplicate request prevented).
+  expect(await screen.findByLabelText('Answer generation progress')).toBeInTheDocument();
+  expect(sendBtn).toBeDisabled();
+  expect(screen.getByLabelText('Codebase question')).toBeDisabled();
+  expect(api.lexicalAsk).toHaveBeenCalledTimes(1);
+
+  // Cancelling stops local stream, clears progress bar, and revokes consent in finally.
+  await user.click(screen.getByRole('button', { name: 'Cancel' }));
+  expect(await screen.findByRole('alert')).toHaveTextContent('Request cancelled.');
+  expect(screen.queryByLabelText('Answer generation progress')).not.toBeInTheDocument();
+  expect(screen.getByRole('checkbox', { name: /I confirm sending/i })).not.toBeChecked();
+  expect(api.lexicalAsk).toHaveBeenCalledTimes(1);
+});

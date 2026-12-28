@@ -690,6 +690,7 @@ code, pre, .preview-path, .react-flow__node, .studio-main .font-mono { font-fami
 .chat-consent-inline { display: flex; align-items: flex-start; gap: .45rem; font-size: .8rem; color: var(--text); line-height: 1.45; cursor: pointer; }
 .chat-consent-inline input { margin-top: .2rem; flex-shrink: 0; }
 
+.chat-composer-dock { position: sticky; bottom: 0; z-index: 4; background: var(--surface); padding-top: .35rem; margin-top: .15rem; }
 .chat-composer-shell { display: grid; gap: .5rem; min-width: 0; }
 .chat-starters { display: flex; flex-wrap: wrap; gap: .4rem; }
 .chat-starter-pill { padding: .35rem .7rem; border: 1px solid var(--line-subtle); border-radius: 999px; background: var(--surface-2); color: var(--text); font-size: .76rem; cursor: pointer; transition: border-color .15s ease, color .15s ease; }
@@ -757,7 +758,9 @@ code, pre, .preview-path, .react-flow__node, .studio-main .font-mono { font-fami
 .chat-error-box strong { color: var(--danger); }
 
 .chat-thread-shell { position: relative; min-width: 0; }
-.chat-thread { display: grid; gap: .85rem; margin-top: .5rem; min-width: 0; max-height: 62vh; overflow-y: auto; padding-right: .15rem; }
+.chat-thread { display: grid; gap: .85rem; margin-top: .25rem; min-width: 0; max-height: 55vh; overflow-y: auto; padding-right: .15rem; }
+.chat-citations-section { display: grid; gap: .4rem; margin-top: .35rem; padding-top: .35rem; border-top: 1px solid var(--line-subtle); }
+.chat-citations-heading { font: 700 .68rem 'JetBrains Mono', monospace; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); }
 .chat-scroll-bottom-btn { position: sticky; bottom: .6rem; margin: .45rem auto 0; display: flex; align-items: center; gap: .3rem; padding: .35rem .78rem; border: 1.5px solid var(--accent); border-radius: 999px; background: var(--surface); color: var(--text); font: 600 .74rem 'Inter', 'Segoe UI', system-ui, sans-serif; box-shadow: 0 3px 10px #00000024; cursor: pointer; z-index: 5; }
 .chat-scroll-bottom-btn:hover { background: var(--accent); color: var(--accent-ink); }
 .chat-md-body { display: grid; gap: .5rem; }
@@ -804,7 +807,7 @@ code, pre, .preview-path, .react-flow__node, .studio-main .font-mono { font-fami
 
 /* === Phase 3.4d: Mobile graph filter popover, readability & neighborhood bar === */
 .graph-filters-popover-wrap { position: relative; display: inline-flex; }
-.graph-filters-popover { position: absolute; top: calc(100% + 6px); left: 0; z-index: 40; display: grid; gap: .15rem; min-width: 170px; padding: .45rem .6rem; border: 1.5px solid var(--line); border-radius: 3px; background: var(--surface); box-shadow: 0 6px 18px #00000038; }
+.graph-filters-popover { position: absolute; top: calc(100% + 6px); right: 0; z-index: 40; display: grid; gap: .15rem; min-width: 170px; max-width: calc(100vw - 24px); padding: .45rem .6rem; border: 1.5px solid var(--line); border-radius: 3px; background: var(--surface); box-shadow: 0 6px 18px #00000038; }
 .graph-neighborhood-bar { display: flex; align-items: center; gap: .45rem .7rem; padding: .4rem .85rem; border-bottom: 1px solid var(--line-subtle); background: var(--surface-2); font-size: .74rem; min-width: 0; overflow-x: auto; flex-wrap: nowrap; }
 .graph-neighborhood-title { color: var(--text); white-space: nowrap; flex-shrink: 0; }
 .graph-neighborhood-meta { font: 500 .69rem 'JetBrains Mono', monospace; color: var(--muted); white-space: nowrap; flex-shrink: 0; }
@@ -812,9 +815,13 @@ code, pre, .preview-path, .react-flow__node, .studio-main .font-mono { font-fami
 .graph-jump-chip { display: inline-flex; align-items: center; padding: .16rem .46rem; border: 1px solid var(--line-subtle); border-radius: 999px; background: var(--surface); color: var(--interactive); font: 600 .68rem 'JetBrains Mono', monospace; white-space: nowrap; cursor: pointer; }
 .graph-jump-chip:hover, .graph-jump-chip:focus-visible { border-color: var(--interactive); background: var(--interactive); color: var(--surface); }
 @media (max-width: 760px) {
-  .graph-node-label { font-size: .84rem; }
+  .chat-thread { max-height: 52dvh; }
+  .chat-composer-dock { position: static; padding-top: .25rem; }
+  .graph-node-label { font-size: .88rem; font-weight: 650; }
+  .node-badge { font-size: .64rem; }
+  .graph-stage { min-height: 340px; }
   .graph-toolbar { padding: .55rem .65rem; gap: .35rem .45rem; }
   .graph-tools { gap: .35rem; }
   .graph-neighborhood-bar { padding: .35rem .65rem; }
-  .graph-jump-chip { min-height: 30px; padding: .2rem .52rem; }
+  .graph-jump-chip { min-height: 32px; padding: .2rem .56rem; }
 }

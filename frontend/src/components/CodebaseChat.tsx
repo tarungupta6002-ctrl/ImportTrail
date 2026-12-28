@@ -386,11 +386,13 @@ export function CodebaseChat({
 
   function cancelActiveRequest() {
     if (!busy || busyAction === 'index') return;
+    const wasAsk = busyAction === 'ask';
     abortInFlight();
     requestSeq.current += 1;
     setBusy(false);
     setBusyAction(null);
     setStreamState(null);
+    if (wasAsk && isRemoteProvider) setConsent(false);
     setError('Request cancelled.');
   }
 
@@ -914,6 +916,51 @@ export function CodebaseChat({
             if (checked) setNeedsConsentRetry(false);
           }}
         />
+        {answers.length > 0 && (
+          <ChatMessageThread
+            answers={answers}
+            expandedCitationIds={expandedCitationIds}
+            onToggleCitation={(citeKey) => setExpandedCitationIds((prev) => ({ ...prev, [citeKey]: !prev[citeKey] }))}
+            onExpandCitation={(citeKey) => setExpandedCitationIds((prev) => ({ ...prev, [citeKey]: true }))}
+            github={github}
+            sourceFiles={sourceFiles}
+            onFocusFile={focusFileInGraph}
+            busy={busy}
+            requiresPreviewFirst={requiresPreviewFirst}
+            onRetryQuestion={(q) => void (requiresPreviewFirst ? runPreview(q) : submit('ask', q))}
+            onEditResubmit={editAndResubmit}
+            liveSlot={busy && busyAction === 'ask' && streamState ? (
+              <LiveProgressBar state={streamState} onCancel={cancelActiveRequest} />
+            ) : undefined}
+          />
+        )}
+        {busy && busyAction === 'ask' && streamState && answers.length === 0 && (
+          <LiveProgressBar state={streamState} onCancel={cancelActiveRequest} />
+        )}
+        {busy && !(busyAction === 'ask' && streamState) && <SearchSkeleton
+          count={busyAction === 'ask' ? 1 : 2}
+          label={
+            busyAction === 'search'
+              ? 'Searching repository…'
+              : busyAction === 'preview'
+                ? 'Preparing redacted evidence preview…'
+                : busyAction === 'ask'
+                  ? 'Generating cited answer…'
+                  : 'Indexing repository…'
+          }
+        />}
+        {error && <div role="alert" className="chat-error-banner">
+          <span>{error}</span>
+          {lastFailedQuestion && !busy && (
+            <button
+              type="button"
+              className="button button-secondary"
+              onClick={() => void (requiresPreviewFirst && !previewReady ? runPreview(lastFailedQuestion) : submit('ask', lastFailedQuestion))}
+            >
+              Retry question
+            </button>
+          )}
+        </div>}
         {preview && (
           <EvidencePreviewDrawer
             preview={preview}
@@ -945,67 +992,44 @@ export function CodebaseChat({
             cardRef={previewCardRef}
           />
         )}
-        <ChatComposer
-          value={question}
-          onChange={setQuestion}
-          onSubmit={() => {
-            if (requiresPreviewFirst) void runPreview();
-            else void submit('ask');
-          }}
-          onCancel={cancelActiveRequest}
-          onClear={() => {
-            abortInFlight();
-            requestSeq.current += 1;
-            setAnswers([]); setHistory([]); setSearch(null); setLexSearch(null);
-            setExpandedCitationIds({});
-            setQuestion(''); setLastFailedQuestion(null); setError(null);
-            setBrowserFallbackNotice(null);
-            clearPreviewAndConsent();
-          }}
-          onSearch={() => void submit('search')}
-          onPreview={() => void runPreview()}
-          disabled={!indexUsable}
-          busy={busy}
-          busyAction={busyAction}
-          maxLength={maxQuestionChars}
-          showSearchButton={!useLexicalForChat}
-          showPreviewButton={useLexicalForChat}
-          requiresPreviewFirst={requiresPreviewFirst}
-          hasPreview={Boolean(preview)}
-          askDisabled={askDisabled}
-          clearLabel={useLexicalForChat ? 'Clear conversation' : 'Reset conversation'}
-          showStarters={indexUsable && answers.length === 0 && !preview}
-          inputRef={composerInputRef}
-        />
+        <div className="chat-composer-dock">
+          <ChatComposer
+            value={question}
+            onChange={setQuestion}
+            onSubmit={() => {
+              if (requiresPreviewFirst) void runPreview();
+              else void submit('ask');
+            }}
+            onCancel={streamState ? undefined : cancelActiveRequest}
+            onClear={() => {
+              abortInFlight();
+              requestSeq.current += 1;
+              setAnswers([]); setHistory([]); setSearch(null); setLexSearch(null);
+              setExpandedCitationIds({});
+              setQuestion(''); setLastFailedQuestion(null); setError(null);
+              setBrowserFallbackNotice(null);
+              clearPreviewAndConsent();
+            }}
+            onSearch={() => void submit('search')}
+            onPreview={() => void runPreview()}
+            disabled={!indexUsable}
+            busy={busy}
+            busyAction={busyAction}
+            maxLength={maxQuestionChars}
+            showSearchButton={!useLexicalForChat}
+            showPreviewButton={useLexicalForChat}
+            requiresPreviewFirst={requiresPreviewFirst}
+            hasPreview={Boolean(preview)}
+            askDisabled={askDisabled}
+            clearLabel={useLexicalForChat ? 'Clear conversation' : 'Reset conversation'}
+            showStarters={indexUsable && answers.length === 0 && !preview}
+            inputRef={composerInputRef}
+          />
+        </div>
       </>
     )}
-    {busy && !(busyAction === 'ask' && streamState) && <SearchSkeleton
-      count={busyAction === 'ask' ? 1 : 2}
-      label={
-        busyAction === 'search'
-          ? 'Searching repository…'
-          : busyAction === 'preview'
-            ? 'Preparing redacted evidence preview…'
-            : busyAction === 'ask'
-              ? 'Generating cited answer…'
-              : 'Indexing repository…'
-      }
-    />}
-    {busy && busyAction === 'ask' && streamState && answers.length === 0 && (
-      <LiveProgressBar state={streamState} onCancel={cancelActiveRequest} />
-    )}
-    {error && <div role="alert" className="chat-error-banner">
-      <span>{error}</span>
-      {lastFailedQuestion && !busy && (
-        <button
-          type="button"
-          className="button button-secondary"
-          onClick={() => void (requiresPreviewFirst && !previewReady ? runPreview(lastFailedQuestion) : submit('ask', lastFailedQuestion))}
-        >
-          Retry question
-        </button>
-      )}
-    </div>}
+    {isKeyword && busy && <SearchSkeleton count={2} label={busyAction === 'search' ? 'Searching repository…' : 'Indexing repository…'} />}
+    {isKeyword && error && <div role="alert" className="chat-error-banner"><span>{error}</span></div>}
     {isKeyword && lexSearch && <div className="chat-results">
       <div className="flex flex-wrap items-baseline justify-between gap-2 mb-2">
         <h3 className="font-semibold">Keyword search results <span className="text-sm font-normal chat-muted-text">· {lexicalHits.length} {lexicalHits.length === 1 ? 'match' : 'matches'}</span></h3>
@@ -1075,23 +1099,5 @@ export function CodebaseChat({
         {group.evidence.map((step, index) => <p key={index} className="chat-muted-text">
           {step.dependency_source}:{step.line} → {step.dependency_target} ({step.specifier})</p>)}
       </li>)}</ul></div>}
-    {answers.length > 0 && (
-      <ChatMessageThread
-        answers={answers}
-        expandedCitationIds={expandedCitationIds}
-        onToggleCitation={(citeKey) => setExpandedCitationIds((prev) => ({ ...prev, [citeKey]: !prev[citeKey] }))}
-        onExpandCitation={(citeKey) => setExpandedCitationIds((prev) => ({ ...prev, [citeKey]: true }))}
-        github={github}
-        sourceFiles={sourceFiles}
-        onFocusFile={focusFileInGraph}
-        busy={busy}
-        requiresPreviewFirst={requiresPreviewFirst}
-        onRetryQuestion={(q) => void (requiresPreviewFirst ? runPreview(q) : submit('ask', q))}
-        onEditResubmit={editAndResubmit}
-        liveSlot={busy && busyAction === 'ask' && streamState ? (
-          <LiveProgressBar state={streamState} onCancel={cancelActiveRequest} />
-        ) : undefined}
-      />
-    )}
   </section>;
 }

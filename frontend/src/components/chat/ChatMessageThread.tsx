@@ -5,6 +5,7 @@ import type { AnswerCitation, AnswerResponse, EvidenceItem, GitHubSnapshot } fro
 import { githubSource } from '../../api/client';
 import { CodeSnippet } from '../CodeSnippet';
 import { ChevronDownIcon, ChevronRightIcon } from '../Icons';
+import { InfoTooltip } from '../InfoTooltip';
 import {
   ABSTENTION_LABEL,
   ERROR_CODE_FRIENDLY,
@@ -282,10 +283,18 @@ export function ChatMessageThread({
                   <span className="chat-bubble-role">
                     {isInsufficient ? 'Insufficient evidence' : isError ? 'Could not answer' : 'Assistant'}
                   </span>
-                  <span className="chat-meta-sub">
-                    AI answer · {retrievalLabel}
-                    {' · '}{answer.provider}{answer.model ? `/${answer.model}` : ''}
-                    {answer.input_tokens_estimate ? ` · ~${answer.input_tokens_estimate.toLocaleString()} tokens` : ''}
+                  <span className="chat-meta-sub info-label-inline">
+                    <span>
+                      AI answer · {retrievalLabel}
+                      {' · '}{answer.provider}{answer.model ? `/${answer.model}` : ''}
+                      {answer.input_tokens_estimate ? ` · ~${answer.input_tokens_estimate.toLocaleString()} tokens` : ''}
+                    </span>
+                    {answer.input_tokens_estimate ? (
+                      <InfoTooltip
+                        label="About token estimate"
+                        text="Rough size of the shared code and context (~4 characters per token) sent to the AI provider for this answer."
+                      />
+                    ) : null}
                   </span>
                 </div>
                 {isInsufficient ? (
@@ -402,7 +411,15 @@ export function ChatMessageThread({
                   </ul>
                 )}
                 {dedupedCitations.length > 0 && (
-                  <ul className="citation-list mt-2 space-y-2">
+                  <div className="chat-citations-section">
+                    <div className="chat-citations-heading info-label-inline">
+                      <span>Sources ({dedupedCitations.length})</span>
+                      <InfoTooltip
+                        label="About citation spans"
+                        text="Each citation points to exact lines shared with the AI. Labels like '2 spans' mean two separate line ranges from that file — skipped lines are never claimed as shared."
+                      />
+                    </div>
+                    <ul className="citation-list space-y-2">
                     {dedupedCitations.map((item) => {
                       const citeKey = `${index}:${item.id}:${item.path}:${item.start_line}`;
                       const domId = `cite-${citeKey.replace(/[^A-Za-z0-9_-]/g, '-')}`;
@@ -462,7 +479,8 @@ export function ChatMessageThread({
                         </li>
                       );
                     })}
-                  </ul>
+                    </ul>
+                  </div>
                 )}
               </article>
             </div>

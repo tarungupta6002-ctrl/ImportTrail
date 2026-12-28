@@ -3,6 +3,7 @@ import type { ChatProvider, ChatTurn, EvidencePreviewResponse, GitHubSnapshot } 
 import { githubSource } from '../../api/client';
 import { CodeSnippet } from '../CodeSnippet';
 import { ChevronDownIcon, ChevronRightIcon } from '../Icons';
+import { InfoTooltip } from '../InfoTooltip';
 import { ABSTENTION_LABEL, RETRIEVAL_LABEL, formatLineRanges, friendlyReason } from './chatFormatting';
 
 interface Props {
@@ -58,7 +59,13 @@ export function EvidencePreviewDrawer({
             <span className="chat-meta-chip">{RETRIEVAL_LABEL[preview.retrieval] ?? preview.retrieval}</span>
             {preview.direction && <span className="chat-meta-chip">Traversal: {preview.direction}</span>}
             <span className="chat-meta-chip">{provider}{chosenModel ? ` · ${chosenModel}` : ''}</span>
-            <span className="chat-meta-chip">~{preview.input_tokens_estimate.toLocaleString()} input tokens</span>
+            <span className="chat-meta-chip info-label-inline">
+              <span>~{preview.input_tokens_estimate.toLocaleString()} input tokens</span>
+              <InfoTooltip
+                label="About input tokens"
+                text="Rough size estimate of the code and context sent to the AI (~4 characters per token). Smaller previews are faster and use less quota."
+              />
+            </span>
             {preview.hints_accepted > 0 && (
               <span className="chat-meta-chip chat-meta-chip-accent">
                 {preview.hints_accepted} browser hint{preview.hints_accepted === 1 ? '' : 's'} used

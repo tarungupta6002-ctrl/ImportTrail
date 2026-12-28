@@ -73,8 +73,8 @@ export function ChatSettingsDrawer({
               <InfoTooltip
                 label="About grounding mode"
                 text={browserSemanticActive
-                  ? `Reusing ${browserSemanticCount} browser-local embeddings already loaded in ML Insights, combined with backend dependency links. No extra download occurs.`
-                  : 'Uses keyword matching plus verified import/call links. Optional: load browser semantic search in ML Insights to combine meaning search.'}
+                  ? `Reusing ${browserSemanticCount} local meaning-search snippets already loaded in ML Insights, combined with code import/call links. No extra download occurs.`
+                  : 'GraphRAG searches code keywords and follows verified import/call links between files so answers include connected code. Optional: load browser semantic search in ML Insights.'}
               />
             )}
           </span>
@@ -82,8 +82,12 @@ export function ChatSettingsDrawer({
             {provider}{chosenModel ? ` · ${chosenModel}` : ''}
           </span>
           {useLexicalForChat && (
-            <span className="chat-history-badge" aria-label="Conversation history count">
-              History: {historyCount}/{maxHistoryTurns} turns
+            <span className="chat-history-badge info-label-inline" aria-label="Conversation history count">
+              <span>History: {historyCount}/{maxHistoryTurns} turns</span>
+              <InfoTooltip
+                label="About conversation history"
+                text="Recent questions and answers kept so follow-up questions make sense. Any shared turns are always disclosed in Evidence Preview before sending."
+              />
             </span>
           )}
         </div>
