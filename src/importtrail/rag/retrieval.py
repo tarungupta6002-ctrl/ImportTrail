@@ -2,12 +2,14 @@
 
 from collections import Counter
 from dataclasses import dataclass
+from functools import lru_cache
 from hashlib import sha256
 from importlib import resources
 import json
 from math import isfinite, log, sqrt
 from pathlib import Path
 import re
+from stat import S_ISLNK
 from typing import Any, Literal
 
 from importtrail.ml.embeddings import EmbeddingProvider, encode_vectors
@@ -30,7 +32,7 @@ _CONCEPT_EQUIVALENTS: dict[str, tuple[str, ...]] = {
     k: tuple(v) for k, v in _RANKING_RULES["concept_equivalents"].items()
 }
 _TEST_INTENT_WORDS: frozenset[str] = frozenset(_RANKING_RULES["test_intent_words"])
-_TEST_VERB_RE = re.compile(r"\b(?:function|method|helper|matcher|to|can|will|should|would|does|did|do)\s+test\b|\btest\s+(?:whether|if|that|against)\b", re.IGNORECASE)
+_TEST_VERB_RE = re.compile(r"\b(?:function|method|helper|matcher|to|can|will|should|would|does|did|do)\s+test\b|\btest\s+(?:whether|if|that|against)\b|\b(?:do|does|did|can|could|will|would|should)(?:\s+[\w.$]+){1,4}\s+test\s+(?!(?:files?|suites?|cases?|runner|setup|cover\w*|check\w*|verif\w*|assert\w*|pass\w*|fail\w*)\b)\w", re.IGNORECASE)
 _SCRIPT_INTENT_WORDS: frozenset[str] = frozenset(_RANKING_RULES["script_intent_words"])
 _CLASS_INTENT_WORDS: frozenset[str] = frozenset(_RANKING_RULES["class_intent_words"])
 _TYPE_INTENT_WORDS: frozenset[str] = frozenset(_RANKING_RULES["type_intent_words"])
@@ -47,6 +49,13 @@ _HTTP_ROUTE_BASENAMES: frozenset[str] = frozenset(_RANKING_RULES["http_route_bas
 _HTTP_ROUTE_DIRS: tuple[str, ...] = tuple(_RANKING_RULES["http_route_dirs"])
 _CORE_LIB_DIRS: tuple[str, ...] = tuple(_RANKING_RULES["core_lib_dirs"])
 _ROLE_MULTS: dict[str, float] = {k: float(v) for k, v in _RANKING_RULES["role_multipliers"].items()}
+# Query-level abstention thresholds on IDF-weighted concept coverage, calibrated on
+# development repositories against questions written for unrelated repositories.
+_ANSWERABLE_TOP_HITS = 6
+_ANSWERABLE_CHUNK_COVERAGE = 0.45
+_ANSWERABLE_MULTI_CONCEPT_COVERAGE = 0.28
+_ANSWERABLE_FILE_COVERAGE = 0.65
+_ANSWERABLE_NAMED_COVERAGE = 0.35
 _KIND_BONUS = {"function": 1.32, "method": 1.30, "class": 1.12, "module": 0.92}
 
 
@@ -166,19 +175,19 @@ def _concept_groups(query: str) -> tuple[list[frozenset[str]], list[str]]:
     return groups, labels
 
 
+@lru_cache(maxsize=32_768)
+def _token_forms(raw: str) -> frozenset[str]:
+    """Return the lowercase, stemmed, and identifier-split forms of one source token."""
+    low = raw.lower()
+    forms = {low, _stem_token(low)}
+    if not raw.islower() or "_" in raw:
+        for part in _split_identifier(raw):
+            forms.update((part, _stem_token(part)))
+    return frozenset(forms)
+
+
 def _text_token_set(text: str) -> set[str]:
-    tokens: set[str] = set()
-    for raw in _QUERY_TERMS.findall(text):
-        low = raw.lower()
-        if low not in tokens:
-            tokens.add(low)
-            tokens.add(_stem_token(low))
-        if not raw.islower() or "_" in raw:
-            for part in _split_identifier(raw):
-                if part not in tokens:
-                    tokens.add(part)
-                    tokens.add(_stem_token(part))
-    return tokens
+    return set().union(*map(_token_forms, set(_QUERY_TERMS.findall(text))))
 
 
 def _min_lexical_matches(raw_term_count: int) -> int:
@@ -188,6 +197,27 @@ def _min_lexical_matches(raw_term_count: int) -> int:
     if raw_term_count <= 3:
         return min(2, raw_term_count)
     return max(3, (raw_term_count + 2) // 2)
+
+
+def _is_answerable(
+    leading: list[tuple[int, float, float]],
+    best_file_coverage: float,
+) -> bool:
+    """Decide once per query whether the repository plausibly covers the question.
+
+    ``leading`` holds ``(informative matches, IDF-weighted coverage, IDF-weighted coverage
+    by the symbol or file name alone)`` for the top-ranked hits. Ranking and abstention are
+    separate decisions: natural questions routinely use words the implementation does not,
+    so filtering every chunk by a word majority hides correct code. An unrelated question
+    instead leaves *all* leading hits (and their files) covering little of the query's rare,
+    informative vocabulary.
+    """
+    return best_file_coverage >= _ANSWERABLE_FILE_COVERAGE or any(
+        (matched >= 2 and coverage >= _ANSWERABLE_CHUNK_COVERAGE)
+        or (matched >= 3 and coverage >= _ANSWERABLE_MULTI_CONCEPT_COVERAGE)
+        or named_coverage >= _ANSWERABLE_NAMED_COVERAGE
+        for matched, coverage, named_coverage in leading
+    )
 
 
 def _matching_lines(chunk: Chunk, concept_groups: list[frozenset[str]], limit: int = 8) -> list[int]:
@@ -290,10 +320,17 @@ def _fresh_paths(root: Path, files: tuple[FileMetadata, ...]) -> tuple[set[str],
         resolved_root = root.resolve(strict=True)
     except (OSError, RuntimeError):
         return valid, {file.path for file in files}
+    # A regular file resolves to itself exactly when its directory does, so each directory
+    # needs resolving only once per check.
+    directory_is_real: dict[Path, bool] = {}
     for file in files:
         path = resolved_root / file.path
         try:
-            if path.resolve(strict=True).relative_to(resolved_root) != Path(file.path):
+            parent = path.parent
+            if parent not in directory_is_real:
+                directory_is_real[parent] = parent.resolve(strict=True) == parent
+            if (not directory_is_real[parent] or ".." in path.parts
+                    or S_ISLNK(path.lstat().st_mode)):
                 stale.add(file.path)
                 continue
             current_hash = sha256(path.read_bytes()).hexdigest()
@@ -377,6 +414,8 @@ def _is_http_route_path(path: str) -> bool:
 
 def _is_non_prod_path(path: str) -> bool:
     low = path.replace("\\", "/").lower()
+    if ".min." in low.rsplit("/", 1)[-1]:
+        return True
     return any(low.startswith(f"{d}/") or f"/{d}/" in low for d in _NON_PROD_DIRS)
 
 
@@ -507,6 +546,7 @@ def retrieve(index: SQLiteIndex, query: str, *, mode: RetrievalMode = "hybrid",
         raise ValueError("Provider identity does not match the index")
 
     hit_meta: dict[str, dict[str, Any]] = {}
+    concept_groups: list[frozenset[str]] = []
     with index.snapshot():
         if index.needs_rebuild:
             return RetrievalReport(query, mode, (), (), True, 0)
@@ -536,8 +576,6 @@ def retrieve(index: SQLiteIndex, query: str, *, mode: RetrievalMode = "hybrid",
                 concept_groups, concept_labels = _concept_groups(query)
                 if concept_groups:
                     query_words = {tok.lower() for tok in _QUERY_TERMS.findall(query)}
-                    min_needed = _min_lexical_matches(len(concept_groups)) if require_coverage else 1
-
                     # Candidate selection: top weighted FTS5 recall matches plus path/symbol matches.
                     # Scoring uses body-only BM25 (fts_scores) so path/symbol bonuses are never double-counted.
                     concept_union = set().union(*concept_groups)
@@ -560,6 +598,7 @@ def retrieve(index: SQLiteIndex, query: str, *, mode: RetrievalMode = "hybrid",
                     cand_body_toks: dict[str, set[str]] = {}
                     cand_name_toks: dict[str, set[str]] = {}
                     cand_path_toks: dict[str, set[str]] = {}
+                    cand_text_toks: dict[str, set[str]] = {}
                     for cid in candidate_ids:
                         chunk = chunks[cid]
                         n_toks = _text_token_set(chunk.name) if chunk.name else set()
@@ -568,6 +607,7 @@ def retrieve(index: SQLiteIndex, query: str, *, mode: RetrievalMode = "hybrid",
                         all_toks = n_toks | p_toks | b_toks
                         cand_name_toks[cid] = n_toks
                         cand_path_toks[cid] = p_toks
+                        cand_text_toks[cid] = b_toks
                         cand_body_toks[cid] = all_toks
                         for idx, group in enumerate(concept_groups):
                             if group & all_toks:
@@ -580,6 +620,10 @@ def retrieve(index: SQLiteIndex, query: str, *, mode: RetrievalMode = "hybrid",
                         for idx in range(len(concept_groups))
                     ]
                     total_idf = sum(concept_idf) or 1.0
+                    # A term found in most chunks (syntax such as "export", or the project's own
+                    # name) cannot show that the repository covers the question.
+                    informative = {idx for idx in range(len(concept_groups))
+                                   if 2 * doc_freq[idx] < total_docs}
 
                     # Exact compound identifiers in query (camelCase/snake_case).
                     exact_idents = [
@@ -601,6 +645,9 @@ def retrieve(index: SQLiteIndex, query: str, *, mode: RetrievalMode = "hybrid",
                                 range(chunk.start_line, chunk.end_line + 1)
                             )
                     ranked: list[tuple[str, float]] = []
+                    coverage_by_id: dict[str, tuple[int, float, float]] = {}
+                    has_exact_name = False
+                    most_matched = 0
                     for cid in candidate_ids:
                         chunk = chunks[cid]
                         all_toks = cand_body_toks[cid]
@@ -614,8 +661,16 @@ def retrieve(index: SQLiteIndex, query: str, *, mode: RetrievalMode = "hybrid",
                             chunk.name is not None and chunk.name.lower() == ident
                             for ident in exact_idents
                         )
-                        if matched_concepts < min_needed and not exact_name_hit:
+                        if not matched_concepts and not exact_name_hit:
                             continue
+                        # Living in a file whose path matches says nothing about a declaration
+                        # that itself shares no concept with the question.
+                        if (require_coverage and chunk.kind != "module" and not exact_name_hit
+                                and not any(concept_groups[idx] & (n_toks | cand_text_toks[cid])
+                                            for idx in matched_idxs)):
+                            continue
+                        has_exact_name = has_exact_name or exact_name_hit
+                        most_matched = max(most_matched, matched_concepts)
                         name_hits = sum(1 for idx in matched_idxs if concept_groups[idx] & n_toks)
                         path_hits = sum(1 for idx in matched_idxs if concept_groups[idx] & p_toks)
                         # Bonus when the file's basename itself matches a query concept (e.g. layout.ts, wishlist.ts).
@@ -720,20 +775,32 @@ def retrieve(index: SQLiteIndex, query: str, *, mode: RetrievalMode = "hybrid",
                             coverage, matched_concepts, len(concept_groups),
                             name_hits, path_hits, exact_hits, idf_coverage,
                         )
-                        lines = _matching_lines(chunk, concept_groups)
-                        if exact_decl_line is not None and exact_decl_line not in lines:
-                            lines = [exact_decl_line, *lines][:8]
-                        elif exact_decl_line is not None and lines and lines[0] != exact_decl_line:
-                            lines = [exact_decl_line, *[ln for ln in lines if ln != exact_decl_line]][:8]
                         hit_meta[cid] = {
                             "confidence": confidence,
                             "matched_terms": matched_terms,
                             "matched_symbols": matched_symbols,
                             "match_reasons": tuple(reasons),
-                            "lines": tuple(lines),
+                            "decl_line": exact_decl_line,
                         }
                         ranked.append((cid, combined))
+                        named_idf = sum(concept_idf[idx] for idx in matched_idxs
+                                        if concept_groups[idx] & (n_toks | stem_toks))
+                        coverage_by_id[cid] = (
+                            len(informative.intersection(matched_idxs)), idf_coverage, named_idf / total_idf)
                     ranked.sort(key=lambda item: (-item[1], item[0]))
+                    has_majority = has_exact_name or most_matched >= _min_lexical_matches(len(concept_groups))
+                    if require_coverage and ranked and not has_majority:
+                        leading = [cid for cid, _ in ranked[:_ANSWERABLE_TOP_HITS]]
+                        file_concepts: dict[str, set[int]] = {chunks[cid].path: set() for cid in leading}
+                        for cid in candidate_ids:
+                            covered = file_concepts.get(chunks[cid].path)
+                            if covered is not None:
+                                covered.update(idx for idx, group in enumerate(concept_groups)
+                                               if group & cand_body_toks[cid])
+                        best_file = max(sum(concept_idf[idx] for idx in covered) / total_idf
+                                        for covered in file_concepts.values())
+                        if not _is_answerable([coverage_by_id[cid] for cid in leading], best_file):
+                            ranked = []
                     ranked = _prefer_methods_over_parent_classes(ranked, chunks, hit_meta, query_words)
                     lexical = ranked
             elif fts_scores:
@@ -796,6 +863,11 @@ def retrieve(index: SQLiteIndex, query: str, *, mode: RetrievalMode = "hybrid",
     hits: list[RetrievalHit] = []
     for rank, chunk_id in enumerate(selected_ids, 1):
         meta = hit_meta.get(chunk_id)
+        lines: list[int] = []
+        if meta:
+            lines = _matching_lines(chunks[chunk_id], concept_groups)
+            if meta["decl_line"] is not None:
+                lines = [meta["decl_line"], *(ln for ln in lines if ln != meta["decl_line"])][:8]
         reported_lex_rank = rank if (mode == "lexical" and filter_stop_words) else lexical_ranks.get(chunk_id)
         rrf_score = sum(1 / (rrf_k + component_rank) for component_rank in
                         (lexical_ranks.get(chunk_id), semantic_ranks.get(chunk_id))
@@ -807,7 +879,7 @@ def retrieve(index: SQLiteIndex, query: str, *, mode: RetrievalMode = "hybrid",
             confidence=meta["confidence"] if meta else None,
             matched_terms=meta["matched_terms"] if meta else (),
             matched_symbols=meta["matched_symbols"] if meta else (),
-            matched_lines=meta["lines"] if meta else (),
+            matched_lines=tuple(lines),
             match_reasons=meta["match_reasons"] if meta else (),
         ))
     return RetrievalReport(query, mode, tuple(hits), tuple(sorted(stale)), False, missing)

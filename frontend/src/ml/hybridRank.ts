@@ -96,7 +96,7 @@ export interface HybridSearchOutcome {
 
 const TOKEN_RE = /\w+/g;
 const CAMEL_RE = /([a-z0-9])([A-Z])|([A-Z]+)([A-Z][a-z])/g;
-const TEST_VERB_RE = /\b(?:function|method|helper|matcher|to|can|will|should|would|does|did|do)\s+test\b|\btest\s+(?:whether|if|that|against)\b/i;
+export const TEST_VERB_RE = /\b(?:function|method|helper|matcher|to|can|will|should|would|does|did|do)\s+test\b|\btest\s+(?:whether|if|that|against)\b|\b(?:do|does|did|can|could|will|would|should)(?:\s+[\w.$]+){1,4}\s+test\s+(?!(?:files?|suites?|cases?|runner|setup|cover\w*|check\w*|verif\w*|assert\w*|pass\w*|fail\w*)\b)\w/i;
 const USAGE_INTENT_RE = /\b(where\s+(?:is|are)\b.{1,48}\b(?:used|called|referenced|invoked|imported)|who\s+calls|what\s+calls|which\s+(?:files?|components?|routes?|handlers?|endpoints?|functions?|modules?|pages?)\s+(?:call|use|invoke|import|reference)|callers?\s+of|usages?\s+of|references?\s+to|dependents?\s+of|invoked\s+by|called\s+by|api\s+route|endpoint|route\s+handler|http\s+handler)\b/i;
 const GENERIC_HANDLER_NAMES = new Set([
   'get', 'post', 'put', 'patch', 'delete', 'head', 'options', 'handler', 'route', 'default', 'index', 'main', 'run',

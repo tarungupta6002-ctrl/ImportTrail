@@ -206,6 +206,7 @@ export function isHttpRoutePath(path: string): boolean {
 
 export function isNonProdPath(path: string): boolean {
   const low = path.replace(/\\/g, '/').toLowerCase();
+  if (low.slice(low.lastIndexOf('/') + 1).includes('.min.')) return true;
   return NON_PROD_DIRS.some((dir) => low.startsWith(`${dir}/`) || low.includes(`/${dir}/`));
 }
 

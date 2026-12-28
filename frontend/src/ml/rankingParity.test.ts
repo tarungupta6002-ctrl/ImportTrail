@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
+import { TEST_VERB_RE } from './hybridRank';
 import rules from './ranking_rules.json';
 import {
   CLASS_INTENT_WORDS,
@@ -77,5 +78,22 @@ describe('rankingRules shared parity with backend ranking_rules.json', () => {
     expect(roleMultiplier('how does auth work', 'src/app/api/auth/route.ts', new Set(['auth']))).toBe(0.8);
     expect(roleMultiplier('how does api route auth work', 'src/app/api/auth/route.ts', new Set(['api', 'route', 'auth']))).toBe(1.08);
     expect(roleMultiplier('how does auth work', 'src/lib/auth.ts', new Set(['auth']))).toBe(1.16);
+  });
+
+  it('treats minified bundles as non-production like the backend', () => {
+    expect(isNonProdPath('lib/widget.min.js')).toBe(true);
+    expect(isNonProdPath('src/min.ts')).toBe(false);
+    expect(isNonProdPath('src.min.d/widget.ts')).toBe(false);
+  });
+
+  it.each([
+    ['How does the matcher test paths', true],
+    ['does isMatch test a value', true],
+    ['how does the router test whether a path matches', true],
+    ['does the login test cover expired sessions', false],
+    ['does this package test suite run in parallel', false],
+    ['where are the test files', false],
+  ])('classifies "test" as a verb like the backend: %s', (question, isVerb) => {
+    expect(TEST_VERB_RE.test(question)).toBe(isVerb);
   });
 });
