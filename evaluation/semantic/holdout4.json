@@ -1,0 +1,3734 @@
+{
+ "description": "Holdout frozen from hand-read source before any retrieval ran on these repositories. Not tuned against.",
+ "frozen_at": "2026-12-29",
+ "repos": {
+  "path-to-regexp": {
+   "root": "path-to-regexp",
+   "url": "https://github.com/pillarjs/path-to-regexp",
+   "commit": "fa86f5718a587553ac87bf293ef553fc41b8c7c5"
+  },
+  "node-fs-extra": {
+   "root": "node-fs-extra",
+   "url": "https://github.com/jprichardson/node-fs-extra",
+   "commit": "55a555ff693105615155f4543646a6b121af1a07"
+  },
+  "minimatch": {
+   "root": "minimatch",
+   "url": "https://github.com/isaacs/minimatch",
+   "commit": "cdcd3ab3aefed6df9b4b510b26ddf3313c7071ab"
+  },
+  "simple-peer": {
+   "root": "simple-peer",
+   "url": "https://github.com/feross/simple-peer",
+   "commit": "f1a492d1999ce727fa87193ebdea20ac89c1fc6d"
+  },
+  "express-rest-boilerplate": {
+   "root": "express-rest-boilerplate",
+   "url": "https://github.com/danielfsousa/express-rest-boilerplate",
+   "commit": "b8bed6d7cfce3cf2ef89ec1b5e47b52dfc50e874"
+  },
+  "bull": {
+   "root": "bull",
+   "url": "https://github.com/OptimalBits/bull",
+   "commit": "73d065506931fc876c67c721bc424b2bd76b520b"
+  },
+  "body-parser": {
+   "root": "body-parser",
+   "url": "https://github.com/expressjs/body-parser",
+   "commit": "3767560e6de1fa7f981590545d4b1190890f5391"
+  },
+  "kutt": {
+   "root": "kutt",
+   "url": "https://github.com/thedevs-network/kutt",
+   "commit": "3a561c11a2f4a284467d29effd8bfc8f4cd3e15a"
+  },
+  "jira_clone": {
+   "root": "jira_clone",
+   "url": "https://github.com/oldboyxx/jira_clone",
+   "commit": "26a9e77b1789fef9cb43edb5d6018cf1663cf035"
+  },
+  "takenote": {
+   "root": "takenote",
+   "url": "https://github.com/taniarascia/takenote",
+   "commit": "e0eddbb9a21ae4cf4c4c7c183f29cfd666e08331"
+  },
+  "ecommerce-react": {
+   "root": "ecommerce-react",
+   "url": "https://github.com/jgudo/ecommerce-react",
+   "commit": "8d37028200dc1475d78f27d3b352a4d0384a4ab1"
+  },
+  "react-shopping-cart": {
+   "root": "react-shopping-cart",
+   "url": "https://github.com/jeffersonRibeiro/react-shopping-cart",
+   "commit": "069c143463023c53252881a4105a22c80d2001c4"
+  },
+  "lint-staged": {
+   "root": "lint-staged",
+   "url": "https://github.com/lint-staged/lint-staged",
+   "commit": "ef74d6e77fb09ddc3cd7f85e0bdddb90002108b4"
+  },
+  "concurrently": {
+   "root": "concurrently",
+   "url": "https://github.com/open-cli-tools/concurrently",
+   "commit": "5b7a92e956e11a7c0340f81f776a0ee25130ff39"
+  },
+  "np": {
+   "root": "np",
+   "url": "https://github.com/sindresorhus/np",
+   "commit": "5ca53e9a04158b2fa544fb9523ecb7e6b2db7ddc"
+  },
+  "http-server": {
+   "root": "http-server",
+   "url": "https://github.com/http-party/http-server",
+   "commit": "0d3b7bb5b6e8a59fd450ae2dca65870009cfcd8b"
+  }
+ },
+ "cases": [
+  {
+   "id": "path-to-regexp-1",
+   "repo": "path-to-regexp",
+   "category": "library",
+   "style": "beginner",
+   "q": "What happens if I forget to give a value when building a link from a pattern?",
+   "expected_paths": [
+    "src/index.ts"
+   ],
+   "essential": [
+    {
+     "path": "src/index.ts",
+     "start": 274,
+     "end": 283
+    },
+    {
+     "path": "src/index.ts",
+     "start": 370,
+     "end": 382
+    }
+   ],
+   "fact": "Missing names are collected and a TypeError 'Missing parameters' lists them.",
+   "tokens": [
+    "Missing parameters",
+    "missing.push(token.name)"
+   ]
+  },
+  {
+   "id": "path-to-regexp-2",
+   "repo": "path-to-regexp",
+   "category": "library",
+   "style": "beginner",
+   "q": "When I create a link, can an optional part of the path simply be left out?",
+   "expected_paths": [
+    "src/index.ts"
+   ],
+   "essential": [
+    {
+     "path": "src/index.ts",
+     "start": 324,
+     "end": 335
+    }
+   ],
+   "fact": "An optional group with missing values becomes an empty string and its missing entries are reset.",
+   "tokens": [
+    "missing.length = len",
+    "return \"\""
+   ]
+  },
+  {
+   "id": "path-to-regexp-3",
+   "repo": "path-to-regexp",
+   "category": "library",
+   "style": "beginner",
+   "q": "Is there a limit on how many optional pieces one path can have?",
+   "expected_paths": [
+    "src/index.ts"
+   ],
+   "essential": [
+    {
+     "path": "src/index.ts",
+     "start": 467,
+     "end": 483
+    }
+   ],
+   "fact": "At 256 combinations a PathError 'Too many path combinations' is thrown.",
+   "tokens": [
+    "combinations >= 256",
+    "Too many path combinations"
+   ]
+  },
+  {
+   "id": "path-to-regexp-4",
+   "repo": "path-to-regexp",
+   "category": "library",
+   "style": "symbol",
+   "q": "When does stringifyName put quotes around a parameter name?",
+   "expected_paths": [
+    "src/index.ts"
+   ],
+   "essential": [
+    {
+     "path": "src/index.ts",
+     "start": 681,
+     "end": 705
+    }
+   ],
+   "fact": "It quotes when the name is not a valid identifier or the following text could continue the name.",
+   "tokens": [
+    "ID.test(name)",
+    "ID_CONTINUE.test(first)"
+   ]
+  },
+  {
+   "id": "path-to-regexp-5",
+   "repo": "path-to-regexp",
+   "category": "library",
+   "style": "symbol",
+   "q": "How does match() decode wildcard values?",
+   "expected_paths": [
+    "src/index.ts"
+   ],
+   "essential": [
+    {
+     "path": "src/index.ts",
+     "start": 419,
+     "end": 441
+    }
+   ],
+   "fact": "Wildcard values are split on the delimiter and each piece is decoded; params are decoded whole.",
+   "tokens": [
+    "value.split(delimiter).map(decode)"
+   ]
+  },
+  {
+   "id": "path-to-regexp-6",
+   "repo": "path-to-regexp",
+   "category": "library",
+   "style": "symbol",
+   "q": "What regex does the negate helper return for multi-character inputs?",
+   "expected_paths": [
+    "src/index.ts"
+   ],
+   "essential": [
+    {
+     "path": "src/index.ts",
+     "start": 621,
+     "end": 628
+    }
+   ],
+   "fact": "It uses a negative lookahead for strings longer than one character, else a negated character class.",
+   "tokens": [
+    "b.length > a.length",
+    "(?!"
+   ]
+  },
+  {
+   "id": "node-fs-extra-1",
+   "repo": "node-fs-extra",
+   "category": "library",
+   "style": "beginner",
+   "q": "What happens when I move a folder to a different drive?",
+   "expected_paths": [
+    "lib/move/move.js"
+   ],
+   "essential": [
+    {
+     "path": "lib/move/move.js",
+     "start": 40,
+     "end": 60
+    }
+   ],
+   "fact": "Rename fails with EXDEV, then it copies to the destination and removes the source.",
+   "tokens": [
+    "EXDEV",
+    "return remove(src)"
+   ]
+  },
+  {
+   "id": "node-fs-extra-2",
+   "repo": "node-fs-extra",
+   "category": "library",
+   "style": "beginner",
+   "q": "Why can't I copy a folder into one of its own subfolders?",
+   "expected_paths": [
+    "lib/util/stat.js"
+   ],
+   "essential": [
+    {
+     "path": "lib/util/stat.js",
+     "start": 56,
+     "end": 58
+    },
+    {
+     "path": "lib/util/stat.js",
+     "start": 155,
+     "end": 159
+    }
+   ],
+   "fact": "A directory whose destination lies inside the source raises an error.",
+   "tokens": [
+    "isSrcSubdir(src, dest)",
+    "srcArr.every"
+   ]
+  },
+  {
+   "id": "node-fs-extra-3",
+   "repo": "node-fs-extra",
+   "category": "library",
+   "style": "beginner",
+   "q": "If I ask to empty a folder that isn't there, do I get an error?",
+   "expected_paths": [
+    "lib/empty/index.js"
+   ],
+   "essential": [
+    {
+     "path": "lib/empty/index.js",
+     "start": 9,
+     "end": 19
+    }
+   ],
+   "fact": "No, on ENOENT the folder is created.",
+   "tokens": [
+    "ENOENT",
+    "mkdir.mkdirs(dir)"
+   ]
+  },
+  {
+   "id": "node-fs-extra-4",
+   "repo": "node-fs-extra",
+   "category": "library",
+   "style": "symbol",
+   "q": "How does symlinkPaths resolve a relative srcpath?",
+   "expected_paths": [
+    "lib/ensure/symlink-paths.js"
+   ],
+   "essential": [
+    {
+     "path": "lib/ensure/symlink-paths.js",
+     "start": 46,
+     "end": 67
+    }
+   ],
+   "fact": "It first tries the path relative to the destination folder, then relative to the working directory.",
+   "tokens": [
+    "pathExists(relativeToDst)",
+    "path.relative(dstdir, srcpath)"
+   ]
+  },
+  {
+   "id": "node-fs-extra-5",
+   "repo": "node-fs-extra",
+   "category": "library",
+   "style": "symbol",
+   "q": "What does copyFile do when preserveTimestamps is set?",
+   "expected_paths": [
+    "lib/copy/copy.js"
+   ],
+   "essential": [
+    {
+     "path": "lib/copy/copy.js",
+     "start": 81,
+     "end": 101
+    }
+   ],
+   "fact": "It makes the file writable if needed, re-stats the source and sets atime and mtime, then chmods.",
+   "tokens": [
+    "fileIsNotWritable(srcStat.mode)",
+    "utimesMillis(dest"
+   ]
+  },
+  {
+   "id": "node-fs-extra-6",
+   "repo": "node-fs-extra",
+   "category": "library",
+   "style": "symbol",
+   "q": "How does asyncIteratorConcurrentProcess handle errors from fn?",
+   "expected_paths": [
+    "lib/util/async.js"
+   ],
+   "essential": [
+    {
+     "path": "lib/util/async.js",
+     "start": 8,
+     "end": 25
+    }
+   ],
+   "fact": "Errors are captured per promise and thrown once all items were started.",
+   "tokens": [
+    "(err) => err ??",
+    "throw possibleErr"
+   ]
+  },
+  {
+   "id": "minimatch-1",
+   "repo": "minimatch",
+   "category": "library",
+   "style": "beginner",
+   "q": "Why does a pattern that begins with a hash sign never match anything?",
+   "expected_paths": [
+    "src/index.ts"
+   ],
+   "essential": [
+    {
+     "path": "src/index.ts",
+     "start": 146,
+     "end": 151
+    }
+   ],
+   "fact": "Patterns starting with # are comments and return false unless nocomment is set.",
+   "tokens": [
+    "nocomment",
+    "=== '#'"
+   ]
+  },
+  {
+   "id": "minimatch-2",
+   "repo": "minimatch",
+   "category": "library",
+   "style": "beginner",
+   "q": "If I use the same pattern again and again, is it compiled every time?",
+   "expected_paths": [
+    "src/index.ts"
+   ],
+   "essential": [
+    {
+     "path": "src/index.ts",
+     "start": 351,
+     "end": 377
+    }
+   ],
+   "fact": "Compiled objects are cached; only patterns that are too heavy are compiled each time.",
+   "tokens": [
+    "cache.get(key)?.get(pattern)",
+    "weight > cacheMaxEntryWeight"
+   ]
+  },
+  {
+   "id": "minimatch-3",
+   "repo": "minimatch",
+   "category": "library",
+   "style": "beginner",
+   "q": "What does it mean if I write several exclamation marks at the start of a pattern?",
+   "expected_paths": [
+    "src/index.ts"
+   ],
+   "essential": [
+    {
+     "path": "src/index.ts",
+     "start": 1872,
+     "end": 1886
+    }
+   ],
+   "fact": "Each leading ! toggles negation, so an even number cancels out.",
+   "tokens": [
+    "negate = !negate",
+    "negateOffset++"
+   ]
+  },
+  {
+   "id": "minimatch-4",
+   "repo": "minimatch",
+   "category": "library",
+   "style": "symbol",
+   "q": "How does escape treat a leading '!' when windowsPathsNoEscape is on?",
+   "expected_paths": [
+    "src/escape.ts"
+   ],
+   "essential": [
+    {
+     "path": "src/escape.ts",
+     "start": 32,
+     "end": 56
+    }
+   ],
+   "fact": "It is written as @(!) instead of a backslash escape.",
+   "tokens": [
+    "'@(!)'",
+    "windowsPathsNoEscape"
+   ]
+  },
+  {
+   "id": "minimatch-5",
+   "repo": "minimatch",
+   "category": "library",
+   "style": "symbol",
+   "q": "What does assertValidPattern reject?",
+   "expected_paths": [
+    "src/assert-valid-pattern.ts"
+   ],
+   "essential": [
+    {
+     "path": "src/assert-valid-pattern.ts",
+     "start": 1,
+     "end": 12
+    }
+   ],
+   "fact": "Non-strings and patterns longer than 64 KiB.",
+   "tokens": [
+    "1024 * 64",
+    "pattern is too long"
+   ]
+  },
+  {
+   "id": "minimatch-6",
+   "repo": "minimatch",
+   "category": "library",
+   "style": "symbol",
+   "q": "What limit does assertValidExtglobs enforce?",
+   "expected_paths": [
+    "src/index.ts"
+   ],
+   "essential": [
+    {
+     "path": "src/index.ts",
+     "start": 663,
+     "end": 663
+    },
+    {
+     "path": "src/index.ts",
+     "start": 682,
+     "end": 686
+    }
+   ],
+   "fact": "More than 256 extglobs throws a TypeError.",
+   "tokens": [
+    "MAX_EXTGLOBS",
+    "too many extglobs"
+   ]
+  },
+  {
+   "id": "simple-peer-1",
+   "repo": "simple-peer",
+   "category": "library",
+   "style": "beginner",
+   "q": "What happens to network address candidates that arrive before the other side's description?",
+   "expected_paths": [
+    "index.js"
+   ],
+   "essential": [
+    {
+     "path": "index.js",
+     "start": 202,
+     "end": 218
+    }
+   ],
+   "fact": "They wait in a pending list and are added after the remote description is set.",
+   "tokens": [
+    "_pendingCandidates.push(data.candidate)",
+    "_pendingCandidates.forEach"
+   ]
+  },
+  {
+   "id": "simple-peer-2",
+   "repo": "simple-peer",
+   "category": "library",
+   "style": "beginner",
+   "q": "What happens if I send data faster than the connection can handle?",
+   "expected_paths": [
+    "index.js"
+   ],
+   "essential": [
+    {
+     "path": "index.js",
+     "start": 553,
+     "end": 573
+    }
+   ],
+   "fact": "When bufferedAmount passes the maximum the write callback is held back.",
+   "tokens": [
+    "bufferedAmount > MAX_BUFFERED_AMOUNT",
+    "this._cb = cb"
+   ]
+  },
+  {
+   "id": "simple-peer-3",
+   "repo": "simple-peer",
+   "category": "library",
+   "style": "beginner",
+   "q": "What if the connection gets stuck while it is closing?",
+   "expected_paths": [
+    "index.js"
+   ],
+   "essential": [
+    {
+     "path": "index.js",
+     "start": 538,
+     "end": 548
+    }
+   ],
+   "fact": "An interval checks for a 'closing' state and treats a second sighting as closed.",
+   "tokens": [
+    "readyState === 'closing'",
+    "_onChannelClose()"
+   ]
+  },
+  {
+   "id": "simple-peer-4",
+   "repo": "simple-peer",
+   "category": "library",
+   "style": "symbol",
+   "q": "Why does _needsNegotiation use queueMicrotask?",
+   "expected_paths": [
+    "index.js"
+   ],
+   "essential": [
+    {
+     "path": "index.js",
+     "start": 382,
+     "end": 396
+    }
+   ],
+   "fact": "To batch synchronous renegotiation requests into one negotiate call.",
+   "tokens": [
+    "_batchedNegotiation",
+    "queueMicrotask"
+   ]
+  },
+  {
+   "id": "simple-peer-5",
+   "repo": "simple-peer",
+   "category": "library",
+   "style": "symbol",
+   "q": "What does replaceTrack do if the old track was never added?",
+   "expected_paths": [
+    "index.js"
+   ],
+   "essential": [
+    {
+     "path": "index.js",
+     "start": 321,
+     "end": 338
+    }
+   ],
+   "fact": "It throws ERR_TRACK_NOT_ADDED.",
+   "tokens": [
+    "ERR_TRACK_NOT_ADDED"
+   ]
+  },
+  {
+   "id": "simple-peer-6",
+   "repo": "simple-peer",
+   "category": "library",
+   "style": "symbol",
+   "q": "What does _startIceCompleteTimeout emit when time runs out?",
+   "expected_paths": [
+    "index.js"
+   ],
+   "essential": [
+    {
+     "path": "index.js",
+     "start": 593,
+     "end": 605
+    }
+   ],
+   "fact": "It emits iceTimeout and _iceComplete.",
+   "tokens": [
+    "'iceTimeout'",
+    "'_iceComplete'"
+   ]
+  },
+  {
+   "id": "express-rest-boilerplate-1",
+   "repo": "express-rest-boilerplate",
+   "category": "backend",
+   "style": "beginner",
+   "q": "Are user passwords saved as plain text?",
+   "expected_paths": [
+    "src/api/models/user.model.js"
+   ],
+   "essential": [
+    {
+     "path": "src/api/models/user.model.js",
+     "start": 64,
+     "end": 77
+    }
+   ],
+   "fact": "No, a pre-save hook hashes them with bcrypt when the password changed.",
+   "tokens": [
+    "isModified('password')",
+    "bcrypt.hash"
+   ]
+  },
+  {
+   "id": "express-rest-boilerplate-2",
+   "repo": "express-rest-boilerplate",
+   "category": "backend",
+   "style": "beginner",
+   "q": "What happens when someone signs up with an email that is already taken?",
+   "expected_paths": [
+    "src/api/models/user.model.js",
+    "src/api/controllers/auth.controller.js"
+   ],
+   "essential": [
+    {
+     "path": "src/api/models/user.model.js",
+     "start": 195,
+     "end": 210
+    },
+    {
+     "path": "src/api/controllers/auth.controller.js",
+     "start": 31,
+     "end": 42
+    }
+   ],
+   "fact": "Mongo error 11000 is turned into a 409 conflict saying the email already exists.",
+   "tokens": [
+    "11000",
+    "already exists",
+    "checkDuplicateEmail(error)"
+   ]
+  },
+  {
+   "id": "express-rest-boilerplate-3",
+   "repo": "express-rest-boilerplate",
+   "category": "backend",
+   "style": "beginner",
+   "q": "How long does a forgotten-password link stay valid?",
+   "expected_paths": [
+    "src/api/models/passwordResetToken.model.js"
+   ],
+   "essential": [
+    {
+     "path": "src/api/models/passwordResetToken.model.js",
+     "start": 35,
+     "end": 50
+    }
+   ],
+   "fact": "Two hours.",
+   "tokens": [
+    ".add(2, 'hours')"
+   ]
+  },
+  {
+   "id": "express-rest-boilerplate-4",
+   "repo": "express-rest-boilerplate",
+   "category": "backend",
+   "style": "symbol",
+   "q": "What does handleJWT check when roles is LOGGED_USER?",
+   "expected_paths": [
+    "src/api/middlewares/auth.js"
+   ],
+   "essential": [
+    {
+     "path": "src/api/middlewares/auth.js",
+     "start": 25,
+     "end": 30
+    }
+   ],
+   "fact": "Only an admin or the user whose id is in the route may continue, else 403.",
+   "tokens": [
+    "roles === LOGGED_USER",
+    "FORBIDDEN"
+   ]
+  },
+  {
+   "id": "express-rest-boilerplate-5",
+   "repo": "express-rest-boilerplate",
+   "category": "backend",
+   "style": "symbol",
+   "q": "How does oAuthLogin handle a user that already exists?",
+   "expected_paths": [
+    "src/api/models/user.model.js"
+   ],
+   "essential": [
+    {
+     "path": "src/api/models/user.model.js",
+     "start": 212,
+     "end": 226
+    }
+   ],
+   "fact": "It links the service id, fills missing name and picture and saves; otherwise it creates a user.",
+   "tokens": [
+    "user.services[service] = id",
+    "uuidv4()"
+   ]
+  },
+  {
+   "id": "express-rest-boilerplate-6",
+   "repo": "express-rest-boilerplate",
+   "category": "backend",
+   "style": "symbol",
+   "q": "What does the error converter do with something that is not an APIError?",
+   "expected_paths": [
+    "src/api/middlewares/error.js"
+   ],
+   "essential": [
+    {
+     "path": "src/api/middlewares/error.js",
+     "start": 31,
+     "end": 50
+    }
+   ],
+   "fact": "It wraps it in an APIError and passes it to the handler.",
+   "tokens": [
+    "err instanceof APIError",
+    "handler(convertedError"
+   ]
+  },
+  {
+   "id": "bull-1",
+   "repo": "bull",
+   "category": "backend",
+   "style": "beginner",
+   "q": "Can the wait between retries get longer each time a job fails?",
+   "expected_paths": [
+    "lib/backoffs.js"
+   ],
+   "essential": [
+    {
+     "path": "lib/backoffs.js",
+     "start": 5,
+     "end": 17
+    }
+   ],
+   "fact": "Yes, the exponential strategy waits (2^attempts - 1) * delay.",
+   "tokens": [
+    "Math.pow(2, attemptsMade) - 1"
+   ]
+  },
+  {
+   "id": "bull-2",
+   "repo": "bull",
+   "category": "backend",
+   "style": "beginner",
+   "q": "What happens to a job if the worker dies in the middle of it?",
+   "expected_paths": [
+    "lib/queue.js"
+   ],
+   "essential": [
+    {
+     "path": "lib/queue.js",
+     "start": 1047,
+     "end": 1086
+    }
+   ],
+   "fact": "Jobs without a lock are moved back to wait and emitted as stalled, or failed after too many stalls.",
+   "tokens": [
+    "moveUnlockedJobsToWait(this)",
+    "job stalled more than allowable limit"
+   ]
+  },
+  {
+   "id": "bull-3",
+   "repo": "bull",
+   "category": "backend",
+   "style": "beginner",
+   "q": "What if a job running in its own separate process crashes?",
+   "expected_paths": [
+    "lib/process/sandbox.js"
+   ],
+   "essential": [
+    {
+     "path": "lib/process/sandbox.js",
+     "start": 44,
+     "end": 65
+    }
+   ],
+   "fact": "The job is rejected with the unexpected exit code and the child is removed from the pool.",
+   "tokens": [
+    "Unexpected exit code",
+    "childPool.remove(child)"
+   ]
+  },
+  {
+   "id": "bull-4",
+   "repo": "bull",
+   "category": "backend",
+   "style": "symbol",
+   "q": "How does getNextMillis calculate the next run for opts.every?",
+   "expected_paths": [
+    "lib/repeatable.js"
+   ],
+   "essential": [
+    {
+     "path": "lib/repeatable.js",
+     "start": 199,
+     "end": 229
+    }
+   ],
+   "fact": "It rounds the time down to a multiple of every and adds one interval.",
+   "tokens": [
+    "Math.floor(millis / opts.every) * opts.every + opts.every"
+   ]
+  },
+  {
+   "id": "bull-5",
+   "repo": "bull",
+   "category": "backend",
+   "style": "symbol",
+   "q": "What is the difference when Queue.prototype.pause gets isLocal?",
+   "expected_paths": [
+    "lib/queue.js"
+   ],
+   "essential": [
+    {
+     "path": "lib/queue.js",
+     "start": 887,
+     "end": 919
+    }
+   ],
+   "fact": "Local pause only stops this worker and waits for its jobs; otherwise the whole queue is paused in Redis.",
+   "tokens": [
+    "if (isLocal)",
+    "scripts.pause(this, true)"
+   ]
+  },
+  {
+   "id": "bull-6",
+   "repo": "bull",
+   "category": "backend",
+   "style": "symbol",
+   "q": "How does ChildPool.prototype.retain get a child process?",
+   "expected_paths": [
+    "lib/process/child-pool.js"
+   ],
+   "essential": [
+    {
+     "path": "lib/process/child-pool.js",
+     "start": 42,
+     "end": 70
+    }
+   ],
+   "fact": "It reuses a free child or forks master.js and tracks it as retained.",
+   "tokens": [
+    "getFree(processFile).pop()",
+    "./master.js"
+   ]
+  },
+  {
+   "id": "body-parser-1",
+   "repo": "body-parser",
+   "category": "backend",
+   "style": "beginner",
+   "q": "How big can a request be if I don't set any limit?",
+   "expected_paths": [
+    "lib/utils.js"
+   ],
+   "essential": [
+    {
+     "path": "lib/utils.js",
+     "start": 45,
+     "end": 55
+    }
+   ],
+   "fact": "100kb (102400 bytes).",
+   "tokens": [
+    "102400"
+   ]
+  },
+  {
+   "id": "body-parser-2",
+   "repo": "body-parser",
+   "category": "backend",
+   "style": "beginner",
+   "q": "Can it read a request that was sent compressed?",
+   "expected_paths": [
+    "lib/read.js"
+   ],
+   "essential": [
+    {
+     "path": "lib/read.js",
+     "start": 101,
+     "end": 126
+    },
+    {
+     "path": "lib/read.js",
+     "start": 220,
+     "end": 241
+    }
+   ],
+   "fact": "Yes, deflate, gzip, br and sometimes zstd are decompressed unless inflate is false.",
+   "tokens": [
+    "options.inflate === false",
+    "zlib.createGunzip()"
+   ]
+  },
+  {
+   "id": "body-parser-3",
+   "repo": "body-parser",
+   "category": "backend",
+   "style": "beginner",
+   "q": "What happens when a submitted form has too many fields?",
+   "expected_paths": [
+    "lib/types/urlencoded.js"
+   ],
+   "essential": [
+    {
+     "path": "lib/types/urlencoded.js",
+     "start": 83,
+     "end": 93
+    },
+    {
+     "path": "lib/types/urlencoded.js",
+     "start": 129,
+     "end": 138
+    }
+   ],
+   "fact": "A 413 'too many parameters' error is raised.",
+   "tokens": [
+    "too many parameters",
+    "count > limit"
+   ]
+  },
+  {
+   "id": "body-parser-4",
+   "repo": "body-parser",
+   "category": "backend",
+   "style": "symbol",
+   "q": "What does createStrictSyntaxError do?",
+   "expected_paths": [
+    "lib/types/json.js"
+   ],
+   "essential": [
+    {
+     "path": "lib/types/json.js",
+     "start": 130,
+     "end": 148
+    }
+   ],
+   "fact": "It builds a syntax error like the native one by parsing a partial string and restoring the characters.",
+   "tokens": [
+    "JSON_SYNTAX_CHAR.repeat",
+    "normalizeJsonSyntaxError(e"
+   ]
+  },
+  {
+   "id": "body-parser-5",
+   "repo": "body-parser",
+   "category": "backend",
+   "style": "symbol",
+   "q": "What error comes back when the verify function throws?",
+   "expected_paths": [
+    "lib/read.js"
+   ],
+   "essential": [
+    {
+     "path": "lib/read.js",
+     "start": 180,
+     "end": 191
+    }
+   ],
+   "fact": "403 with type entity.verify.failed.",
+   "tokens": [
+    "403",
+    "entity.verify.failed"
+   ]
+  },
+  {
+   "id": "body-parser-6",
+   "repo": "body-parser",
+   "category": "backend",
+   "style": "symbol",
+   "q": "What are the default parameterLimit and depth in createQueryParser?",
+   "expected_paths": [
+    "lib/types/urlencoded.js"
+   ],
+   "essential": [
+    {
+     "path": "lib/types/urlencoded.js",
+     "start": 62,
+     "end": 81
+    }
+   ],
+   "fact": "1000 parameters and depth 32 when extended.",
+   "tokens": [
+    "1000",
+    ": 32"
+   ]
+  },
+  {
+   "id": "kutt-1",
+   "repo": "kutt",
+   "category": "backend",
+   "style": "beginner",
+   "q": "What happens to short links after they expire?",
+   "expected_paths": [
+    "server/cron.js",
+    "server/queries/link.queries.js"
+   ],
+   "essential": [
+    {
+     "path": "server/cron.js",
+     "start": 5,
+     "end": 7
+    },
+    {
+     "path": "server/queries/link.queries.js",
+     "start": 248,
+     "end": 262
+    }
+   ],
+   "fact": "Every 30 seconds expired links are deleted from the database and the cache.",
+   "tokens": [
+    "30_000",
+    "query.delete()"
+   ]
+  },
+  {
+   "id": "kutt-2",
+   "repo": "kutt",
+   "category": "backend",
+   "style": "beginner",
+   "q": "What does a visitor see when a short link has a password?",
+   "expected_paths": [
+    "server/handlers/links.handler.js"
+   ],
+   "essential": [
+    {
+     "path": "server/handlers/links.handler.js",
+     "start": 517,
+     "end": 541
+    }
+   ],
+   "fact": "A protected page is shown unless a correct Basic authorization password is sent.",
+   "tokens": [
+    "link.password",
+    "res.render(\"protected\""
+   ]
+  },
+  {
+   "id": "kutt-3",
+   "repo": "kutt",
+   "category": "backend",
+   "style": "beginner",
+   "q": "Are visits from bots counted in the statistics?",
+   "expected_paths": [
+    "server/handlers/links.handler.js"
+   ],
+   "essential": [
+    {
+     "path": "server/handlers/links.handler.js",
+     "start": 543,
+     "end": 553
+    }
+   ],
+   "fact": "No, a visit is queued only when the user agent is not a bot.",
+   "tokens": [
+    "isbot(",
+    "!isBot"
+   ]
+  },
+  {
+   "id": "kutt-4",
+   "repo": "kutt",
+   "category": "backend",
+   "style": "symbol",
+   "q": "How does generateId make sure the address is unique?",
+   "expected_paths": [
+    "server/utils/utils.js"
+   ],
+   "essential": [
+    {
+     "path": "server/utils/utils.js",
+     "start": 69,
+     "end": 76
+    }
+   ],
+   "fact": "It looks the address up and calls itself again if it is taken.",
+   "tokens": [
+    "nanoid()",
+    "return generateId(query, domain_id)"
+   ]
+  },
+  {
+   "id": "kutt-5",
+   "repo": "kutt",
+   "category": "backend",
+   "style": "symbol",
+   "q": "What key does rateLimit use to count requests?",
+   "expected_paths": [
+    "server/handlers/helpers.handler.js"
+   ],
+   "essential": [
+    {
+     "path": "server/handlers/helpers.handler.js",
+     "start": 88,
+     "end": 124
+    }
+   ],
+   "fact": "Method, base URL, path and IP prefixed with rl:.",
+   "tokens": [
+    "\"rl:\"",
+    "req.ip"
+   ]
+  },
+  {
+   "id": "kutt-6",
+   "repo": "kutt",
+   "category": "backend",
+   "style": "symbol",
+   "q": "How does bannedHost decide to reject a domain?",
+   "expected_paths": [
+    "server/handlers/validators.handler.js"
+   ],
+   "essential": [
+    {
+     "path": "server/handlers/validators.handler.js",
+     "start": 534,
+     "end": 553
+    }
+   ],
+   "fact": "It resolves the domain and looks for a banned host with that address.",
+   "tokens": [
+    "dnsLookup(domain)",
+    "banned: true"
+   ]
+  },
+  {
+   "id": "jira_clone-1",
+   "repo": "jira_clone",
+   "category": "react",
+   "style": "beginner",
+   "q": "If saving my change to a card fails, does the screen go back to how it was?",
+   "expected_paths": [
+    "client/src/shared/utils/api.js"
+   ],
+   "essential": [
+    {
+     "path": "client/src/shared/utils/api.js",
+     "start": 50,
+     "end": 58
+    }
+   ],
+   "fact": "Yes, the old fields are restored locally and an error toast is shown.",
+   "tokens": [
+    "setLocalData(currentFields)",
+    "toast.error(error)"
+   ]
+  },
+  {
+   "id": "jira_clone-2",
+   "repo": "jira_clone",
+   "category": "react",
+   "style": "beginner",
+   "q": "When I drop a card between two others, how is its new place worked out?",
+   "expected_paths": [
+    "client/src/Project/Board/Lists/index.jsx"
+   ],
+   "essential": [
+    {
+     "path": "client/src/Project/Board/Lists/index.jsx",
+     "start": 61,
+     "end": 75
+    }
+   ],
+   "fact": "It takes the midpoint between the neighbours' positions.",
+   "tokens": [
+    "(nextIssue.listPosition - prevIssue.listPosition) / 2"
+   ]
+  },
+  {
+   "id": "jira_clone-3",
+   "repo": "jira_clone",
+   "category": "react",
+   "style": "beginner",
+   "q": "Does a newly created ticket show up at the top or the bottom of its column?",
+   "expected_paths": [
+    "api/src/controllers/issues.ts"
+   ],
+   "essential": [
+    {
+     "path": "api/src/controllers/issues.ts",
+     "start": 46,
+     "end": 55
+    }
+   ],
+   "fact": "At the top: its position is the smallest one minus 1.",
+   "tokens": [
+    "Math.min(...listPositions) - 1"
+   ]
+  },
+  {
+   "id": "jira_clone-4",
+   "repo": "jira_clone",
+   "category": "react",
+   "style": "symbol",
+   "q": "How does useQuery treat the cachePolicy option?",
+   "expected_paths": [
+    "client/src/shared/hooks/api/query.js"
+   ],
+   "essential": [
+    {
+     "path": "client/src/shared/hooks/api/query.js",
+     "start": 9,
+     "end": 36
+    },
+    {
+     "path": "client/src/shared/hooks/api/query.js",
+     "start": 54,
+     "end": 60
+    }
+   ],
+   "fact": "cache-first shows cached data without loading, cache-only skips the request, no-cache ignores the cache.",
+   "tokens": [
+    "'cache-first'",
+    "'cache-only'",
+    "'no-cache'"
+   ]
+  },
+  {
+   "id": "jira_clone-5",
+   "repo": "jira_clone",
+   "category": "react",
+   "style": "symbol",
+   "q": "Which errors does authenticateUser throw?",
+   "expected_paths": [
+    "api/src/middleware/authentication.ts"
+   ],
+   "essential": [
+    {
+     "path": "api/src/middleware/authentication.ts",
+     "start": 7,
+     "end": 22
+    }
+   ],
+   "fact": "InvalidTokenError for a missing token, an invalid token or an unknown user.",
+   "tokens": [
+    "Authentication token not found.",
+    "User not found."
+   ]
+  },
+  {
+   "id": "jira_clone-6",
+   "repo": "jira_clone",
+   "category": "react",
+   "style": "symbol",
+   "q": "How does useOnOutsideClick decide that a click was outside?",
+   "expected_paths": [
+    "client/src/shared/hooks/onOutsideClick.js"
+   ],
+   "essential": [
+    {
+     "path": "client/src/shared/hooks/onOutsideClick.js",
+     "start": 14,
+     "end": 40
+    }
+   ],
+   "fact": "Neither the mousedown nor the mouseup target lies inside an ignored element.",
+   "tokens": [
+    "contains($mouseDownTargetRef.current)",
+    "event.button === 0"
+   ]
+  },
+  {
+   "id": "takenote-1",
+   "repo": "takenote",
+   "category": "react",
+   "style": "beginner",
+   "q": "How often are my notes synced on their own?",
+   "expected_paths": [
+    "src/client/containers/TakeNoteApp.tsx"
+   ],
+   "essential": [
+    {
+     "path": "src/client/containers/TakeNoteApp.tsx",
+     "start": 85,
+     "end": 87
+    }
+   ],
+   "fact": "Every 50 seconds.",
+   "tokens": [
+    "50000",
+    "_sync(notes, categories)"
+   ]
+  },
+  {
+   "id": "takenote-2",
+   "repo": "takenote",
+   "category": "react",
+   "style": "beginner",
+   "q": "What do I get when I download several notes at once?",
+   "expected_paths": [
+    "src/client/utils/helpers.ts"
+   ],
+   "essential": [
+    {
+     "path": "src/client/utils/helpers.ts",
+     "start": 72,
+     "end": 99
+    }
+   ],
+   "fact": "A zip file named notes.zip with one markdown file per note.",
+   "tokens": [
+    "new JSZip()",
+    "notes.zip"
+   ]
+  },
+  {
+   "id": "takenote-3",
+   "repo": "takenote",
+   "category": "react",
+   "style": "beginner",
+   "q": "What gets set up in my GitHub account the first time I sign in?",
+   "expected_paths": [
+    "src/server/handlers/auth.ts"
+   ],
+   "essential": [
+    {
+     "path": "src/server/handlers/auth.ts",
+     "start": 89,
+     "end": 94
+    },
+    {
+     "path": "src/server/handlers/auth.ts",
+     "start": 121,
+     "end": 139
+    }
+   ],
+   "fact": "A private takenote-data repository with an initial commit.",
+   "tokens": [
+    "createInitialCommit",
+    "'takenote-data'",
+    "private: true"
+   ]
+  },
+  {
+   "id": "takenote-4",
+   "repo": "takenote",
+   "category": "react",
+   "style": "symbol",
+   "q": "How does getNotesSorter keep favorites first?",
+   "expected_paths": [
+    "src/client/utils/notesSortStrategies.ts"
+   ],
+   "essential": [
+    {
+     "path": "src/client/utils/notesSortStrategies.ts",
+     "start": 10,
+     "end": 15
+    },
+    {
+     "path": "src/client/utils/notesSortStrategies.ts",
+     "start": 53,
+     "end": 54
+    }
+   ],
+   "fact": "withFavorites compares the favorite flag before the chosen sort.",
+   "tokens": [
+    "a.favorite && !b.favorite",
+    "withFavorites(sortStrategyMap"
+   ]
+  },
+  {
+   "id": "takenote-5",
+   "repo": "takenote",
+   "category": "react",
+   "style": "symbol",
+   "q": "How does useBeforeUnload always call the latest handler?",
+   "expected_paths": [
+    "src/client/utils/hooks.ts"
+   ],
+   "essential": [
+    {
+     "path": "src/client/utils/hooks.ts",
+     "start": 43,
+     "end": 81
+    }
+   ],
+   "fact": "It keeps the handler in a ref that is updated in an effect.",
+   "tokens": [
+    "handlerRef.current = handler",
+    "'beforeunload'"
+   ]
+  },
+  {
+   "id": "takenote-6",
+   "repo": "takenote",
+   "category": "react",
+   "style": "symbol",
+   "q": "How does getNoteTitle derive a title from text?",
+   "expected_paths": [
+    "src/client/utils/helpers.ts"
+   ],
+   "essential": [
+    {
+     "path": "src/client/utils/helpers.ts",
+     "start": 28,
+     "end": 37
+    }
+   ],
+   "fact": "First line of up to 45 non-# characters, or a new note label.",
+   "tokens": [
+    "{1,45}",
+    "LabelText.NEW_NOTE"
+   ]
+  },
+  {
+   "id": "ecommerce-react-1",
+   "repo": "ecommerce-react",
+   "category": "react",
+   "style": "beginner",
+   "q": "What happens if I add an item to the basket that is already in it?",
+   "expected_paths": [
+    "src/redux/reducers/basketReducer.js"
+   ],
+   "essential": [
+    {
+     "path": "src/redux/reducers/basketReducer.js",
+     "start": 12,
+     "end": 15
+    }
+   ],
+   "fact": "Nothing changes; the state is returned as is.",
+   "tokens": [
+    "product.id === action.payload.id",
+    "? state"
+   ]
+  },
+  {
+   "id": "ecommerce-react-2",
+   "repo": "ecommerce-react",
+   "category": "react",
+   "style": "beginner",
+   "q": "How does the shop find products when I type something in the search box?",
+   "expected_paths": [
+    "src/services/firebase.js"
+   ],
+   "essential": [
+    {
+     "path": "src/services/firebase.js",
+     "start": 178,
+     "end": 223
+    }
+   ],
+   "fact": "It queries by name prefix and by keywords, 12 each, and merges the results by id.",
+   "tokens": [
+    "name_lower",
+    "array-contains-any",
+    "mergedProducts"
+   ]
+  },
+  {
+   "id": "ecommerce-react-3",
+   "repo": "ecommerce-react",
+   "category": "react",
+   "style": "beginner",
+   "q": "Where does a normal customer end up when opening an admin page?",
+   "expected_paths": [
+    "src/routers/AdminRoute.jsx"
+   ],
+   "essential": [
+    {
+     "path": "src/routers/AdminRoute.jsx",
+     "start": 11,
+     "end": 28
+    }
+   ],
+   "fact": "They are redirected to the home page.",
+   "tokens": [
+    "role === 'ADMIN'",
+    "Redirect to=\"/\""
+   ]
+  },
+  {
+   "id": "ecommerce-react-4",
+   "repo": "ecommerce-react",
+   "category": "react",
+   "style": "symbol",
+   "q": "What conditions does selectFilter apply to products?",
+   "expected_paths": [
+    "src/selectors/selector.js"
+   ],
+   "essential": [
+    {
+     "path": "src/selectors/selector.js",
+     "start": 3,
+     "end": 31
+    }
+   ],
+   "fact": "Keyword or description, brand and price range, followed by sorting.",
+   "tokens": [
+    "matchKeyword || matchDescription",
+    "isInRange"
+   ]
+  },
+  {
+   "id": "ecommerce-react-5",
+   "repo": "ecommerce-react",
+   "category": "react",
+   "style": "symbol",
+   "q": "What does authSaga do on ON_AUTHSTATE_SUCCESS for a new social login?",
+   "expected_paths": [
+    "src/redux/sagas/authSaga.js"
+   ],
+   "essential": [
+    {
+     "path": "src/redux/sagas/authSaga.js",
+     "start": 157,
+     "end": 177
+    }
+   ],
+   "fact": "It adds a user record with role USER and signs in.",
+   "tokens": [
+    "firebase.addUser",
+    "role: 'USER'"
+   ]
+  },
+  {
+   "id": "ecommerce-react-6",
+   "repo": "ecommerce-react",
+   "category": "react",
+   "style": "symbol",
+   "q": "How long does displayActionMessage show the toast?",
+   "expected_paths": [
+    "src/helpers/utils.js"
+   ],
+   "essential": [
+    {
+     "path": "src/helpers/utils.js",
+     "start": 36,
+     "end": 66
+    }
+   ],
+   "fact": "Three seconds.",
+   "tokens": [
+    "3000",
+    "toast-msg"
+   ]
+  },
+  {
+   "id": "react-shopping-cart-1",
+   "repo": "react-shopping-cart",
+   "category": "react",
+   "style": "beginner",
+   "q": "How is the total price of everything in my cart worked out?",
+   "expected_paths": [
+    "src/contexts/cart-context/useCartTotal.ts"
+   ],
+   "essential": [
+    {
+     "path": "src/contexts/cart-context/useCartTotal.ts",
+     "start": 7,
+     "end": 39
+    }
+   ],
+   "fact": "Price times quantity is summed over all products.",
+   "tokens": [
+    "product.price * product.quantity",
+    "setTotal(total)"
+   ]
+  },
+  {
+   "id": "react-shopping-cart-2",
+   "repo": "react-shopping-cart",
+   "category": "react",
+   "style": "beginner",
+   "q": "What happens when I add the same shirt to the cart twice?",
+   "expected_paths": [
+    "src/contexts/cart-context/useCartProducts.ts"
+   ],
+   "essential": [
+    {
+     "path": "src/contexts/cart-context/useCartProducts.ts",
+     "start": 9,
+     "end": 40
+    }
+   ],
+   "fact": "Its quantity goes up instead of adding a second entry.",
+   "tokens": [
+    "isProductAlreadyInCart",
+    "currentProduct.quantity + quantity"
+   ]
+  },
+  {
+   "id": "react-shopping-cart-3",
+   "repo": "react-shopping-cart",
+   "category": "react",
+   "style": "beginner",
+   "q": "How does choosing a size narrow down the shirts on the page?",
+   "expected_paths": [
+    "src/contexts/products-context/useProducts.tsx"
+   ],
+   "essential": [
+    {
+     "path": "src/contexts/products-context/useProducts.tsx",
+     "start": 25,
+     "end": 45
+    }
+   ],
+   "fact": "Products are fetched again and kept if any available size matches a chosen one.",
+   "tokens": [
+    "p.availableSizes.find",
+    "setProducts(filteredProducts)"
+   ]
+  },
+  {
+   "id": "react-shopping-cart-4",
+   "repo": "react-shopping-cart",
+   "category": "react",
+   "style": "symbol",
+   "q": "How does formatPrice handle BRL?",
+   "expected_paths": [
+    "src/utils/formatPrice.ts"
+   ],
+   "essential": [
+    {
+     "path": "src/utils/formatPrice.ts",
+     "start": 1,
+     "end": 8
+    }
+   ],
+   "fact": "Two decimals with a comma instead of a point.",
+   "tokens": [
+    "'BRL'",
+    ".replace('.', ',')"
+   ]
+  },
+  {
+   "id": "react-shopping-cart-5",
+   "repo": "react-shopping-cart",
+   "category": "react",
+   "style": "symbol",
+   "q": "What does handleCheckout do when the cart is empty?",
+   "expected_paths": [
+    "src/components/Cart/Cart.tsx"
+   ],
+   "essential": [
+    {
+     "path": "src/components/Cart/Cart.tsx",
+     "start": 11,
+     "end": 22
+    }
+   ],
+   "fact": "It alerts 'Add some product in the cart!'.",
+   "tokens": [
+    "Add some product in the cart!"
+   ]
+  },
+  {
+   "id": "react-shopping-cart-6",
+   "repo": "react-shopping-cart",
+   "category": "react",
+   "style": "symbol",
+   "q": "Where does getProducts load data from in production?",
+   "expected_paths": [
+    "src/services/products.ts"
+   ],
+   "essential": [
+    {
+     "path": "src/services/products.ts",
+     "start": 6,
+     "end": 20
+    }
+   ],
+   "fact": "From a firebaseio URL with axios; otherwise from a local JSON file.",
+   "tokens": [
+    "isProduction",
+    "firebaseio.com/products.json"
+   ]
+  },
+  {
+   "id": "lint-staged-1",
+   "repo": "lint-staged",
+   "category": "cli",
+   "style": "beginner",
+   "q": "If the checks fail, do I get my files back the way they were?",
+   "expected_paths": [
+    "lib/gitWorkflow.js"
+   ],
+   "essential": [
+    {
+     "path": "lib/gitWorkflow.js",
+     "start": 561,
+     "end": 579
+    }
+   ],
+   "fact": "Yes, it resets hard and applies the backup stash.",
+   "tokens": [
+    "'--hard'",
+    "ctx.backupHash"
+   ]
+  },
+  {
+   "id": "lint-staged-2",
+   "repo": "lint-staged",
+   "category": "cli",
+   "style": "beginner",
+   "q": "When one tool fails, are the other running tools stopped too?",
+   "expected_paths": [
+    "lib/getSpawnedTask.js"
+   ],
+   "essential": [
+    {
+     "path": "lib/getSpawnedTask.js",
+     "start": 108,
+     "end": 119
+    },
+    {
+     "path": "lib/getSpawnedTask.js",
+     "start": 141,
+     "end": 153
+    }
+   ],
+   "fact": "Yes, unless continueOnError is set the abort signal kills the others.",
+   "tokens": [
+    "continueOnError !== true",
+    "abortController.abort(Signal.SIGKILL)"
+   ]
+  },
+  {
+   "id": "lint-staged-3",
+   "repo": "lint-staged",
+   "category": "cli",
+   "style": "beginner",
+   "q": "If my project has several config files, which one is used for a file?",
+   "expected_paths": [
+    "lib/groupFilesByConfig.js"
+   ],
+   "essential": [
+    {
+     "path": "lib/groupFilesByConfig.js",
+     "start": 40,
+     "end": 88
+    }
+   ],
+   "fact": "The deepest config whose directory contains the file, or an earlier parent-glob config.",
+   "tokens": [
+    "findContainingConfigIndex",
+    "firstParentGlobConfigIndex"
+   ]
+  },
+  {
+   "id": "lint-staged-4",
+   "repo": "lint-staged",
+   "category": "cli",
+   "style": "symbol",
+   "q": "What does parseConcurrency return for false or invalid numbers?",
+   "expected_paths": [
+    "lib/runParallelTasks.js"
+   ],
+   "essential": [
+    {
+     "path": "lib/runParallelTasks.js",
+     "start": 8,
+     "end": 18
+    }
+   ],
+   "fact": "1.",
+   "tokens": [
+    "concurrent === false",
+    "return 1"
+   ]
+  },
+  {
+   "id": "lint-staged-5",
+   "repo": "lint-staged",
+   "category": "cli",
+   "style": "symbol",
+   "q": "How are files split when a command is longer than maxArgLength?",
+   "expected_paths": [
+    "lib/getSpawnedTasks.js"
+   ],
+   "essential": [
+    {
+     "path": "lib/getSpawnedTasks.js",
+     "start": 43,
+     "end": 70
+    }
+   ],
+   "fact": "The file list is halved recursively until each command fits.",
+   "tokens": [
+    "Math.ceil(files.length / 2)",
+    "commandLength <= maxArgLength"
+   ]
+  },
+  {
+   "id": "lint-staged-6",
+   "repo": "lint-staged",
+   "category": "cli",
+   "style": "symbol",
+   "q": "How does killSubProcesses work on Windows compared to Unix?",
+   "expected_paths": [
+    "lib/killSubprocesses.js"
+   ],
+   "essential": [
+    {
+     "path": "lib/killSubprocesses.js",
+     "start": 13,
+     "end": 42
+    }
+   ],
+   "fact": "taskkill /T /F on Windows, a SIGKILL to the negative pid on Unix.",
+   "tokens": [
+    "taskkill /pid",
+    "process.kill(-pid"
+   ]
+  },
+  {
+   "id": "concurrently-1",
+   "repo": "concurrently",
+   "category": "cli",
+   "style": "beginner",
+   "q": "Can all the other commands be stopped as soon as one of them fails?",
+   "expected_paths": [
+    "lib/flow-control/kill-others.ts"
+   ],
+   "essential": [
+    {
+     "path": "lib/flow-control/kill-others.ts",
+     "start": 40,
+     "end": 74
+    }
+   ],
+   "fact": "Yes, when a close state matches the conditions all killable commands get the kill signal.",
+   "tokens": [
+    "conditions.includes(state)",
+    "command.kill(this.killSignal)"
+   ]
+  },
+  {
+   "id": "concurrently-2",
+   "repo": "concurrently",
+   "category": "cli",
+   "style": "beginner",
+   "q": "Can a command that crashed be started again automatically?",
+   "expected_paths": [
+    "lib/flow-control/restart-process.ts"
+   ],
+   "essential": [
+    {
+     "path": "lib/flow-control/restart-process.ts",
+     "start": 38,
+     "end": 79
+    }
+   ],
+   "fact": "Yes, up to the configured tries with a fixed or exponential delay.",
+   "tokens": [
+    "2 ** index * 1000",
+    "command.start()"
+   ]
+  },
+  {
+   "id": "concurrently-3",
+   "repo": "concurrently",
+   "category": "cli",
+   "style": "beginner",
+   "q": "How can I type input for just one of the running commands?",
+   "expected_paths": [
+    "lib/flow-control/input-handler.ts"
+   ],
+   "essential": [
+    {
+     "path": "lib/flow-control/input-handler.ts",
+     "start": 61,
+     "end": 86
+    }
+   ],
+   "fact": "Prefix it with the command name or index and a colon; otherwise the default target gets it.",
+   "tokens": [
+    "data.split(/:(.+)/s)",
+    "defaultInputTarget"
+   ]
+  },
+  {
+   "id": "concurrently-4",
+   "repo": "concurrently",
+   "category": "cli",
+   "style": "symbol",
+   "q": "How does isSuccess handle successCondition 'first' and 'last'?",
+   "expected_paths": [
+    "lib/completion-listener.ts"
+   ],
+   "essential": [
+    {
+     "path": "lib/completion-listener.ts",
+     "start": 46,
+     "end": 82
+    }
+   ],
+   "fact": "It checks only the first or the last closed command's exit code.",
+   "tokens": [
+    "=== 'first'",
+    "events[events.length - 1].exitCode === 0"
+   ]
+  },
+  {
+   "id": "concurrently-5",
+   "repo": "concurrently",
+   "category": "cli",
+   "style": "symbol",
+   "q": "How does maxProcesses accept a percentage?",
+   "expected_paths": [
+    "lib/concurrently.ts"
+   ],
+   "essential": [
+    {
+     "path": "lib/concurrently.ts",
+     "start": 248,
+     "end": 256
+    }
+   ],
+   "fact": "The percentage is applied to the number of CPUs, at least 1.",
+   "tokens": [
+    "endsWith('%')",
+    "os.cpus().length"
+   ]
+  },
+  {
+   "id": "concurrently-6",
+   "repo": "concurrently",
+   "category": "cli",
+   "style": "symbol",
+   "q": "When does Command.send reject or throw?",
+   "expected_paths": [
+    "lib/command.ts"
+   ],
+   "essential": [
+    {
+     "path": "lib/command.ts",
+     "start": 294,
+     "end": 312
+    }
+   ],
+   "fact": "It throws when IPC is disabled and rejects if sending fails.",
+   "tokens": [
+    "Command IPC is disabled",
+    "reject(error)"
+   ]
+  },
+  {
+   "id": "np-1",
+   "repo": "np",
+   "category": "cli",
+   "style": "beginner",
+   "q": "If publishing fails, are the version commit and tag taken back?",
+   "expected_paths": [
+    "source/index.js"
+   ],
+   "essential": [
+    {
+     "path": "source/index.js",
+     "start": 68,
+     "end": 94
+    }
+   ],
+   "fact": "Yes, a rollback deletes the latest tag and removes the last commit if the version was bumped.",
+   "tokens": [
+    "git.deleteTag(latestTag)",
+    "git.removeLastCommit()"
+   ]
+  },
+  {
+   "id": "np-2",
+   "repo": "np",
+   "category": "cli",
+   "style": "beginner",
+   "q": "Can I release while I still have uncommitted changes?",
+   "expected_paths": [
+    "source/git-util.js"
+   ],
+   "essential": [
+    {
+     "path": "source/git-util.js",
+     "start": 152,
+     "end": 165
+    }
+   ],
+   "fact": "No, an 'Unclean working tree' error is thrown.",
+   "tokens": [
+    "'--porcelain'",
+    "Unclean working tree"
+   ]
+  },
+  {
+   "id": "np-3",
+   "repo": "np",
+   "category": "cli",
+   "style": "beginner",
+   "q": "How does it know whether my project uses npm, yarn or pnpm?",
+   "expected_paths": [
+    "source/package-manager/index.js"
+   ],
+   "essential": [
+    {
+     "path": "source/package-manager/index.js",
+     "start": 13,
+     "end": 17
+    },
+    {
+     "path": "source/package-manager/index.js",
+     "start": 25,
+     "end": 28
+    }
+   ],
+   "fact": "From package.json fields first, then lockfiles, with npm as the default.",
+   "tokens": [
+    "configFromLockfile(rootDirectory)",
+    "configs.npmConfig"
+   ]
+  },
+  {
+   "id": "np-4",
+   "repo": "np",
+   "category": "cli",
+   "style": "symbol",
+   "q": "What does verifyRemoteHistoryIsClean compare?",
+   "expected_paths": [
+    "source/git-util.js"
+   ],
+   "essential": [
+    {
+     "path": "source/git-util.js",
+     "start": 167,
+     "end": 189
+    }
+   ],
+   "fact": "It fetches and counts commits behind and ahead of the upstream.",
+   "tokens": [
+    "'--left-right'",
+    "behind === 0"
+   ]
+  },
+  {
+   "id": "np-5",
+   "repo": "np",
+   "category": "cli",
+   "style": "symbol",
+   "q": "How does runPublish avoid hanging forever?",
+   "expected_paths": [
+    "source/npm/publish.js"
+   ],
+   "essential": [
+    {
+     "path": "source/npm/publish.js",
+     "start": 45,
+     "end": 72
+    }
+   ],
+   "fact": "It runs the command with a three minute timeout.",
+   "tokens": [
+    "180_000",
+    "timeout: publishTimeout"
+   ]
+  },
+  {
+   "id": "np-6",
+   "repo": "np",
+   "category": "cli",
+   "style": "symbol",
+   "q": "Which environment variables does getOidcProvider look at?",
+   "expected_paths": [
+    "source/npm/oidc.js"
+   ],
+   "essential": [
+    {
+     "path": "source/npm/oidc.js",
+     "start": 3,
+     "end": 34
+    }
+   ],
+   "fact": "GITHUB_ACTIONS and its token request variables, GITLAB_CI or CIRCLECI with NPM_ID_TOKEN.",
+   "tokens": [
+    "ACTIONS_ID_TOKEN_REQUEST_URL",
+    "GITLAB_CI",
+    "CIRCLECI"
+   ]
+  },
+  {
+   "id": "http-server-1",
+   "repo": "http-server",
+   "category": "cli",
+   "style": "beginner",
+   "q": "How do I stop the browser from keeping old copies of my files?",
+   "expected_paths": [
+    "lib/http-server.js"
+   ],
+   "essential": [
+    {
+     "path": "lib/http-server.js",
+     "start": 64,
+     "end": 71
+    }
+   ],
+   "fact": "Setting cache to -1 sends no-cache, no-store, must-revalidate; the default is 3600 seconds.",
+   "tokens": [
+    "options.cache === -1",
+    "no-cache, no-store, must-revalidate"
+   ]
+  },
+  {
+   "id": "http-server-2",
+   "repo": "http-server",
+   "category": "cli",
+   "style": "beginner",
+   "q": "Can I ask visitors for a username and password before they see the site?",
+   "expected_paths": [
+    "lib/http-server.js"
+   ],
+   "essential": [
+    {
+     "path": "lib/http-server.js",
+     "start": 97,
+     "end": 122
+    }
+   ],
+   "fact": "Yes, basic authentication; both values are required and wrong ones get 401.",
+   "tokens": [
+    "Basic authentication requires both",
+    "secureCompare",
+    "401"
+   ]
+  },
+  {
+   "id": "http-server-3",
+   "repo": "http-server",
+   "category": "cli",
+   "style": "beginner",
+   "q": "What happens if I open a folder address without a slash at the end?",
+   "expected_paths": [
+    "lib/core/index.js"
+   ],
+   "essential": [
+    {
+     "path": "lib/core/index.js",
+     "start": 398,
+     "end": 408
+    }
+   ],
+   "fact": "It redirects with a 302 to the same path with a slash.",
+   "tokens": [
+    "302",
+    "'location'"
+   ]
+  },
+  {
+   "id": "http-server-4",
+   "repo": "http-server",
+   "category": "cli",
+   "style": "symbol",
+   "q": "How does shouldReturn304 use the etag and modified date?",
+   "expected_paths": [
+    "lib/core/index.js"
+   ],
+   "essential": [
+    {
+     "path": "lib/core/index.js",
+     "start": 125,
+     "end": 169
+    }
+   ],
+   "fact": "It returns false when the client copy is older or the etags differ (weak comparison optional).",
+   "tokens": [
+    "clientModifiedDate < new Date(serverLastModified)",
+    "opts.weakCompare"
+   ]
+  },
+  {
+   "id": "http-server-5",
+   "repo": "http-server",
+   "category": "cli",
+   "style": "symbol",
+   "q": "How does hasGzipId12 detect a gzip file?",
+   "expected_paths": [
+    "lib/core/index.js"
+   ],
+   "essential": [
+    {
+     "path": "lib/core/index.js",
+     "start": 64,
+     "end": 90
+    }
+   ],
+   "fact": "It reads the first two bytes and compares them with 31 and 139.",
+   "tokens": [
+    "buffer[0] === 31 && buffer[1] === 139"
+   ]
+  },
+  {
+   "id": "http-server-6",
+   "repo": "http-server",
+   "category": "cli",
+   "style": "symbol",
+   "q": "What units does sizeToString use for human readable sizes?",
+   "expected_paths": [
+    "lib/core/show-dir/size-to-string.js"
+   ],
+   "essential": [
+    {
+     "path": "lib/core/show-dir/size-to-string.js",
+     "start": 7,
+     "end": 30
+    }
+   ],
+   "fact": "Steps of 1024, or 1000 with si, using k, M, G and so on.",
+   "tokens": [
+    "si ? 1000 : 1024",
+    "'k', 'M', 'G'"
+   ]
+  }
+ ],
+ "unsupported": [
+  {
+   "id": "path-to-regexp-u1",
+   "repo": "path-to-regexp",
+   "q": "How are blood pressure readings plotted for a patient?",
+   "kind": "far"
+  },
+  {
+   "id": "path-to-regexp-u2",
+   "repo": "path-to-regexp",
+   "q": "Where are the query string values after the question mark parsed?",
+   "kind": "near"
+  },
+  {
+   "id": "node-fs-extra-u1",
+   "repo": "node-fs-extra",
+   "q": "How does the chess engine evaluate a position?",
+   "kind": "far"
+  },
+  {
+   "id": "node-fs-extra-u2",
+   "repo": "node-fs-extra",
+   "q": "How are folders watched so that a callback fires on every change?",
+   "kind": "near"
+  },
+  {
+   "id": "minimatch-u1",
+   "repo": "minimatch",
+   "q": "How is the weekly train timetable generated?",
+   "kind": "far"
+  },
+  {
+   "id": "minimatch-u2",
+   "repo": "minimatch",
+   "q": "How are thumbnails created for the matched image files?",
+   "kind": "near"
+  },
+  {
+   "id": "simple-peer-u1",
+   "repo": "simple-peer",
+   "q": "How does the oven controller keep the temperature steady?",
+   "kind": "far"
+  },
+  {
+   "id": "simple-peer-u2",
+   "repo": "simple-peer",
+   "q": "How is a call recorded and saved as a video file?",
+   "kind": "near"
+  },
+  {
+   "id": "express-rest-boilerplate-u1",
+   "repo": "express-rest-boilerplate",
+   "q": "How is the brightness of a photo adjusted?",
+   "kind": "far"
+  },
+  {
+   "id": "express-rest-boilerplate-u2",
+   "repo": "express-rest-boilerplate",
+   "q": "Where is the two-factor code checked during sign in?",
+   "kind": "near"
+  },
+  {
+   "id": "bull-u1",
+   "repo": "bull",
+   "q": "How are fingerprints compared to unlock the door?",
+   "kind": "far"
+  },
+  {
+   "id": "bull-u2",
+   "repo": "bull",
+   "q": "How are jobs stored in a PostgreSQL table?",
+   "kind": "near"
+  },
+  {
+   "id": "body-parser-u1",
+   "repo": "body-parser",
+   "q": "How does the drone plan a route around buildings?",
+   "kind": "far"
+  },
+  {
+   "id": "body-parser-u2",
+   "repo": "body-parser",
+   "q": "Where are uploaded files from a multipart form saved to disk?",
+   "kind": "near"
+  },
+  {
+   "id": "kutt-u1",
+   "repo": "kutt",
+   "q": "How is the pitch of a singer's voice corrected?",
+   "kind": "far"
+  },
+  {
+   "id": "kutt-u2",
+   "repo": "kutt",
+   "q": "How are customers billed for a monthly subscription?",
+   "kind": "near"
+  },
+  {
+   "id": "jira_clone-u1",
+   "repo": "jira_clone",
+   "q": "How are soil moisture sensors calibrated?",
+   "kind": "far"
+  },
+  {
+   "id": "jira_clone-u2",
+   "repo": "jira_clone",
+   "q": "How is the burndown chart for a sprint drawn?",
+   "kind": "near"
+  },
+  {
+   "id": "takenote-u1",
+   "repo": "takenote",
+   "q": "How does the elevator choose which floor to visit next?",
+   "kind": "far"
+  },
+  {
+   "id": "takenote-u2",
+   "repo": "takenote",
+   "q": "How are notes encrypted with a passphrase before saving?",
+   "kind": "near"
+  },
+  {
+   "id": "ecommerce-react-u1",
+   "repo": "ecommerce-react",
+   "q": "How is the orbit of a satellite predicted?",
+   "kind": "far"
+  },
+  {
+   "id": "ecommerce-react-u2",
+   "repo": "ecommerce-react",
+   "q": "Where are discount coupons applied to the order total?",
+   "kind": "near"
+  },
+  {
+   "id": "react-shopping-cart-u1",
+   "repo": "react-shopping-cart",
+   "q": "How is a poem translated into another language?",
+   "kind": "far"
+  },
+  {
+   "id": "react-shopping-cart-u2",
+   "repo": "react-shopping-cart",
+   "q": "Where do shoppers write product reviews?",
+   "kind": "near"
+  },
+  {
+   "id": "lint-staged-u1",
+   "repo": "lint-staged",
+   "q": "How does the thermostat learn when people are home?",
+   "kind": "far"
+  },
+  {
+   "id": "lint-staged-u2",
+   "repo": "lint-staged",
+   "q": "How is a Slack message sent when the checks fail?",
+   "kind": "near"
+  },
+  {
+   "id": "concurrently-u1",
+   "repo": "concurrently",
+   "q": "How is a wedding seating plan optimised?",
+   "kind": "far"
+  },
+  {
+   "id": "concurrently-u2",
+   "repo": "concurrently",
+   "q": "How are commands run on a remote machine over SSH?",
+   "kind": "near"
+  },
+  {
+   "id": "np-u1",
+   "repo": "np",
+   "q": "How does the piano app detect which key was played?",
+   "kind": "far"
+  },
+  {
+   "id": "np-u2",
+   "repo": "np",
+   "q": "How is a Docker image built and pushed during a release?",
+   "kind": "near"
+  },
+  {
+   "id": "http-server-u1",
+   "repo": "http-server",
+   "q": "How are earthquake magnitudes estimated from sensor data?",
+   "kind": "far"
+  },
+  {
+   "id": "http-server-u2",
+   "repo": "http-server",
+   "q": "How are PHP scripts executed for a request?",
+   "kind": "near"
+  }
+ ],
+ "followups": [
+  {
+   "id": "path-to-regexp-f",
+   "repo": "path-to-regexp",
+   "category": "library",
+   "style": "followup",
+   "q": "Does it ignore upper and lower case by default?",
+   "expected_paths": [
+    "src/index.ts"
+   ],
+   "essential": [
+    {
+     "path": "src/index.ts",
+     "start": 487,
+     "end": 490
+    }
+   ],
+   "fact": "Yes, the 'i' flag is used unless sensitive is set.",
+   "tokens": [
+    "sensitive ? \"\" : \"i\""
+   ],
+   "history": [
+    {
+     "role": "user",
+     "content": "How does pathToRegexp build the final regular expression?"
+    },
+    {
+     "role": "assistant",
+     "content": "It joins the flattened path sources into one pattern."
+    }
+   ]
+  },
+  {
+   "id": "node-fs-extra-f",
+   "repo": "node-fs-extra",
+   "category": "library",
+   "style": "followup",
+   "q": "What if the parent folder for it does not exist?",
+   "expected_paths": [
+    "lib/output-file/index.js"
+   ],
+   "essential": [
+    {
+     "path": "lib/output-file/index.js",
+     "start": 9,
+     "end": 17
+    }
+   ],
+   "fact": "The parent directory is created before writing.",
+   "tokens": [
+    "pathExists(dir)",
+    "mkdir.mkdirs(dir)"
+   ],
+   "history": [
+    {
+     "role": "user",
+     "content": "What does outputFile do?"
+    },
+    {
+     "role": "assistant",
+     "content": "It writes data to a file."
+    }
+   ]
+  },
+  {
+   "id": "minimatch-f",
+   "repo": "minimatch",
+   "category": "library",
+   "style": "followup",
+   "q": "When does it return the pattern unchanged?",
+   "expected_paths": [
+    "src/index.ts"
+   ],
+   "essential": [
+    {
+     "path": "src/index.ts",
+     "start": 504,
+     "end": 515
+    }
+   ],
+   "fact": "When nobrace is set or the pattern has no closed brace set.",
+   "tokens": [
+    "options.nobrace",
+    "return [pattern]"
+   ],
+   "history": [
+    {
+     "role": "user",
+     "content": "What does braceExpand do?"
+    },
+    {
+     "role": "assistant",
+     "content": "It expands brace sets in a pattern."
+    }
+   ]
+  },
+  {
+   "id": "simple-peer-f",
+   "repo": "simple-peer",
+   "category": "library",
+   "style": "followup",
+   "q": "What does it do when this side is not the initiator?",
+   "expected_paths": [
+    "index.js"
+   ],
+   "essential": [
+    {
+     "path": "index.js",
+     "start": 412,
+     "end": 424
+    }
+   ],
+   "fact": "It emits a renegotiate signal asking the initiator, or queues if already negotiating.",
+   "tokens": [
+    "renegotiate: true",
+    "_queuedNegotiation = true"
+   ],
+   "history": [
+    {
+     "role": "user",
+     "content": "How does negotiate start a new offer?"
+    },
+    {
+     "role": "assistant",
+     "content": "The initiator creates an offer."
+    }
+   ]
+  },
+  {
+   "id": "express-rest-boilerplate-f",
+   "repo": "express-rest-boilerplate",
+   "category": "backend",
+   "style": "followup",
+   "q": "What does it do with an expired refresh token?",
+   "expected_paths": [
+    "src/api/models/user.model.js"
+   ],
+   "essential": [
+    {
+     "path": "src/api/models/user.model.js",
+     "start": 157,
+     "end": 166
+    }
+   ],
+   "fact": "It throws an unauthorized error with 'Invalid refresh token.'",
+   "tokens": [
+    "isBefore()",
+    "Invalid refresh token."
+   ],
+   "history": [
+    {
+     "role": "user",
+     "content": "What does findAndGenerateToken do?"
+    },
+    {
+     "role": "assistant",
+     "content": "It checks the credentials and returns an access token."
+    }
+   ]
+  },
+  {
+   "id": "bull-f",
+   "repo": "bull",
+   "category": "backend",
+   "style": "followup",
+   "q": "What if it misses the event?",
+   "expected_paths": [
+    "lib/job.js"
+   ],
+   "essential": [
+    {
+     "path": "lib/job.js",
+     "start": 535,
+     "end": 557
+    }
+   ],
+   "fact": "A watchdog interval polls isFinished and settles the promise.",
+   "tokens": [
+    "scripts.isFinished(this)",
+    "FINISHED_WATCHDOG"
+   ],
+   "history": [
+    {
+     "role": "user",
+     "content": "How does Job.prototype.finished wait for a result?"
+    },
+    {
+     "role": "assistant",
+     "content": "It listens to the global completed and failed events."
+    }
+   ]
+  },
+  {
+   "id": "body-parser-f",
+   "repo": "body-parser",
+   "category": "backend",
+   "style": "followup",
+   "q": "What does it return for an empty body?",
+   "expected_paths": [
+    "lib/types/json.js"
+   ],
+   "essential": [
+    {
+     "path": "lib/types/json.js",
+     "start": 76,
+     "end": 81
+    }
+   ],
+   "fact": "An empty object.",
+   "tokens": [
+    "body.length === 0",
+    "return {}"
+   ],
+   "history": [
+    {
+     "role": "user",
+     "content": "What does createJsonParser do?"
+    },
+    {
+     "role": "assistant",
+     "content": "It returns a function that parses the JSON body."
+    }
+   ]
+  },
+  {
+   "id": "kutt-f",
+   "repo": "kutt",
+   "category": "backend",
+   "style": "followup",
+   "q": "Does it tell me if the email is not registered?",
+   "expected_paths": [
+    "server/handlers/auth.handler.js"
+   ],
+   "essential": [
+    {
+     "path": "server/handlers/auth.handler.js",
+     "start": 234,
+     "end": 259
+    }
+   ],
+   "fact": "No, the same message is shown whether or not the email exists.",
+   "tokens": [
+    "If the email address exists",
+    "if (user)"
+   ],
+   "history": [
+    {
+     "role": "user",
+     "content": "What does resetPassword do?"
+    },
+    {
+     "role": "assistant",
+     "content": "It creates a reset token and mails it."
+    }
+   ]
+  },
+  {
+   "id": "jira_clone-f",
+   "repo": "jira_clone",
+   "category": "react",
+   "style": "followup",
+   "q": "What does it send for errors that are not a CustomError?",
+   "expected_paths": [
+    "api/src/middleware/errors.ts"
+   ],
+   "essential": [
+    {
+     "path": "api/src/middleware/errors.ts",
+     "start": 6,
+     "end": 21
+    }
+   ],
+   "fact": "A generic message with code INTERNAL_ERROR and status 500.",
+   "tokens": [
+    "INTERNAL_ERROR",
+    "status: 500"
+   ],
+   "history": [
+    {
+     "role": "user",
+     "content": "What does handleError in the API do?"
+    },
+    {
+     "role": "assistant",
+     "content": "It sends an error response to the client."
+    }
+   ]
+  },
+  {
+   "id": "takenote-f",
+   "repo": "takenote",
+   "category": "react",
+   "style": "followup",
+   "q": "What does it do when multiSelect is false?",
+   "expected_paths": [
+    "src/client/slices/note.ts"
+   ],
+   "essential": [
+    {
+     "path": "src/client/slices/note.ts",
+     "start": 272,
+     "end": 283
+    }
+   ],
+   "fact": "The selection becomes only the given note.",
+   "tokens": [
+    "multiSelect",
+    ": [noteId]"
+   ],
+   "history": [
+    {
+     "role": "user",
+     "content": "What does the updateSelectedNotes reducer do?"
+    },
+    {
+     "role": "assistant",
+     "content": "It updates which notes are selected."
+    }
+   ]
+  },
+  {
+   "id": "ecommerce-react-f",
+   "repo": "ecommerce-react",
+   "category": "react",
+   "style": "followup",
+   "q": "What happens to the old picture if I choose a new one there?",
+   "expected_paths": [
+    "src/redux/sagas/productSaga.js"
+   ],
+   "essential": [
+    {
+     "path": "src/redux/sagas/productSaga.js",
+     "start": 111,
+     "end": 120
+    }
+   ],
+   "fact": "The old image is deleted and the new one is stored.",
+   "tokens": [
+    "firebase.deleteImage",
+    "firebase.storeImage"
+   ],
+   "history": [
+    {
+     "role": "user",
+     "content": "How does productSaga handle EDIT_PRODUCT?"
+    },
+    {
+     "role": "assistant",
+     "content": "It saves the updated product fields."
+    }
+   ]
+  },
+  {
+   "id": "react-shopping-cart-f",
+   "repo": "react-shopping-cart",
+   "category": "react",
+   "style": "followup",
+   "q": "When is that minus button disabled?",
+   "expected_paths": [
+    "src/components/Cart/CartProducts/CartProduct/CartProduct.tsx"
+   ],
+   "essential": [
+    {
+     "path": "src/components/Cart/CartProducts/CartProduct/CartProduct.tsx",
+     "start": 49,
+     "end": 54
+    }
+   ],
+   "fact": "When the quantity is 1.",
+   "tokens": [
+    "quantity === 1"
+   ],
+   "history": [
+    {
+     "role": "user",
+     "content": "What do the quantity buttons in CartProduct do?"
+    },
+    {
+     "role": "assistant",
+     "content": "They increase or decrease the quantity."
+    }
+   ]
+  },
+  {
+   "id": "lint-staged-f",
+   "repo": "lint-staged",
+   "category": "cli",
+   "style": "followup",
+   "q": "What does it do if that would leave an empty commit?",
+   "expected_paths": [
+    "lib/gitWorkflow.js"
+   ],
+   "essential": [
+    {
+     "path": "lib/gitWorkflow.js",
+     "start": 444,
+     "end": 456
+    }
+   ],
+   "fact": "It adds ApplyEmptyCommitError and stops unless allowEmpty is set.",
+   "tokens": [
+    "ApplyEmptyCommitError",
+    "this.allowEmpty"
+   ],
+   "history": [
+    {
+     "role": "user",
+     "content": "What does updateIndex do after the tasks have run?"
+    },
+    {
+     "role": "assistant",
+     "content": "It stages the changes made by the tasks."
+    }
+   ]
+  },
+  {
+   "id": "concurrently-f",
+   "repo": "concurrently",
+   "category": "cli",
+   "style": "followup",
+   "q": "What if they ignore that signal?",
+   "expected_paths": [
+    "lib/flow-control/kill-others.ts"
+   ],
+   "essential": [
+    {
+     "path": "lib/flow-control/kill-others.ts",
+     "start": 76,
+     "end": 91
+    }
+   ],
+   "fact": "After timeoutMs a SIGKILL is sent to those still running.",
+   "tokens": [
+    "command.kill('SIGKILL')",
+    "this.timeoutMs"
+   ],
+   "history": [
+    {
+     "role": "user",
+     "content": "How does KillOthers stop the remaining commands?"
+    },
+    {
+     "role": "assistant",
+     "content": "It sends them the configured kill signal."
+    }
+   ]
+  },
+  {
+   "id": "np-f",
+   "repo": "np",
+   "category": "cli",
+   "style": "followup",
+   "q": "What does it do when there is no earlier tag?",
+   "expected_paths": [
+    "source/git-util.js"
+   ],
+   "essential": [
+    {
+     "path": "source/git-util.js",
+     "start": 23,
+     "end": 42
+    }
+   ],
+   "fact": "It falls back to walking all files and respecting .gitignore.",
+   "tokens": [
+    "ignoreWalker",
+    "'.gitignore'"
+   ],
+   "history": [
+    {
+     "role": "user",
+     "content": "What does newFilesSinceLastRelease return?"
+    },
+    {
+     "role": "assistant",
+     "content": "It returns the files added since the latest tag."
+    }
+   ]
+  },
+  {
+   "id": "http-server-f",
+   "repo": "http-server",
+   "category": "cli",
+   "style": "followup",
+   "q": "What does it do if there is no .br file?",
+   "expected_paths": [
+    "lib/core/index.js"
+   ],
+   "essential": [
+    {
+     "path": "lib/core/index.js",
+     "start": 470,
+     "end": 485
+    }
+   ],
+   "fact": "It tries gzip if allowed, otherwise the plain file.",
+   "tokens": [
+    "shouldTryGzip",
+    "tryServeWithGzip()"
+   ],
+   "history": [
+    {
+     "role": "user",
+     "content": "How does tryServeWithBrotli choose the file to send?"
+    },
+    {
+     "role": "assistant",
+     "content": "It looks for a .br version of the file."
+    }
+   ]
+  }
+ ],
+ "cross": [
+  {
+   "repo": "path-to-regexp",
+   "case": "lint-staged-1"
+  },
+  {
+   "repo": "path-to-regexp",
+   "case": "takenote-6"
+  },
+  {
+   "repo": "path-to-regexp",
+   "case": "kutt-3"
+  },
+  {
+   "repo": "path-to-regexp",
+   "case": "jira_clone-5"
+  },
+  {
+   "repo": "path-to-regexp",
+   "case": "kutt-2"
+  },
+  {
+   "repo": "path-to-regexp",
+   "case": "express-rest-boilerplate-5"
+  },
+  {
+   "repo": "path-to-regexp",
+   "case": "lint-staged-4"
+  },
+  {
+   "repo": "path-to-regexp",
+   "case": "http-server-1"
+  },
+  {
+   "repo": "path-to-regexp",
+   "case": "body-parser-6"
+  },
+  {
+   "repo": "path-to-regexp",
+   "case": "simple-peer-3"
+  },
+  {
+   "repo": "path-to-regexp",
+   "case": "node-fs-extra-4"
+  },
+  {
+   "repo": "path-to-regexp",
+   "case": "body-parser-2"
+  },
+  {
+   "repo": "node-fs-extra",
+   "case": "takenote-2"
+  },
+  {
+   "repo": "node-fs-extra",
+   "case": "takenote-6"
+  },
+  {
+   "repo": "node-fs-extra",
+   "case": "body-parser-3"
+  },
+  {
+   "repo": "node-fs-extra",
+   "case": "react-shopping-cart-5"
+  },
+  {
+   "repo": "node-fs-extra",
+   "case": "kutt-5"
+  },
+  {
+   "repo": "node-fs-extra",
+   "case": "np-4"
+  },
+  {
+   "repo": "node-fs-extra",
+   "case": "http-server-4"
+  },
+  {
+   "repo": "node-fs-extra",
+   "case": "takenote-4"
+  },
+  {
+   "repo": "node-fs-extra",
+   "case": "simple-peer-6"
+  },
+  {
+   "repo": "node-fs-extra",
+   "case": "lint-staged-5"
+  },
+  {
+   "repo": "node-fs-extra",
+   "case": "minimatch-2"
+  },
+  {
+   "repo": "node-fs-extra",
+   "case": "bull-2"
+  },
+  {
+   "repo": "minimatch",
+   "case": "express-rest-boilerplate-2"
+  },
+  {
+   "repo": "minimatch",
+   "case": "lint-staged-3"
+  },
+  {
+   "repo": "minimatch",
+   "case": "lint-staged-6"
+  },
+  {
+   "repo": "minimatch",
+   "case": "http-server-4"
+  },
+  {
+   "repo": "minimatch",
+   "case": "bull-3"
+  },
+  {
+   "repo": "minimatch",
+   "case": "jira_clone-1"
+  },
+  {
+   "repo": "minimatch",
+   "case": "lint-staged-4"
+  },
+  {
+   "repo": "minimatch",
+   "case": "simple-peer-4"
+  },
+  {
+   "repo": "minimatch",
+   "case": "np-4"
+  },
+  {
+   "repo": "minimatch",
+   "case": "node-fs-extra-3"
+  },
+  {
+   "repo": "minimatch",
+   "case": "kutt-4"
+  },
+  {
+   "repo": "minimatch",
+   "case": "takenote-5"
+  },
+  {
+   "repo": "simple-peer",
+   "case": "node-fs-extra-5"
+  },
+  {
+   "repo": "simple-peer",
+   "case": "react-shopping-cart-5"
+  },
+  {
+   "repo": "simple-peer",
+   "case": "react-shopping-cart-1"
+  },
+  {
+   "repo": "simple-peer",
+   "case": "np-4"
+  },
+  {
+   "repo": "simple-peer",
+   "case": "concurrently-5"
+  },
+  {
+   "repo": "simple-peer",
+   "case": "express-rest-boilerplate-1"
+  },
+  {
+   "repo": "simple-peer",
+   "case": "http-server-4"
+  },
+  {
+   "repo": "simple-peer",
+   "case": "takenote-5"
+  },
+  {
+   "repo": "simple-peer",
+   "case": "jira_clone-2"
+  },
+  {
+   "repo": "simple-peer",
+   "case": "path-to-regexp-3"
+  },
+  {
+   "repo": "simple-peer",
+   "case": "ecommerce-react-2"
+  },
+  {
+   "repo": "simple-peer",
+   "case": "jira_clone-6"
+  },
+  {
+   "repo": "express-rest-boilerplate",
+   "case": "http-server-2"
+  },
+  {
+   "repo": "express-rest-boilerplate",
+   "case": "node-fs-extra-1"
+  },
+  {
+   "repo": "express-rest-boilerplate",
+   "case": "ecommerce-react-4"
+  },
+  {
+   "repo": "express-rest-boilerplate",
+   "case": "http-server-5"
+  },
+  {
+   "repo": "express-rest-boilerplate",
+   "case": "concurrently-2"
+  },
+  {
+   "repo": "express-rest-boilerplate",
+   "case": "ecommerce-react-6"
+  },
+  {
+   "repo": "express-rest-boilerplate",
+   "case": "path-to-regexp-1"
+  },
+  {
+   "repo": "express-rest-boilerplate",
+   "case": "react-shopping-cart-4"
+  },
+  {
+   "repo": "express-rest-boilerplate",
+   "case": "body-parser-1"
+  },
+  {
+   "repo": "express-rest-boilerplate",
+   "case": "minimatch-3"
+  },
+  {
+   "repo": "express-rest-boilerplate",
+   "case": "bull-4"
+  },
+  {
+   "repo": "express-rest-boilerplate",
+   "case": "body-parser-2"
+  },
+  {
+   "repo": "bull",
+   "case": "lint-staged-2"
+  },
+  {
+   "repo": "bull",
+   "case": "jira_clone-5"
+  },
+  {
+   "repo": "bull",
+   "case": "node-fs-extra-2"
+  },
+  {
+   "repo": "bull",
+   "case": "body-parser-5"
+  },
+  {
+   "repo": "bull",
+   "case": "node-fs-extra-3"
+  },
+  {
+   "repo": "bull",
+   "case": "body-parser-6"
+  },
+  {
+   "repo": "bull",
+   "case": "express-rest-boilerplate-1"
+  },
+  {
+   "repo": "bull",
+   "case": "concurrently-6"
+  },
+  {
+   "repo": "bull",
+   "case": "lint-staged-6"
+  },
+  {
+   "repo": "bull",
+   "case": "lint-staged-3"
+  },
+  {
+   "repo": "bull",
+   "case": "lint-staged-5"
+  },
+  {
+   "repo": "bull",
+   "case": "minimatch-5"
+  },
+  {
+   "repo": "body-parser",
+   "case": "bull-3"
+  },
+  {
+   "repo": "body-parser",
+   "case": "http-server-1"
+  },
+  {
+   "repo": "body-parser",
+   "case": "kutt-4"
+  },
+  {
+   "repo": "body-parser",
+   "case": "jira_clone-3"
+  },
+  {
+   "repo": "body-parser",
+   "case": "kutt-5"
+  },
+  {
+   "repo": "body-parser",
+   "case": "simple-peer-4"
+  },
+  {
+   "repo": "body-parser",
+   "case": "jira_clone-1"
+  },
+  {
+   "repo": "body-parser",
+   "case": "minimatch-1"
+  },
+  {
+   "repo": "body-parser",
+   "case": "concurrently-2"
+  },
+  {
+   "repo": "body-parser",
+   "case": "concurrently-3"
+  },
+  {
+   "repo": "body-parser",
+   "case": "bull-5"
+  },
+  {
+   "repo": "body-parser",
+   "case": "path-to-regexp-2"
+  },
+  {
+   "repo": "kutt",
+   "case": "node-fs-extra-1"
+  },
+  {
+   "repo": "kutt",
+   "case": "ecommerce-react-3"
+  },
+  {
+   "repo": "kutt",
+   "case": "path-to-regexp-3"
+  },
+  {
+   "repo": "kutt",
+   "case": "lint-staged-6"
+  },
+  {
+   "repo": "kutt",
+   "case": "body-parser-5"
+  },
+  {
+   "repo": "kutt",
+   "case": "concurrently-1"
+  },
+  {
+   "repo": "kutt",
+   "case": "http-server-6"
+  },
+  {
+   "repo": "kutt",
+   "case": "bull-2"
+  },
+  {
+   "repo": "kutt",
+   "case": "takenote-4"
+  },
+  {
+   "repo": "kutt",
+   "case": "body-parser-4"
+  },
+  {
+   "repo": "kutt",
+   "case": "node-fs-extra-4"
+  },
+  {
+   "repo": "kutt",
+   "case": "concurrently-3"
+  },
+  {
+   "repo": "jira_clone",
+   "case": "path-to-regexp-3"
+  },
+  {
+   "repo": "jira_clone",
+   "case": "http-server-1"
+  },
+  {
+   "repo": "jira_clone",
+   "case": "np-2"
+  },
+  {
+   "repo": "jira_clone",
+   "case": "minimatch-6"
+  },
+  {
+   "repo": "jira_clone",
+   "case": "react-shopping-cart-4"
+  },
+  {
+   "repo": "jira_clone",
+   "case": "concurrently-3"
+  },
+  {
+   "repo": "jira_clone",
+   "case": "react-shopping-cart-3"
+  },
+  {
+   "repo": "jira_clone",
+   "case": "simple-peer-6"
+  },
+  {
+   "repo": "jira_clone",
+   "case": "bull-2"
+  },
+  {
+   "repo": "jira_clone",
+   "case": "body-parser-3"
+  },
+  {
+   "repo": "jira_clone",
+   "case": "simple-peer-2"
+  },
+  {
+   "repo": "jira_clone",
+   "case": "minimatch-3"
+  },
+  {
+   "repo": "takenote",
+   "case": "express-rest-boilerplate-4"
+  },
+  {
+   "repo": "takenote",
+   "case": "node-fs-extra-1"
+  },
+  {
+   "repo": "takenote",
+   "case": "lint-staged-3"
+  },
+  {
+   "repo": "takenote",
+   "case": "body-parser-4"
+  },
+  {
+   "repo": "takenote",
+   "case": "body-parser-5"
+  },
+  {
+   "repo": "takenote",
+   "case": "simple-peer-3"
+  },
+  {
+   "repo": "takenote",
+   "case": "jira_clone-6"
+  },
+  {
+   "repo": "takenote",
+   "case": "node-fs-extra-6"
+  },
+  {
+   "repo": "takenote",
+   "case": "http-server-5"
+  },
+  {
+   "repo": "takenote",
+   "case": "bull-3"
+  },
+  {
+   "repo": "takenote",
+   "case": "http-server-1"
+  },
+  {
+   "repo": "takenote",
+   "case": "jira_clone-4"
+  },
+  {
+   "repo": "ecommerce-react",
+   "case": "lint-staged-2"
+  },
+  {
+   "repo": "ecommerce-react",
+   "case": "node-fs-extra-4"
+  },
+  {
+   "repo": "ecommerce-react",
+   "case": "concurrently-4"
+  },
+  {
+   "repo": "ecommerce-react",
+   "case": "node-fs-extra-5"
+  },
+  {
+   "repo": "ecommerce-react",
+   "case": "http-server-4"
+  },
+  {
+   "repo": "ecommerce-react",
+   "case": "bull-1"
+  },
+  {
+   "repo": "ecommerce-react",
+   "case": "express-rest-boilerplate-5"
+  },
+  {
+   "repo": "ecommerce-react",
+   "case": "concurrently-3"
+  },
+  {
+   "repo": "ecommerce-react",
+   "case": "bull-4"
+  },
+  {
+   "repo": "ecommerce-react",
+   "case": "np-2"
+  },
+  {
+   "repo": "ecommerce-react",
+   "case": "simple-peer-3"
+  },
+  {
+   "repo": "ecommerce-react",
+   "case": "body-parser-2"
+  },
+  {
+   "repo": "react-shopping-cart",
+   "case": "node-fs-extra-1"
+  },
+  {
+   "repo": "react-shopping-cart",
+   "case": "lint-staged-3"
+  },
+  {
+   "repo": "react-shopping-cart",
+   "case": "np-4"
+  },
+  {
+   "repo": "react-shopping-cart",
+   "case": "jira_clone-3"
+  },
+  {
+   "repo": "react-shopping-cart",
+   "case": "http-server-5"
+  },
+  {
+   "repo": "react-shopping-cart",
+   "case": "express-rest-boilerplate-5"
+  },
+  {
+   "repo": "react-shopping-cart",
+   "case": "concurrently-5"
+  },
+  {
+   "repo": "react-shopping-cart",
+   "case": "jira_clone-5"
+  },
+  {
+   "repo": "react-shopping-cart",
+   "case": "concurrently-1"
+  },
+  {
+   "repo": "react-shopping-cart",
+   "case": "takenote-3"
+  },
+  {
+   "repo": "react-shopping-cart",
+   "case": "node-fs-extra-4"
+  },
+  {
+   "repo": "react-shopping-cart",
+   "case": "takenote-5"
+  },
+  {
+   "repo": "lint-staged",
+   "case": "express-rest-boilerplate-4"
+  },
+  {
+   "repo": "lint-staged",
+   "case": "express-rest-boilerplate-6"
+  },
+  {
+   "repo": "lint-staged",
+   "case": "ecommerce-react-2"
+  },
+  {
+   "repo": "lint-staged",
+   "case": "body-parser-5"
+  },
+  {
+   "repo": "lint-staged",
+   "case": "express-rest-boilerplate-1"
+  },
+  {
+   "repo": "lint-staged",
+   "case": "kutt-5"
+  },
+  {
+   "repo": "lint-staged",
+   "case": "np-5"
+  },
+  {
+   "repo": "lint-staged",
+   "case": "path-to-regexp-4"
+  },
+  {
+   "repo": "lint-staged",
+   "case": "np-2"
+  },
+  {
+   "repo": "lint-staged",
+   "case": "np-1"
+  },
+  {
+   "repo": "lint-staged",
+   "case": "react-shopping-cart-1"
+  },
+  {
+   "repo": "lint-staged",
+   "case": "takenote-1"
+  },
+  {
+   "repo": "concurrently",
+   "case": "node-fs-extra-1"
+  },
+  {
+   "repo": "concurrently",
+   "case": "kutt-1"
+  },
+  {
+   "repo": "concurrently",
+   "case": "np-3"
+  },
+  {
+   "repo": "concurrently",
+   "case": "simple-peer-4"
+  },
+  {
+   "repo": "concurrently",
+   "case": "react-shopping-cart-6"
+  },
+  {
+   "repo": "concurrently",
+   "case": "express-rest-boilerplate-6"
+  },
+  {
+   "repo": "concurrently",
+   "case": "body-parser-5"
+  },
+  {
+   "repo": "concurrently",
+   "case": "kutt-6"
+  },
+  {
+   "repo": "concurrently",
+   "case": "simple-peer-5"
+  },
+  {
+   "repo": "concurrently",
+   "case": "express-rest-boilerplate-4"
+  },
+  {
+   "repo": "concurrently",
+   "case": "body-parser-3"
+  },
+  {
+   "repo": "concurrently",
+   "case": "takenote-2"
+  },
+  {
+   "repo": "np",
+   "case": "kutt-4"
+  },
+  {
+   "repo": "np",
+   "case": "takenote-4"
+  },
+  {
+   "repo": "np",
+   "case": "lint-staged-4"
+  },
+  {
+   "repo": "np",
+   "case": "node-fs-extra-6"
+  },
+  {
+   "repo": "np",
+   "case": "react-shopping-cart-1"
+  },
+  {
+   "repo": "np",
+   "case": "minimatch-2"
+  },
+  {
+   "repo": "np",
+   "case": "path-to-regexp-2"
+  },
+  {
+   "repo": "np",
+   "case": "express-rest-boilerplate-1"
+  },
+  {
+   "repo": "np",
+   "case": "lint-staged-2"
+  },
+  {
+   "repo": "np",
+   "case": "react-shopping-cart-5"
+  },
+  {
+   "repo": "np",
+   "case": "simple-peer-5"
+  },
+  {
+   "repo": "np",
+   "case": "takenote-6"
+  },
+  {
+   "repo": "http-server",
+   "case": "takenote-4"
+  },
+  {
+   "repo": "http-server",
+   "case": "ecommerce-react-5"
+  },
+  {
+   "repo": "http-server",
+   "case": "minimatch-6"
+  },
+  {
+   "repo": "http-server",
+   "case": "react-shopping-cart-3"
+  },
+  {
+   "repo": "http-server",
+   "case": "react-shopping-cart-5"
+  },
+  {
+   "repo": "http-server",
+   "case": "ecommerce-react-1"
+  },
+  {
+   "repo": "http-server",
+   "case": "path-to-regexp-2"
+  },
+  {
+   "repo": "http-server",
+   "case": "body-parser-2"
+  },
+  {
+   "repo": "http-server",
+   "case": "bull-4"
+  },
+  {
+   "repo": "http-server",
+   "case": "simple-peer-6"
+  },
+  {
+   "repo": "http-server",
+   "case": "takenote-6"
+  },
+  {
+   "repo": "http-server",
+   "case": "kutt-2"
+  }
+ ]
+}

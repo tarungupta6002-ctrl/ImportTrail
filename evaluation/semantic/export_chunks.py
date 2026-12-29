@@ -41,7 +41,8 @@ def export(suite_path: Path, repos: Path, databases: Path, work: Path) -> None:
             chunks += page["chunks"]
             offset = page["next_offset"]
         # Cross-repository negatives need every question, so embed them all once per suite.
-        questions = [case["q"] for case in [*suite["cases"], *suite.get("unsupported", ())]
+        questions = [case["q"] for case in [*suite["cases"], *suite.get("unsupported", ()),
+                                            *suite.get("followups", ())]
                      if case["repo"] == name]
         (work / "chunks" / f"{suite_path.stem}__{name}.json").write_text(
             json.dumps({"chunks": chunks, "questions": questions}), encoding="utf-8")

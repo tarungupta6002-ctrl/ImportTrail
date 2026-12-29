@@ -161,3 +161,14 @@ def test_structural_routing() -> None:
     for question in ("How is a password hashed?", "Where is the retry delay computed?",
                      "How are errors reported?"):
         assert not P.is_structural(question), question
+
+
+def test_payload_lines_are_checked_against_source(tmp_path: Path) -> None:
+    """Claimed line numbers count only when their text is really in the payload."""
+    from run import verified_lines
+
+    (tmp_path / "a.ts").write_text("export function f() {\n  one()\n  two()\n  three()\n};\n", encoding="utf-8")
+    item = {"path": "a.ts", "excerpt_ranges": [[1, 2], [4, 5]],
+            "code": "function f() {\n  one()\n... (L3-L3 omitted) ...\n  three()\n}"}
+    assert verified_lines(tmp_path, item) == ({1, 2, 4, 5}, 0)
+    assert verified_lines(tmp_path, {**item, "code": item["code"].replace("one", "other")}) == ({1, 4, 5}, 1)

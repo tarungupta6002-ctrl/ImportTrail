@@ -13,6 +13,7 @@ import json
 import math
 from pathlib import Path
 import random
+import re
 import sys
 import time
 from typing import Any
@@ -26,6 +27,9 @@ import prototype as proto  # noqa: E402
 from run_eval import LIMITS, RecordingLLM, _matches  # noqa: E402
 
 from importtrail.rag.qa import (  # noqa: E402
+    ConsentMismatchError,
+    ConversationTurn,
+    _clean_for_llm,
     ask_codebase,
     compute_snapshot_id,
     preview_codebase_evidence,
@@ -40,11 +44,59 @@ HINTS = 20
 CROSS_PER_REPO = 12
 
 
+class PayloadRecorder(RecordingLLM):
+    """Also keep the question and history exactly as a provider would receive them."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.question, self.turns = "", 0
+
+    def generate(self, messages: list[Any]) -> str:
+        self.question = json.loads(messages[-1].content)["question"]
+        self.turns = len(messages) - 2
+        return super().generate(messages)
+
+
+def consent_is_bound(index: Any, question: str, shown: Any, options: dict[str, Any]) -> bool:
+    """A changed evidence, consent or question must be refused before the provider is called."""
+    good = {"expected_snapshot_id": shown.snapshot_id, "expected_evidence_digest": shown.evidence_digest,
+            "expected_consent_digest": shown.consent_digest}
+    changes = [(question, {**good, "expected_evidence_digest": "0" * 64}),
+               (question, {**good, "expected_consent_digest": "0" * 64}), (question + " ?", good)]
+    for text, digests in changes:
+        llm = PayloadRecorder()
+        try:
+            report = ask_codebase(index, text, None, llm, retrieval="lexical_graph", **digests, **options)
+        except ConsentMismatchError:
+            continue
+        if llm.evidence or report.status != "insufficient_evidence":
+            return False
+    return True
+
+
+def verified_lines(root: Path, item: dict[str, Any]) -> tuple[set[int], int]:
+    """Compare each claimed line with the source file; return proven lines and mismatches."""
+    source = (root / item["path"]).read_text(encoding="utf-8", errors="replace").split("\n")
+    code = [line for line in item["code"].split("\n") if not re.fullmatch(r"\.\.\. \(L\d+-L\d+ omitted\) \.\.\.", line)]
+    claimed = [line for start, end in item["excerpt_ranges"] for line in range(start, end + 1)]
+    proven = set()
+    for i, (line, sent) in enumerate(zip(claimed, code)):
+        text = _clean_for_llm(source[line - 1], multiline=True).strip() if line <= len(source) else None
+        # Syntax chunks start after "export"/"const" and end before ";": accept that only at their edges.
+        trimmed = i in (0, len(code) - 1) and text and sent.strip() in text and 2 * len(sent.strip()) >= len(text)
+        if text == sent.strip() or trimmed:
+            proven.add(line)
+    return proven, max(len(claimed), len(code)) - len(proven)
+
+
 def payload(index: Any, question: str, scores: list[tuple[str, float]], variant: str,
-            scope: str) -> dict[str, Any]:
+            scope: str, history: tuple[ConversationTurn, ...] = ()) -> dict[str, Any]:
     """Return the evidence a provider would receive and how it was graded."""
     options: dict[str, Any] = {**LIMITS, "repo_scope": scope}
-    llm = RecordingLLM()
+    if history:
+        options["history"] = history
+    llm = PayloadRecorder()
+    consent = True
     started = time.perf_counter()
     if variant.startswith("production"):
         hints = tuple(cid for cid, _ in scores[:HINTS]) if variant.endswith("hints") else ()
@@ -57,6 +109,7 @@ def payload(index: Any, question: str, scores: list[tuple[str, float]], variant:
                          expected_snapshot_id=shown.snapshot_id,
                          expected_evidence_digest=shown.evidence_digest,
                          expected_consent_digest=shown.consent_digest, **options)
+            consent = consent_is_bound(index, question, shown, {**options, "hint_chunk_ids": hints})
     elif variant == "integrated":
         semantic = SemanticCandidates(compute_snapshot_id(index), tuple(scores))
         started = time.perf_counter()
@@ -71,6 +124,8 @@ def payload(index: Any, question: str, scores: list[tuple[str, float]], variant:
                      **digests, **options)
         if (llm.evidence != []) != (level == "strong"):
             raise AssertionError(f"Only strong evidence may reach a provider: {question}")
+        if level == "strong":
+            consent = consent_is_bound(index, question, shown, {**options, "semantic": semantic})
         if level == "weak":  # previewed to the user, never sent
             llm.evidence = json.loads(json.dumps(list(shown.evidence)))
     else:
@@ -90,12 +145,14 @@ def payload(index: Any, question: str, scores: list[tuple[str, float]], variant:
             proto.ask(index, question, llm, scores, candidate_snapshot=snapshot, expected=graded,
                       policy=policy, **options)
     sent = llm.evidence
-    return {"level": level, "sent": sent, "latency_ms": elapsed * 1000,
+    if llm.question and (llm.question != _clean_for_llm(question) or llm.turns != len(history)):
+        consent = False
+    return {"consent": consent, "level": level, "sent": sent, "latency_ms": elapsed * 1000,
             "tokens": shown.input_tokens_estimate,
             "parity": sent == json.loads(json.dumps(list(shown.evidence)))}
 
 
-def score(case: dict[str, Any], result: dict[str, Any]) -> dict[str, Any]:
+def score(case: dict[str, Any], result: dict[str, Any], root: Path | None = None) -> dict[str, Any]:
     """Measure expected files and essential source lines in the sent evidence."""
     sent, expected = result["sent"], case["expected_paths"]
     substring = case.get("match") == "substring"
@@ -107,17 +164,25 @@ def score(case: dict[str, Any], result: dict[str, Any]) -> dict[str, Any]:
                      for path in expected) / len(expected),
         "precision": sum(hits) / len(hits) if hits else None,
         "latency_ms": round(result["latency_ms"], 1), "tokens": result["tokens"],
-        "parity": result["parity"],
+        "parity": result["parity"], "consent": result["consent"],
         "evidence": [f"{item['path']}::{item['symbol_name']}" for item in sent],
     }
     if case.get("essential"):
-        lines = {(item["path"], line) for item in sent
-                 for start, end in item["excerpt_ranges"] for line in range(start, end + 1)}
+        if root is None:
+            lines = {(item["path"], line) for item in sent
+                     for start, end in item["excerpt_ranges"] for line in range(start, end + 1)}
+        else:  # count only lines whose text really is in the serialized payload
+            checked = [(item["path"], *verified_lines(root, item)) for item in sent]
+            lines = {(path, line) for path, proven, _ in checked for line in proven}
+            row["mismatched_lines"] = sum(wrong for _, _, wrong in checked)
         needed = [(next((item["path"] for item in sent
                          if _matches(item["path"], [span["path"]], substring)), None), line)
                   for span in case["essential"] for line in range(span["start"], span["end"] + 1)]
         row["lines"] = sum(item in lines for item in needed) / len(needed)
         row["complete"] = row["lines"] >= 0.8
+    if case.get("tokens"):
+        code = "\n".join(item["code"] for item in sent if _matches(item["path"], expected, substring))
+        row["facts"] = sum(token in code for token in case["tokens"]) / len(case["tokens"])
     return row
 
 
@@ -134,26 +199,36 @@ def run(suite_path: Path, repos: Path, databases: Path, work: Path, variant: str
         vectors[name] = rows[:len(chunk_ids[name])]
         queries.update(zip(exported["questions"], rows[len(chunk_ids[name]):]))
 
-    rows_out, unsupported, cross = [], [], []
+    rows_out, unsupported, cross, followups = [], [], [], []
+    by_id = {case["id"]: case for case in suite["cases"]}
     pick = random.Random(17)
     for name, spec in suite["repos"].items():
         others = [case for case in suite["cases"] if case["repo"] != name]
         with open_lexical_index(repos / spec["root"],
                                 database_path=databases / f"{suite_path.stem}__{name}.sqlite") as index:
-            def ask(question: str) -> dict[str, Any]:
+            def ask(question: str, history: tuple[ConversationTurn, ...] = ()) -> dict[str, Any]:
                 cosine = vectors[name] @ queries[question]
                 top = np.argsort(-cosine, kind="stable")[:proto.MAX_CANDIDATES]
                 scores = [(chunk_ids[name][i], float(cosine[i])) for i in top]
-                return payload(index, question, scores, variant, f"eval:{name}")
+                return payload(index, question, scores, variant, f"eval:{name}", history)
 
-            rows_out += [score(case, ask(case["q"])) for case in suite["cases"] if case["repo"] == name]
+            def refused(question: str) -> dict[str, Any]:
+                result = ask(question)
+                return {key: result[key] for key in ("level", "tokens", "parity", "consent")}
+
+            root = repos / spec["root"]
+            rows_out += [score(case, ask(case["q"]), root) for case in suite["cases"] if case["repo"] == name]
             unsupported += [{"repo": name, "kind": item.get("kind"), "q": item["q"],
-                             "level": ask(item["q"])["level"]}
+                             **refused(item["q"])}
                             for item in suite.get("unsupported", ()) if item["repo"] == name]
-            cross += [{"repo": name, "q": case["q"], "level": ask(case["q"])["level"]}
-                      for case in pick.sample(others, min(CROSS_PER_REPO, len(others)))]
+            pairs = ([by_id[pair["case"]] for pair in suite["cross"] if pair["repo"] == name]
+                     if "cross" in suite else pick.sample(others, min(CROSS_PER_REPO, len(others))))
+            cross += [{"repo": name, "case": case["id"], "q": case["q"], **refused(case["q"])}
+                      for case in pairs]
+            followups += [score(case, ask(case["q"], tuple(ConversationTurn(**turn) for turn in case["history"])),
+                                root) for case in suite.get("followups", ()) if case["repo"] == name]
     return {"suite": suite_path.stem, "variant": variant, "cases": rows_out,
-            "unsupported": unsupported, "cross_repository": cross}
+            "unsupported": unsupported, "cross_repository": cross, "followups": followups}
 
 
 def summarize(reports: list[dict[str, Any]]) -> dict[str, Any]:

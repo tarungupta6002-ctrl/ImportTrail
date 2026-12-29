@@ -1,0 +1,187 @@
+{
+ "seed": 4104,
+ "valid": [
+  "np-6",
+  "node-fs-extra-4",
+  "ecommerce-react-2",
+  "react-shopping-cart-6",
+  "concurrently-1",
+  "minimatch-5",
+  "concurrently-5",
+  "express-rest-boilerplate-3",
+  "np-4",
+  "np-5",
+  "lint-staged-2",
+  "path-to-regexp-5",
+  "np-2",
+  "react-shopping-cart-2",
+  "jira_clone-4",
+  "concurrently-2",
+  "body-parser-3",
+  "lint-staged-1",
+  "node-fs-extra-2",
+  "kutt-1",
+  "node-fs-extra-1",
+  "body-parser-4",
+  "minimatch-3",
+  "lint-staged-3",
+  "express-rest-boilerplate-2",
+  "takenote-5",
+  "body-parser-2",
+  "http-server-4",
+  "bull-5",
+  "path-to-regexp-3",
+  "takenote-3",
+  "node-fs-extra-5",
+  "http-server-2",
+  "react-shopping-cart-5",
+  "concurrently-3",
+  "lint-staged-4",
+  "takenote-1",
+  "http-server-1",
+  "ecommerce-react-5",
+  "concurrently-4",
+  "minimatch-1",
+  "ecommerce-react-3",
+  "jira_clone-1",
+  "react-shopping-cart-1",
+  "path-to-regexp-4",
+  "body-parser-1",
+  "minimatch-4",
+  "np-3"
+ ],
+ "unsupported": [
+  "takenote-u1",
+  "node-fs-extra-u2",
+  "http-server-u1",
+  "express-rest-boilerplate-u2",
+  "lint-staged-u2",
+  "jira_clone-u2",
+  "path-to-regexp-u2",
+  "simple-peer-u1",
+  "react-shopping-cart-u2",
+  "bull-u1",
+  "ecommerce-react-u2",
+  "concurrently-u2",
+  "lint-staged-u1",
+  "bull-u2",
+  "react-shopping-cart-u1",
+  "http-server-u2"
+ ],
+ "wrong_repo": [
+  {
+   "repo": "np",
+   "case": "lint-staged-2"
+  },
+  {
+   "repo": "kutt",
+   "case": "takenote-4"
+  },
+  {
+   "repo": "express-rest-boilerplate",
+   "case": "node-fs-extra-1"
+  },
+  {
+   "repo": "takenote",
+   "case": "body-parser-4"
+  },
+  {
+   "repo": "lint-staged",
+   "case": "ecommerce-react-2"
+  },
+  {
+   "repo": "bull",
+   "case": "node-fs-extra-3"
+  },
+  {
+   "repo": "concurrently",
+   "case": "node-fs-extra-1"
+  },
+  {
+   "repo": "react-shopping-cart",
+   "case": "node-fs-extra-1"
+  },
+  {
+   "repo": "jira_clone",
+   "case": "np-2"
+  },
+  {
+   "repo": "minimatch",
+   "case": "lint-staged-6"
+  },
+  {
+   "repo": "lint-staged",
+   "case": "takenote-1"
+  },
+  {
+   "repo": "path-to-regexp",
+   "case": "takenote-6"
+  },
+  {
+   "repo": "minimatch",
+   "case": "bull-3"
+  },
+  {
+   "repo": "react-shopping-cart",
+   "case": "takenote-5"
+  },
+  {
+   "repo": "np",
+   "case": "express-rest-boilerplate-1"
+  },
+  {
+   "repo": "minimatch",
+   "case": "takenote-5"
+  }
+ ],
+ "stability_order": [
+  "np-5",
+  "concurrently-2",
+  "react-shopping-cart-2",
+  "np-2",
+  "express-rest-boilerplate-3",
+  "body-parser-2",
+  "kutt-1",
+  "path-to-regexp-4",
+  "body-parser-1",
+  "react-shopping-cart-1",
+  "concurrently-4",
+  "node-fs-extra-5",
+  "minimatch-3",
+  "path-to-regexp-5",
+  "jira_clone-4",
+  "minimatch-4",
+  "lint-staged-4",
+  "react-shopping-cart-5",
+  "node-fs-extra-1",
+  "minimatch-1",
+  "jira_clone-1",
+  "lint-staged-3",
+  "bull-5",
+  "http-server-2",
+  "express-rest-boilerplate-2",
+  "react-shopping-cart-6",
+  "ecommerce-react-5",
+  "np-4",
+  "ecommerce-react-3",
+  "concurrently-5",
+  "takenote-1",
+  "takenote-5",
+  "node-fs-extra-2",
+  "np-6",
+  "node-fs-extra-4",
+  "concurrently-3",
+  "path-to-regexp-3",
+  "minimatch-5",
+  "body-parser-4",
+  "http-server-4",
+  "lint-staged-1",
+  "np-3",
+  "body-parser-3",
+  "http-server-1",
+  "lint-staged-2",
+  "concurrently-1",
+  "ecommerce-react-2",
+  "takenote-3"
+ ]
+}
