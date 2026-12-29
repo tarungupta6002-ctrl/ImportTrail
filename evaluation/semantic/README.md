@@ -31,6 +31,30 @@ Showing such cases as weak would recover 9 valid questions on the seven developm
 but it would also show unrelated code for 50 of 552 and 32 of 144 wrong-repository questions, and for 1 more
 unsupported question on `holdout3`. The gate was therefore left alone; the interface offers keyword search instead.
 
+## Default against Semantic on `holdout4`
+
+96 valid, 32 unsupported, 192 wrong-repository and 16 follow-up questions over 16 repositories not used before. Rules
+([holdout4_rules.md](holdout4_rules.md)), questions and evaluator were committed with hashes in `bfaee65` first; each mode
+ran once. Brackets are 95% Wilson intervals. Strong is sent, Weak is only previewed.
+
+| Outcome | Default | Semantic |
+|---|---|---|
+| Valid: strong / weak / none | 75 / 0 / 21 | 65 / 8 / 23 |
+| Strong, right file | 71.9% [62.2, 79.9] | 63.5% [53.6, 72.5] |
+| Strong, complete | 56.2% [46.3, 65.7] | 54.2% [44.2, 63.8] |
+| Unsupported accepted (strong) | 6 of 32, 18.8% [8.9, 35.3] | 2 of 32, 6.2% [1.7, 20.1] |
+| Wrong repository accepted (strong) | 40 of 192, 20.8% [15.7, 27.1] | 11 of 192, 5.7% [3.2, 10.0] |
+| Valid with nothing shown | 21.9% [14.8, 31.1] | 24.0% [16.5, 33.4] |
+| Follow-ups, strong and complete | 15 of 16 | 9 of 16 |
+
+- Both offline conditions for changing the default hold, but the two live conditions are untested. Semantic stays optional.
+- Beginner wording is the weak spot of both modes: 8 of 48 complete, against 46 and 44 of 48 for symbol questions.
+- Semantic is worse on follow-ups. The browser embeds the raw question ("What does it do then?") without the earlier turn,
+  which is a likely cause but was not tested.
+- Evidence and consent parity had no failures. `holdout4` is now spent.
+
+Full rows are in `results/holdout4.json`; the unrun live sample is in `results/holdout4_live_sample.md`.
+
 ## Result on the frozen holdout (`holdout3.json`)
 
 68 answerable questions, 24 unsupported questions and 144 questions asked of the wrong repository, over 12
