@@ -19,6 +19,7 @@ from importtrail.ml.metrics import analyze_repository_anomalies
 from importtrail.ml.models import Chunk, ModelIdentity
 from importtrail.ml.search import find_similar_code
 from importtrail.rag.indexing import IndexBudgetError, IndexReport, open_lexical_index, open_repository_index
+from importtrail.rag.qa import snapshot_identity
 from importtrail.rag.retrieval import _fresh_paths, retrieve
 from importtrail.rag.service import (index_codebase, index_codebase_lexical, index_status,
                                      lexical_index_status)
@@ -598,6 +599,7 @@ def lexical_dashboard_chunks(
         all_chunks = [chunk for chunk in index.list_chunks() if chunk.path in valid]
         if len(all_chunks) > max_chunks:
             raise MLLimitError(f"Keyword index exceeds {max_chunks} chunks")
+        index_snapshot_id = snapshot_identity(files, index.count_chunks())
         eligible = _select_eligible_chunks(all_chunks)
         total_available = len(eligible)
         total_dirs = len({c.path.split("/")[0] for c in eligible})
@@ -666,6 +668,7 @@ def lexical_dashboard_chunks(
         "offset": offset,
         "next_offset": next_offset_val if has_more else None,
         "snapshot_id": snapshot_id,
+        "index_snapshot_id": index_snapshot_id,
         "total_available": total_available,
         "selected_count": len(selected),
         "coverage_ratio": round(len(selected) / max(1, total_available), 4),

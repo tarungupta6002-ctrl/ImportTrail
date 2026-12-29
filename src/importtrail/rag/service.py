@@ -18,6 +18,7 @@ from importtrail.rag.llm import (GeminiProvider, LLMProvider, OllamaProvider,
 from importtrail.rag.qa import (AnswerReport, ConversationTurn, EvidencePreview,
                                  ask_codebase, preview_codebase_evidence)
 from importtrail.rag.retrieval import RetrievalReport, retrieve
+from importtrail.rag.semantic_fusion import SemanticCandidates
 from importtrail.rag.storage import SQLiteIndex, default_index_path
 
 ProviderName = Literal["ollama", "gemini", "openai", "groq", "openrouter"]
@@ -253,6 +254,7 @@ def preview_codebase_lexical(root: Path | str, question: str, *,
                              max_context_chars: int = 8_000,
                              max_input_tokens: int | None = None,
                              repo_scope: str | None = None,
+                             semantic: SemanticCandidates | None = None,
                              exclude: Iterable[str] = (),
                              database_path: Path | str | None = None) -> EvidencePreview:
     """Preview the exact redacted lexical/GraphRAG evidence without calling any LLM."""
@@ -277,6 +279,7 @@ def preview_codebase_lexical(root: Path | str, question: str, *,
             max_context_chars=max_context_chars,
             max_input_tokens=max_input_tokens,
             repo_scope=repo_scope,
+            semantic=semantic,
         )
 
 
@@ -295,6 +298,7 @@ def answer_codebase_lexical(root: Path | str, question: str, llm: LLMProvider, *
                             max_output_chars: int | None = 4_000,
                             before_generate: Callable[[], None] | None = None,
                             repo_scope: str | None = None,
+                            semantic: SemanticCandidates | None = None,
                             expected_snapshot_id: str | None = None,
                             expected_evidence_digest: str | None = None,
                             expected_consent_digest: str | None = None,
@@ -328,6 +332,7 @@ def answer_codebase_lexical(root: Path | str, question: str, llm: LLMProvider, *
             max_output_chars=max_output_chars,
             before_generate=before_generate,
             repo_scope=repo_scope,
+            semantic=semantic,
             expected_snapshot_id=expected_snapshot_id,
             expected_evidence_digest=expected_evidence_digest,
             expected_consent_digest=expected_consent_digest,

@@ -1,8 +1,10 @@
 """Validated request and response types for the local analysis API."""
 
-from typing import Literal
+from typing import Any, Literal
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
+
+from importtrail.rag.semantic_fusion import SemanticCandidates
 
 MAX_EXCLUDE_PATTERNS = 64
 MAX_EXCLUDE_PATTERN_LENGTH = 200
@@ -210,6 +212,31 @@ def _validate_hint_chunk_ids(ids: list[str]) -> list[str]:
     return cleaned
 
 
+def _reject_mixed_semantic_input(request: Any) -> Any:
+    if request.semantic is not None and request.hint_chunk_ids:
+        raise ValueError("Send either semantic candidates or hint_chunk_ids, not both")
+    return request
+
+
+class SemanticCandidateData(BaseModel):
+    """One untrusted browser similarity score; the server decides what it is worth."""
+
+    chunk_id: str = Field(min_length=1, max_length=256)
+    score: float = Field(strict=True)
+
+
+class SemanticEvidenceData(BaseModel):
+    """Explicit opt-in to graded semantic evidence, bound to one index snapshot."""
+
+    snapshot_id: str = Field(min_length=8, max_length=64)
+    candidates: list[SemanticCandidateData] = Field(default_factory=list, max_length=60)
+
+    def to_candidates(self) -> SemanticCandidates:
+        """Convert the request to the retrieval layer's input."""
+        return SemanticCandidates(
+            self.snapshot_id, tuple((item.chunk_id, item.score) for item in self.candidates))
+
+
 class LexicalChatPreviewRequest(LexicalRepositoryRequest):
     """Read-only preview of the exact evidence that would be sent to an LLM."""
 
@@ -220,9 +247,11 @@ class LexicalChatPreviewRequest(LexicalRepositoryRequest):
     graph: bool = True
     direction: Literal["dependencies", "dependents", "both"] | None = None
     hint_chunk_ids: list[str] = Field(default_factory=list, max_length=20)
+    semantic: SemanticEvidenceData | None = None
     history: list[ChatTurnData] = Field(default_factory=list, max_length=20)
 
     _check_hints = field_validator("hint_chunk_ids")(_validate_hint_chunk_ids)
+    _check_semantic = model_validator(mode="after")(_reject_mixed_semantic_input)
 
 
 class LexicalChatRequest(LexicalRepositoryRequest):
@@ -236,12 +265,14 @@ class LexicalChatRequest(LexicalRepositoryRequest):
     graph: bool = True
     direction: Literal["dependencies", "dependents", "both"] | None = None
     hint_chunk_ids: list[str] = Field(default_factory=list, max_length=20)
+    semantic: SemanticEvidenceData | None = None
     expected_snapshot_id: str | None = Field(default=None, min_length=8, max_length=64)
     expected_evidence_digest: str | None = Field(default=None, min_length=8, max_length=64)
     expected_consent_digest: str | None = Field(default=None, min_length=8, max_length=64)
     history: list[ChatTurnData] = Field(default_factory=list, max_length=20)
 
     _check_hints = field_validator("hint_chunk_ids")(_validate_hint_chunk_ids)
+    _check_semantic = model_validator(mode="after")(_reject_mixed_semantic_input)
 
 
 class RAGSearchRequest(RAGRepositoryRequest):

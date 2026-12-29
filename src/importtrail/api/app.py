@@ -13,6 +13,8 @@ import threading
 import time
 
 from fastapi import FastAPI, HTTPException, Request, Response
+from fastapi.exception_handlers import request_validation_exception_handler
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
 from fastapi.staticfiles import StaticFiles
@@ -59,6 +61,18 @@ _DEFAULT_HOSTED_MAX_BYTES = 32_000_000
 app = FastAPI(title="ImportTrail", version=_VERSION)
 _rate_limiter = SlidingWindowRateLimiter()
 _chat_guard = HostedChatGuard(persist=True)
+
+
+@app.exception_handler(RequestValidationError)
+async def _validation_error(request: Request, error: RequestValidationError) -> Response:
+    """Answer 422 even when the rejected input holds NaN or infinity, which JSON cannot echo."""
+    try:
+        return await request_validation_exception_handler(request, error)
+    except ValueError:
+        details = [{key: item[key] for key in ("type", "loc", "msg")} for item in error.errors()]
+        return await request_validation_exception_handler(request, RequestValidationError(details))
+
+
 app.add_middleware(SecurityHeadersMiddleware)
 app.add_middleware(RequestLimitMiddleware, limiter=_rate_limiter)
 _cors_origins = parse_cors_origins()
@@ -384,6 +398,7 @@ async def lexical_chat_preview(
                     limit=request.limit,
                     max_context_chars=limits.max_context_chars,
                     repo_scope=repo_scope,
+                    semantic=request.semantic.to_candidates() if request.semantic else None,
                 )
                 return preview.to_dict()
         return await run_in_threadpool(_run)
@@ -460,6 +475,7 @@ async def lexical_chat(request: LexicalChatRequest, http_request: Request) -> di
                         max_output_chars=limits.max_output_chars,
                         before_generate=_consume_quota,
                         repo_scope=repo_scope,
+                        semantic=request.semantic.to_candidates() if request.semantic else None,
                         expected_snapshot_id=request.expected_snapshot_id,
                         expected_evidence_digest=request.expected_evidence_digest,
                         expected_consent_digest=request.expected_consent_digest,
@@ -595,6 +611,7 @@ async def lexical_chat_stream(request: LexicalChatRequest, http_request: Request
                         max_output_chars=limits.max_output_chars,
                         before_generate=_consume_quota,
                         repo_scope=repo_scope,
+                        semantic=request.semantic.to_candidates() if request.semantic else None,
                         expected_snapshot_id=request.expected_snapshot_id,
                         expected_evidence_digest=request.expected_evidence_digest,
                         expected_consent_digest=request.expected_consent_digest,

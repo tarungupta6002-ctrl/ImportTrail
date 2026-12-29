@@ -18,6 +18,7 @@ from importtrail.rag.qa import (AnswerCitation, AnswerReport, ConsentMismatchErr
                                 ConversationTurn, EvidencePreview, ask_codebase,
                                 preview_codebase_evidence)
 from importtrail.rag.retrieval import RetrievalHit, RetrievalReport, retrieve
+from importtrail.rag.semantic_fusion import SemanticAssessment, SemanticCandidates
 from importtrail.rag.service import (answer_codebase_lexical, index_codebase_lexical,
                                      lexical_index_status, preview_codebase_lexical,
                                      search_codebase_lexical)
@@ -30,6 +31,7 @@ __all__ = ["AnswerCitation", "AnswerReport", "ConsentMismatchError", "Conversati
            "LLMMessage", "LLMProvider", "LLMProviderError", "OllamaProvider",
            "OpenAICompatibleProvider", "RetrievalExample", "RetrievalHit",
            "RetrievalMetrics", "RetrievalReport", "SQLiteIndex",
+           "SemanticAssessment", "SemanticCandidates",
            "answer_codebase_lexical", "ask_codebase", "default_index_path",
            "evaluate_graph_retrieval", "evaluate_hybrid", "index_codebase_lexical",
            "index_repository", "index_repository_lexical", "lexical_index_status",
