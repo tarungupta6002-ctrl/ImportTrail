@@ -1,0 +1,522 @@
+{
+ "hist94": {
+  "cases": 75,
+  "unsupported": 19,
+  "wrong_repository": 84,
+  "default": {
+   "strong": {
+    "answerable": 73,
+    "right_file": 70,
+    "complete": null,
+    "unsupported": 0,
+    "wrong_repository": 29
+   },
+   "weak": {
+    "answerable": 0,
+    "right_file": 0,
+    "complete": null,
+    "unsupported": 0,
+    "wrong_repository": 0
+   },
+   "none": {
+    "answerable": 2,
+    "right_file": 0,
+    "complete": null,
+    "unsupported": 19,
+    "wrong_repository": 55
+   }
+  },
+  "semantic": {
+   "strong": {
+    "answerable": 69,
+    "right_file": 69,
+    "complete": null,
+    "unsupported": 0,
+    "wrong_repository": 14
+   },
+   "weak": {
+    "answerable": 5,
+    "right_file": 4,
+    "complete": null,
+    "unsupported": 0,
+    "wrong_repository": 11
+   },
+   "none": {
+    "answerable": 1,
+    "right_file": 0,
+    "complete": null,
+    "unsupported": 19,
+    "wrong_repository": 59
+   }
+  },
+  "valid_default_evidence_withheld": 1
+ },
+ "holdout12": {
+  "cases": 52,
+  "unsupported": 12,
+  "wrong_repository": 144,
+  "default": {
+   "strong": {
+    "answerable": 37,
+    "right_file": 32,
+    "complete": 18,
+    "unsupported": 2,
+    "wrong_repository": 47
+   },
+   "weak": {
+    "answerable": 0,
+    "right_file": 0,
+    "complete": null,
+    "unsupported": 0,
+    "wrong_repository": 0
+   },
+   "none": {
+    "answerable": 15,
+    "right_file": 0,
+    "complete": 0,
+    "unsupported": 10,
+    "wrong_repository": 97
+   }
+  },
+  "semantic": {
+   "strong": {
+    "answerable": 31,
+    "right_file": 26,
+    "complete": 19,
+    "unsupported": 0,
+    "wrong_repository": 21
+   },
+   "weak": {
+    "answerable": 13,
+    "right_file": 12,
+    "complete": 9,
+    "unsupported": 0,
+    "wrong_repository": 12
+   },
+   "none": {
+    "answerable": 8,
+    "right_file": 0,
+    "complete": 0,
+    "unsupported": 12,
+    "wrong_repository": 111
+   }
+  },
+  "valid_default_evidence_withheld": 2
+ },
+ "holdout2": {
+  "cases": 51,
+  "unsupported": 18,
+  "wrong_repository": 144,
+  "default": {
+   "strong": {
+    "answerable": 22,
+    "right_file": 15,
+    "complete": 3,
+    "unsupported": 3,
+    "wrong_repository": 35
+   },
+   "weak": {
+    "answerable": 0,
+    "right_file": 0,
+    "complete": null,
+    "unsupported": 0,
+    "wrong_repository": 0
+   },
+   "none": {
+    "answerable": 29,
+    "right_file": 0,
+    "complete": 0,
+    "unsupported": 15,
+    "wrong_repository": 109
+   }
+  },
+  "semantic": {
+   "strong": {
+    "answerable": 16,
+    "right_file": 11,
+    "complete": 2,
+    "unsupported": 2,
+    "wrong_repository": 5
+   },
+   "weak": {
+    "answerable": 11,
+    "right_file": 8,
+    "complete": 2,
+    "unsupported": 0,
+    "wrong_repository": 11
+   },
+   "none": {
+    "answerable": 24,
+    "right_file": 0,
+    "complete": 0,
+    "unsupported": 16,
+    "wrong_repository": 128
+   }
+  },
+  "valid_default_evidence_withheld": 2
+ },
+ "holdout3": {
+  "cases": 68,
+  "unsupported": 24,
+  "wrong_repository": 144,
+  "default": {
+   "strong": {
+    "answerable": 60,
+    "right_file": 51,
+    "complete": 15,
+    "unsupported": 3,
+    "wrong_repository": 49
+   },
+   "weak": {
+    "answerable": 0,
+    "right_file": 0,
+    "complete": null,
+    "unsupported": 0,
+    "wrong_repository": 0
+   },
+   "none": {
+    "answerable": 8,
+    "right_file": 0,
+    "complete": 0,
+    "unsupported": 21,
+    "wrong_repository": 95
+   }
+  },
+  "semantic": {
+   "strong": {
+    "answerable": 49,
+    "right_file": 45,
+    "complete": 22,
+    "unsupported": 2,
+    "wrong_repository": 11
+   },
+   "weak": {
+    "answerable": 10,
+    "right_file": 10,
+    "complete": 3,
+    "unsupported": 1,
+    "wrong_repository": 10
+   },
+   "none": {
+    "answerable": 9,
+    "right_file": 0,
+    "complete": 0,
+    "unsupported": 21,
+    "wrong_repository": 123
+   }
+  },
+  "valid_default_evidence_withheld": 4
+ },
+ "arch38": {
+  "cases": 38,
+  "unsupported": 0,
+  "wrong_repository": 108,
+  "default": {
+   "strong": {
+    "answerable": 34,
+    "right_file": 33,
+    "complete": null,
+    "unsupported": 0,
+    "wrong_repository": 42
+   },
+   "weak": {
+    "answerable": 0,
+    "right_file": 0,
+    "complete": null,
+    "unsupported": 0,
+    "wrong_repository": 0
+   },
+   "none": {
+    "answerable": 4,
+    "right_file": 0,
+    "complete": null,
+    "unsupported": 0,
+    "wrong_repository": 66
+   }
+  },
+  "semantic": {
+   "strong": {
+    "answerable": 30,
+    "right_file": 29,
+    "complete": null,
+    "unsupported": 0,
+    "wrong_repository": 23
+   },
+   "weak": {
+    "answerable": 1,
+    "right_file": 1,
+    "complete": null,
+    "unsupported": 0,
+    "wrong_repository": 12
+   },
+   "none": {
+    "answerable": 7,
+    "right_file": 0,
+    "complete": null,
+    "unsupported": 0,
+    "wrong_repository": 73
+   }
+  },
+  "valid_default_evidence_withheld": 3
+ },
+ "final10": {
+  "cases": 50,
+  "unsupported": 10,
+  "wrong_repository": 120,
+  "default": {
+   "strong": {
+    "answerable": 50,
+    "right_file": 50,
+    "complete": null,
+    "unsupported": 0,
+    "wrong_repository": 30
+   },
+   "weak": {
+    "answerable": 0,
+    "right_file": 0,
+    "complete": null,
+    "unsupported": 0,
+    "wrong_repository": 0
+   },
+   "none": {
+    "answerable": 0,
+    "right_file": 0,
+    "complete": null,
+    "unsupported": 10,
+    "wrong_repository": 90
+   }
+  },
+  "semantic": {
+   "strong": {
+    "answerable": 50,
+    "right_file": 50,
+    "complete": null,
+    "unsupported": 0,
+    "wrong_repository": 18
+   },
+   "weak": {
+    "answerable": 0,
+    "right_file": 0,
+    "complete": null,
+    "unsupported": 0,
+    "wrong_repository": 17
+   },
+   "none": {
+    "answerable": 0,
+    "right_file": 0,
+    "complete": null,
+    "unsupported": 10,
+    "wrong_repository": 85
+   }
+  },
+  "valid_default_evidence_withheld": 0
+ },
+ "holdout5": {
+  "cases": 25,
+  "unsupported": 5,
+  "wrong_repository": 60,
+  "default": {
+   "strong": {
+    "answerable": 24,
+    "right_file": 24,
+    "complete": null,
+    "unsupported": 0,
+    "wrong_repository": 12
+   },
+   "weak": {
+    "answerable": 0,
+    "right_file": 0,
+    "complete": null,
+    "unsupported": 0,
+    "wrong_repository": 0
+   },
+   "none": {
+    "answerable": 1,
+    "right_file": 0,
+    "complete": null,
+    "unsupported": 5,
+    "wrong_repository": 48
+   }
+  },
+  "semantic": {
+   "strong": {
+    "answerable": 22,
+    "right_file": 22,
+    "complete": null,
+    "unsupported": 0,
+    "wrong_repository": 8
+   },
+   "weak": {
+    "answerable": 2,
+    "right_file": 2,
+    "complete": null,
+    "unsupported": 0,
+    "wrong_repository": 6
+   },
+   "none": {
+    "answerable": 1,
+    "right_file": 0,
+    "complete": null,
+    "unsupported": 5,
+    "wrong_repository": 46
+   }
+  },
+  "valid_default_evidence_withheld": 1
+ },
+ "unseen5": {
+  "cases": 30,
+  "unsupported": 0,
+  "wrong_repository": 60,
+  "default": {
+   "strong": {
+    "answerable": 29,
+    "right_file": 26,
+    "complete": null,
+    "unsupported": 0,
+    "wrong_repository": 20
+   },
+   "weak": {
+    "answerable": 0,
+    "right_file": 0,
+    "complete": null,
+    "unsupported": 0,
+    "wrong_repository": 0
+   },
+   "none": {
+    "answerable": 1,
+    "right_file": 0,
+    "complete": null,
+    "unsupported": 0,
+    "wrong_repository": 40
+   }
+  },
+  "semantic": {
+   "strong": {
+    "answerable": 24,
+    "right_file": 22,
+    "complete": null,
+    "unsupported": 0,
+    "wrong_repository": 6
+   },
+   "weak": {
+    "answerable": 2,
+    "right_file": 2,
+    "complete": null,
+    "unsupported": 0,
+    "wrong_repository": 9
+   },
+   "none": {
+    "answerable": 4,
+    "right_file": 0,
+    "complete": null,
+    "unsupported": 0,
+    "wrong_repository": 45
+   }
+  },
+  "valid_default_evidence_withheld": 3
+ },
+ "genuine5": {
+  "cases": 25,
+  "unsupported": 0,
+  "wrong_repository": 60,
+  "default": {
+   "strong": {
+    "answerable": 24,
+    "right_file": 23,
+    "complete": null,
+    "unsupported": 0,
+    "wrong_repository": 34
+   },
+   "weak": {
+    "answerable": 0,
+    "right_file": 0,
+    "complete": null,
+    "unsupported": 0,
+    "wrong_repository": 0
+   },
+   "none": {
+    "answerable": 1,
+    "right_file": 0,
+    "complete": null,
+    "unsupported": 0,
+    "wrong_repository": 26
+   }
+  },
+  "semantic": {
+   "strong": {
+    "answerable": 24,
+    "right_file": 24,
+    "complete": null,
+    "unsupported": 0,
+    "wrong_repository": 16
+   },
+   "weak": {
+    "answerable": 0,
+    "right_file": 0,
+    "complete": null,
+    "unsupported": 0,
+    "wrong_repository": 12
+   },
+   "none": {
+    "answerable": 1,
+    "right_file": 0,
+    "complete": null,
+    "unsupported": 0,
+    "wrong_repository": 32
+   }
+  },
+  "valid_default_evidence_withheld": 0
+ },
+ "fresh5": {
+  "cases": 25,
+  "unsupported": 0,
+  "wrong_repository": 60,
+  "default": {
+   "strong": {
+    "answerable": 25,
+    "right_file": 24,
+    "complete": null,
+    "unsupported": 0,
+    "wrong_repository": 13
+   },
+   "weak": {
+    "answerable": 0,
+    "right_file": 0,
+    "complete": null,
+    "unsupported": 0,
+    "wrong_repository": 0
+   },
+   "none": {
+    "answerable": 0,
+    "right_file": 0,
+    "complete": null,
+    "unsupported": 0,
+    "wrong_repository": 47
+   }
+  },
+  "semantic": {
+   "strong": {
+    "answerable": 24,
+    "right_file": 24,
+    "complete": null,
+    "unsupported": 0,
+    "wrong_repository": 6
+   },
+   "weak": {
+    "answerable": 0,
+    "right_file": 0,
+    "complete": null,
+    "unsupported": 0,
+    "wrong_repository": 10
+   },
+   "none": {
+    "answerable": 1,
+    "right_file": 0,
+    "complete": null,
+    "unsupported": 0,
+    "wrong_repository": 44
+   }
+  },
+  "valid_default_evidence_withheld": 1
+ }
+}

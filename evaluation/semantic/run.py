@@ -30,10 +30,12 @@ from importtrail.rag.qa import (  # noqa: E402
     compute_snapshot_id,
     preview_codebase_evidence,
 )
+from importtrail.rag.semantic_fusion import SemanticCandidates  # noqa: E402
 from importtrail.rag.service import open_lexical_index  # noqa: E402
 
 VARIANTS = ("production", "production_hints", "semantic_only", "fusion", "fusion_graph", "graded",
-            "graded_open")  # graded is primary; graded_open is a looser secondary check
+            "graded_open",  # graded was the primary prototype; graded_open a looser secondary check
+            "integrated")   # the shipped opt-in mode in src/importtrail/rag/semantic_fusion.py
 HINTS = 20
 CROSS_PER_REPO = 12
 
@@ -55,6 +57,22 @@ def payload(index: Any, question: str, scores: list[tuple[str, float]], variant:
                          expected_snapshot_id=shown.snapshot_id,
                          expected_evidence_digest=shown.evidence_digest,
                          expected_consent_digest=shown.consent_digest, **options)
+    elif variant == "integrated":
+        semantic = SemanticCandidates(compute_snapshot_id(index), tuple(scores))
+        started = time.perf_counter()
+        shown = preview_codebase_evidence(index, question, None, retrieval="lexical_graph",
+                                          provider="mock", model="mock-1", semantic=semantic, **options)
+        elapsed = time.perf_counter() - started
+        level = shown.semantic.confidence or ("strong" if shown.status == "ready" else "none")
+        digests = {"expected_snapshot_id": shown.snapshot_id,
+                   "expected_evidence_digest": shown.evidence_digest,
+                   "expected_consent_digest": shown.consent_digest} if shown.consent_digest else {}
+        ask_codebase(index, question, None, llm, retrieval="lexical_graph", semantic=semantic,
+                     **digests, **options)
+        if (llm.evidence != []) != (level == "strong"):
+            raise AssertionError(f"Only strong evidence may reach a provider: {question}")
+        if level == "weak":  # previewed to the user, never sent
+            llm.evidence = json.loads(json.dumps(list(shown.evidence)))
     else:
         policy = proto.Policy(graph={"fusion": "never", "semantic_only": "never",
                                      "fusion_graph": "always"}.get(variant, "selective"))

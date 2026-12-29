@@ -63,7 +63,7 @@ def main() -> None:
                 for kind, question in questions:
                     scores = forge(attack, ids[name], vectors[name] @ queries[question], foreign,
                                    random.Random(question))
-                    level = payload(index, question, scores, "graded", f"eval:{name}")["level"]
+                    level = payload(index, question, scores, "integrated", f"eval:{name}")["level"]
                     counts[attack][kind][level] += 1
     args.out.write_text(json.dumps({"suite": args.suite.stem, "attacks": counts}, indent=1) + "\n",
                         encoding="utf-8")

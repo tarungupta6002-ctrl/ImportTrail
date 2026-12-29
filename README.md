@@ -90,6 +90,14 @@ Build the lightweight keyword index from **either** ML insights or Codebase sear
 
 **Semantic search** in hosted mode downloads the pinned quantized model (`~28 MB`) **only when you click Download & load model**. Embeddings stay strictly in browser memory, and **Unload model** (or switching repositories) terminates the Web Worker.
 
+**Semantic search in AI chat** is a separate switch, off by default. When it is on, the server combines your browser's results with keyword search, checks relevance itself, and rates the evidence:
+
+- **Strong:** you can send it to an AI provider after you confirm.
+- **Weak:** you see the code and a warning, but it cannot be sent to an AI provider.
+- **None:** no answer is attempted, and you get tips for a clearer question.
+
+The rating describes the code that was found, not whether an AI answer will be correct. If the model cannot load, chat keeps using keyword search.
+
 ![Browser-local semantic search finding serverHealth for a natural-language query](docs/images/studio-ml-browser-semantic.png)
 
 ## Python SDK and CLI

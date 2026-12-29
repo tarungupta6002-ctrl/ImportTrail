@@ -1,7 +1,35 @@
-# Semantic evidence: experiment, not product code
+# Semantic evidence: prototype and measurements
 
-This folder holds an isolated prototype and its measurements. Nothing in `src/` or `frontend/` imports it.
+This folder holds the isolated prototype, its measurements, and the check of the shipped version. Nothing in
+`src/` or `frontend/` imports it.
 The numbers describe **retrieved evidence**, never the accuracy of generated answers: no LLM was called.
+
+## Shipped version (`src/importtrail/rag/semantic_fusion.py`)
+
+An opt-in mode ports `fusion` (no graph expansion) with the same thresholds. Differences from the prototype:
+
+- **Weak evidence is only previewed.** The server refuses to call a provider for it.
+- Without usable scores the ordinary keyword path runs unchanged, and the response says so.
+- No room is reserved for a weak-evidence prompt, so a few excerpts are slightly longer. Every confidence level
+  matched the prototype on all ten suites. Default mode returned the same results as before the change.
+
+Outcomes of `run.py --variant integrated`, from `results/integrated_outcomes.json`. "Complete" means at least 80%
+of the essential lines. These suites were already spent, so this checks the port and is not new evidence.
+
+| `holdout3` | Answerable | Right file | Complete | Unsupported (of 24) | Wrong repository (of 144) |
+|---|---|---|---|---|---|
+| Default, sendable | 60 | 51 | 15 | 3 | 49 |
+| Semantic, strong (sendable) | 49 | 45 | 22 | 2 | 11 |
+| Semantic, weak (preview only) | 10 | 10 | 3 | 1 | 10 |
+| Semantic, none | 9 | 0 | 0 | 21 | 123 |
+
+### Why four valid keyword matches are withheld
+
+All four pass the lexical check but score 0.35 to 0.44, below 0.45. MiniLM similarity is low (0.20 to 0.33), and
+everyday words that rarely occur in code ("such", "right", "happens", "many") get a high IDF, which dilutes support.
+Showing such cases as weak would recover 9 valid questions on the seven development suites and 4 on `holdout3`,
+but it would also show unrelated code for 50 of 552 and 32 of 144 wrong-repository questions, and for 1 more
+unsupported question on `holdout3`. The gate was therefore left alone; the interface offers keyword search instead.
 
 ## Result on the frozen holdout (`holdout3.json`)
 
