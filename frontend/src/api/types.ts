@@ -204,6 +204,8 @@ export interface LexicalChunksResult {
   offset?: number;
   next_offset?: number | null;
   snapshot_id?: string;
+  /** Identity of the whole keyword index; semantic candidates are only valid for this version. */
+  index_snapshot_id?: string;
   total_available: number;
   selected_count?: number;
   coverage_ratio?: number;
@@ -426,7 +428,23 @@ export interface EvidenceItem {
   call_edges?: EvidenceCallEdge[];
 }
 
-export type RetrievalMode = 'graph' | 'hybrid' | 'lexical' | 'lexical_graph' | 'browser_hybrid_graph';
+export type RetrievalMode = 'graph' | 'hybrid' | 'lexical' | 'lexical_graph' | 'browser_hybrid_graph'
+  | 'semantic_fusion';
+
+/** Browser similarity scores. The server treats all of it as untrusted. */
+export interface SemanticCandidates {
+  snapshotId: string;
+  candidates: { id: string; score: number }[];
+}
+
+/** The server's own judgement; confidence is null when ordinary keyword rules were used instead. */
+export interface SemanticAssessment {
+  applied: boolean;
+  confidence: 'strong' | 'weak' | 'none' | null;
+  accepted: number;
+  rejected: number;
+  fallback_reason: 'snapshot_mismatch' | 'no_valid_candidates' | null;
+}
 export type TraversalDirection = 'dependencies' | 'dependents' | 'both';
 
 export interface EvidencePreviewResponse {
@@ -446,6 +464,7 @@ export interface EvidencePreviewResponse {
   input_tokens_estimate: number;
   abstention_reason: string | null;
   message: string | null;
+  semantic?: SemanticAssessment;
 }
 
 export interface AnswerResponse {
@@ -465,4 +484,5 @@ export interface AnswerResponse {
   effective_query?: string | null;
   direction?: TraversalDirection | null;
   input_tokens_estimate?: number;
+  semantic?: SemanticAssessment;
 }

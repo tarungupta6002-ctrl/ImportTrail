@@ -30,6 +30,18 @@ export function browserSemanticSupported(): boolean {
   return typeof Worker !== 'undefined' && typeof WebAssembly !== 'undefined';
 }
 
+/** Explain a load or indexing failure in plain words; keyword search keeps working either way. */
+export function describeBrowserModelError(cause: unknown): string {
+  const message = cause instanceof Error ? cause.message : '';
+  if (/out of memory|allocation failed|bad_alloc|could not allocate|memory access out of bounds/i.test(message)) {
+    return 'This device ran out of memory while preparing semantic search. Close other tabs and retry, or continue with keyword search.';
+  }
+  if (/failed to fetch|networkerror|network error|load failed|err_internet/i.test(message)) {
+    return 'The search model could not be downloaded. Check your connection and retry, or continue with keyword search.';
+  }
+  return message || 'Browser semantic model failed to load.';
+}
+
 export class BrowserSemanticEngine {
   private worker: Worker | null = null;
   private nextId = 1;

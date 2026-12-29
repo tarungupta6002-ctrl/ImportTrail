@@ -37,6 +37,7 @@ import {
   BROWSER_MODEL_REVISION,
   BrowserSemanticEngine,
   browserSemanticSupported,
+  describeBrowserModelError,
 } from '../../ml/browserSemantic';
 import {
   mergeGraphContexts,
@@ -51,6 +52,16 @@ export interface SharedBrowserSemanticState {
   ready: boolean;
   count: number;
   engine: BrowserSemanticEngine | null;
+  /** Keyword index version the embeddings belong to. */
+  snapshotId?: string | null;
+  /** Eligible code sections in the index; larger than count when only part was embedded. */
+  total?: number;
+  phase?: 'unsupported' | 'idle' | 'downloading' | 'indexing' | 'ready' | 'error';
+  progress?: number;
+  error?: string | null;
+  /** Start the model download. Only ever called from an explicit user click. */
+  load?: () => void;
+  cancel?: () => void;
 }
 
 interface Props {
@@ -125,6 +136,8 @@ export function MLDashboard({
   const [browserError, setBrowserError] = useState<string | null>(null);
   const engineRef = useRef<BrowserSemanticEngine | null>(null);
   const chunksAbortRef = useRef<AbortController | null>(null);
+  const [browserSnapshotId, setBrowserSnapshotId] = useState<string | null>(null);
+  const browserActionsRef = useRef({ load: () => {}, cancel: () => {} });
   const graphSummaryRef = useRef<GraphRankContext | null>(null);
   const statusVersion = useRef(0);
   const lexVersion = useRef(0);
@@ -140,6 +153,7 @@ export function MLDashboard({
     setBrowserDirsCovered(0);
     setBrowserDirsTotal(0);
     setBrowserTruncated(false);
+    setBrowserSnapshotId(null);
     graphSummaryRef.current = null;
     setBrowserError(null);
     setBrowserProgress(null);
@@ -175,7 +189,6 @@ export function MLDashboard({
       void old.unload();
     }
     setBrowserState('idle');
-    onBrowserSemanticChangeRef.current?.({ root, ready: false, count: 0, engine: null });
 
     if (!usesSharedLexical && typeof lexicalStatus === 'function') {
       void lexicalStatus(root).then((result) => {
@@ -236,6 +249,29 @@ export function MLDashboard({
   const lexicalIndexUsable = Boolean(lexStatus?.indexed);
   const browserSupported = browserSemanticSupported();
   const browserReady = browserState === 'ready' && browserEmbeddedCount > 0;
+  browserActionsRef.current = {
+    load: () => void loadAndEmbedInBrowser(),
+    cancel: () => void cancelBrowserOperation(),
+  };
+  // Coarse steps keep the rest of the studio from re-rendering on every progress event.
+  const sharedProgress = Math.floor((browserProgress ?? 0) / 5) * 5;
+  useEffect(() => {
+    onBrowserSemanticChangeRef.current?.({
+      root,
+      ready: browserReady,
+      count: browserReady ? browserEmbeddedCount : 0,
+      engine: browserReady ? engineRef.current : null,
+      snapshotId: browserSnapshotId,
+      total: browserTotalAvailable,
+      phase: browserSupported ? browserState : 'unsupported',
+      progress: sharedProgress,
+      error: browserError,
+      load: () => browserActionsRef.current.load(),
+      cancel: () => browserActionsRef.current.cancel(),
+    });
+  }, [root, browserReady, browserEmbeddedCount, browserSnapshotId, browserTotalAvailable,
+    browserSupported, browserState, sharedProgress, browserError]);
+
   const activeThreshold = useLocalPythonML ? threshold : lexThreshold;
 
   const indexSummary = (() => {
@@ -268,7 +304,6 @@ export function MLDashboard({
       await engineRef.current?.invalidate();
       resetBrowserResults();
       setBrowserState('idle');
-      onBrowserSemanticChangeRef.current?.({ root, ready: false, count: 0, engine: null });
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Keyword indexing failed.');
     } finally {
@@ -329,6 +364,7 @@ export function MLDashboard({
         if (pageIndex === 0) {
           graphSummaryRef.current = page.graph_summary ?? null;
           expectedSnapshotId = page.snapshot_id;
+          setBrowserSnapshotId(page.index_snapshot_id ?? null);
           totalAvailable = page.total_available;
           dirsTotal = page.directories_total ?? 0;
         } else if (expectedSnapshotId && page.snapshot_id && page.snapshot_id !== expectedSnapshotId) {
@@ -386,11 +422,10 @@ export function MLDashboard({
       setBrowserProgress(100);
       setBrowserFile('');
       setBrowserStats(null);
-      onBrowserSemanticChangeRef.current?.({ root, ready: embedded > 0, count: embedded, engine: embedded > 0 ? engine : null });
     } catch (cause) {
       if (opVersion !== browserOpVersion.current) return;
       setBrowserState('error');
-      setBrowserError(cause instanceof Error ? cause.message : 'Browser semantic model failed to load.');
+      setBrowserError(describeBrowserModelError(cause));
     }
   }
 
@@ -398,7 +433,6 @@ export function MLDashboard({
     browserOpVersion.current += 1;
     setBrowserState('idle');
     resetBrowserResults();
-    onBrowserSemanticChangeRef.current?.({ root, ready: false, count: 0, engine: null });
     const existing = engineRef.current;
     const target = existing ?? new BrowserSemanticEngine();
     try {
@@ -424,7 +458,6 @@ export function MLDashboard({
     setBrowserFile('');
     setBrowserStats(null);
     setBrowserError('Browser indexing cancelled.');
-    onBrowserSemanticChangeRef.current?.({ root, ready: false, count: 0, engine: null });
   }
 
   async function unloadBrowserModel() {
@@ -438,7 +471,6 @@ export function MLDashboard({
     }
     setBrowserState('idle');
     resetBrowserResults();
-    onBrowserSemanticChangeRef.current?.({ root, ready: false, count: 0, engine: null });
   }
 
   async function run(action: 'status' | 'index' | View) {

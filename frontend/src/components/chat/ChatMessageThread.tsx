@@ -8,6 +8,7 @@ import { ChevronDownIcon, ChevronRightIcon } from '../Icons';
 import { InfoTooltip } from '../InfoTooltip';
 import {
   ABSTENTION_LABEL,
+  CONFIDENCE_LABEL,
   ERROR_CODE_FRIENDLY,
   RETRIEVAL_LABEL,
   buildCitationLookup,
@@ -283,6 +284,14 @@ export function ChatMessageThread({
                   <span className="chat-bubble-role">
                     {isInsufficient ? 'Insufficient evidence' : isError ? 'Could not answer' : 'Assistant'}
                   </span>
+                  {answer.semantic?.confidence && (
+                    <span className="info-label-inline">
+                      <span className={`chat-confidence ${CONFIDENCE_LABEL[answer.semantic.confidence].chip}`}>
+                        {CONFIDENCE_LABEL[answer.semantic.confidence].title}
+                      </span>
+                      <InfoTooltip label="About evidence confidence" text={CONFIDENCE_LABEL[answer.semantic.confidence].help} />
+                    </span>
+                  )}
                   <span className="chat-meta-sub info-label-inline">
                     <span>
                       AI answer · {retrievalLabel}

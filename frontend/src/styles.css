@@ -719,6 +719,19 @@ code, pre, .preview-path, .react-flow__node, .studio-main .font-mono { font-fami
 .chat-browser-hint { margin: 0; font-size: .75rem; color: var(--muted); line-height: 1.45; }
 .chat-browser-hint strong { color: var(--text); }
 .chat-fallback-note { margin: 0; font-size: .76rem; color: var(--warning); padding: .35rem .55rem; border-left: 3px solid var(--warning); background: var(--surface); border-radius: 2px; }
+.chat-semantic-bar { display: grid; gap: .45rem; padding-top: .55rem; border-top: 1px solid var(--line-subtle); min-width: 0; }
+.chat-semantic-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .4rem .8rem; }
+.chat-semantic-switch { display: inline-flex; align-items: center; gap: .45rem; min-height: 30px; font-size: .8rem; font-weight: 600; color: var(--text); cursor: pointer; }
+.chat-semantic-status { margin: 0; font-size: .76rem; line-height: 1.45; color: var(--muted); overflow-wrap: anywhere; }
+.chat-semantic-status-ready { color: var(--text); }
+.chat-semantic-status-error { color: var(--warning); }
+.chat-semantic-progress { display: flex; align-items: center; gap: .6rem; font: 700 .76rem 'JetBrains Mono', monospace; color: var(--text); }
+.chat-semantic-bar progress { width: 100%; height: .55rem; accent-color: var(--accent); }
+.chat-confidence { display: inline-flex; align-items: center; gap: .35rem; padding: .2rem .55rem; border: 1px solid currentColor; border-radius: 3px; background: var(--surface); font-size: .76rem; font-weight: 700; }
+.chat-confidence-strong { color: var(--interactive); }
+.chat-confidence-weak { color: var(--warning); }
+.chat-confidence-none { color: var(--muted); }
+.chat-suggestions { margin: .15rem 0 0; padding-left: 1.1rem; display: grid; gap: .2rem; list-style: disc; }
 .chat-graph-toggle { display: inline-flex; align-items: center; gap: .45rem; font-size: .8rem; color: var(--text); cursor: pointer; }
 .chat-stale-preview-banner { padding: .55rem .75rem; border: 1px solid var(--warning); border-left: 3px solid var(--warning); border-radius: 3px; background: var(--surface-2); font-size: .8rem; color: var(--text); }
 .chat-conflict-banner { padding: .6rem .75rem; border: 1px solid var(--warning); border-left: 3px solid var(--warning); border-radius: 3px; background: var(--surface); font-size: .82rem; color: var(--text); font-weight: 500; }

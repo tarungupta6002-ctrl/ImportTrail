@@ -15,6 +15,7 @@ export const RETRIEVAL_LABEL: Record<RetrievalMode, string> = {
   browser_hybrid_graph: 'Browser hybrid + GraphRAG',
   hybrid: 'Semantic hybrid search',
   graph: 'Semantic GraphRAG',
+  semantic_fusion: 'Semantic + keyword search',
 };
 
 export const REASON_LABEL: Record<string, string> = {
@@ -32,8 +33,23 @@ export const REASON_LABEL: Record<string, string> = {
 export const ABSTENTION_LABEL: Record<string, string> = {
   no_evidence: 'No matching source code was found in the current index.',
   low_relevance: 'Retrieved matches were not strong enough to support an answer.',
+  weak_evidence: 'The matching code may be related but is not enough to support an answer, so nothing was sent to an AI provider.',
   model_abstained: 'The AI model reported that the shared code excerpts do not answer this question.',
   invalid_citations: 'The AI response did not include verifiable citations to the shared excerpts, so it was not shown as verified.',
+};
+
+export const CONFIDENCE_LABEL = {
+  strong: { title: 'Strong evidence', chip: 'chat-confidence-strong',
+    help: 'The server found code that matches your question in both meaning and wording. This rates the code found, not whether an AI answer will be correct, so check the sources.' },
+  weak: { title: 'Weak evidence', chip: 'chat-confidence-weak',
+    help: 'The server found code that may be related, but not enough to support an answer.' },
+  none: { title: 'No evidence', chip: 'chat-confidence-none',
+    help: 'The server found no code that it could connect to your question.' },
+} as const;
+
+export const SEMANTIC_FALLBACK_LABEL: Record<string, string> = {
+  snapshot_mismatch: 'The code index changed after semantic search was loaded, so keyword search was used. Reload semantic search to use it again.',
+  no_valid_candidates: 'Semantic search returned nothing usable for this repository, so keyword search was used.',
 };
 
 export const ERROR_CODE_FRIENDLY: Record<string, string> = {

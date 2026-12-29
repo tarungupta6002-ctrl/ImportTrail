@@ -61,16 +61,10 @@ export function StudioPage({ initialPath = '', initialReport = null, initialGitH
   const activeLexicalStatus = activeReportRoot && lexicalState.root === activeReportRoot ? lexicalState.status : null;
   const activeLexicalBusy = Boolean(activeReportRoot && lexicalState.root === activeReportRoot && lexicalState.busy);
   const activeLexicalVersion = activeReportRoot && lexicalState.root === activeReportRoot ? lexicalState.version : 0;
-  const activeBrowserSemantic = activeReportRoot && browserSemantic?.root === activeReportRoot && browserSemantic.ready
+  const activeBrowserSemantic = activeReportRoot && browserSemantic?.root === activeReportRoot
     ? browserSemantic : null;
   const handleBrowserSemanticChange = useCallback((next: SharedBrowserSemanticState) => {
-    setBrowserSemantic((prev) => {
-      if (!next.ready && (!prev || prev.root === next.root) && prev?.ready === false) return prev;
-      if (prev && prev.root === next.root && prev.ready === next.ready && prev.count === next.count && prev.engine === next.engine) {
-        return prev;
-      }
-      return next;
-    });
+    setBrowserSemantic(next);
   }, []);
 
   function friendlySnapshotError(cause: unknown, fallback: string): string {

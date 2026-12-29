@@ -4,7 +4,7 @@ import type { AnalysisResponse, AnswerResponse, ChatConfig, ChatProvider, ChatTu
   LexicalChunksResult, LexicalSearchResponse, LexicalStatus,
   MLAnomalyResult, MLClusterResult, MLSearchResult, MLSimilarResult, MLStatus,
   ImpactResponse, IndexStatus, ProviderDetail, SearchResponse, ServerHealth,
-  TraversalDirection } from './types';
+  SemanticCandidates, TraversalDirection } from './types';
 
 export class ApiError extends Error {
   status: number;
@@ -132,8 +132,18 @@ export interface LexicalPreviewOptions {
   graph?: boolean;
   direction?: TraversalDirection | null;
   hintChunkIds?: string[];
+  semantic?: SemanticCandidates | null;
   history?: ChatTurn[];
   signal?: AbortSignal;
+}
+
+function semanticPayload(semantic?: SemanticCandidates | null) {
+  return semantic ? {
+    semantic: {
+      snapshot_id: semantic.snapshotId,
+      candidates: semantic.candidates.map(({ id, score }) => ({ chunk_id: id, score })),
+    },
+  } : {};
 }
 
 export function lexicalPreview(options: LexicalPreviewOptions): Promise<EvidencePreviewResponse> {
@@ -148,6 +158,7 @@ export function lexicalPreview(options: LexicalPreviewOptions): Promise<Evidence
       graph: options.graph ?? true,
       direction: options.direction ?? null,
       hint_chunk_ids: options.hintChunkIds ?? [],
+      ...semanticPayload(options.semantic),
       history: options.history ?? [],
     },
     options.signal,
@@ -158,6 +169,7 @@ export interface LexicalAskOptions {
   graph?: boolean;
   direction?: TraversalDirection | null;
   hintChunkIds?: string[];
+  semantic?: SemanticCandidates | null;
   expectedSnapshotId?: string | null;
   expectedEvidenceDigest?: string | null;
   expectedConsentDigest?: string | null;
@@ -176,6 +188,7 @@ export function lexicalAsk(path: string, question: string, provider: ChatProvide
   if (options?.hintChunkIds && options.hintChunkIds.length > 0) {
     payload.hint_chunk_ids = options.hintChunkIds;
   }
+  Object.assign(payload, semanticPayload(options?.semantic));
   if (options?.expectedSnapshotId) payload.expected_snapshot_id = options.expectedSnapshotId;
   if (options?.expectedEvidenceDigest) payload.expected_evidence_digest = options.expectedEvidenceDigest;
   if (options?.expectedConsentDigest) payload.expected_consent_digest = options.expectedConsentDigest;
@@ -209,6 +222,7 @@ export async function lexicalAskStream(
     graph?: boolean;
     direction?: TraversalDirection | null;
     hintChunkIds?: string[];
+    semantic?: SemanticCandidates | null;
     expectedSnapshotId?: string | null;
     expectedEvidenceDigest?: string | null;
     expectedConsentDigest?: string | null;
@@ -225,6 +239,7 @@ export async function lexicalAskStream(
   if (options?.hintChunkIds && options.hintChunkIds.length > 0) {
     payload.hint_chunk_ids = options.hintChunkIds;
   }
+  Object.assign(payload, semanticPayload(options?.semantic));
   if (options?.expectedSnapshotId) payload.expected_snapshot_id = options.expectedSnapshotId;
   if (options?.expectedEvidenceDigest) payload.expected_evidence_digest = options.expectedEvidenceDigest;
   if (options?.expectedConsentDigest) payload.expected_consent_digest = options.expectedConsentDigest;

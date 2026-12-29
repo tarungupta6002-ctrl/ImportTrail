@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest';
-import { analyzeImpact, analyzeRepository, importGitHub, lexicalAskStream, refreshGitHub, ragAsk, ragIndex, ragSearch, ragStatus } from './client';
+import { analyzeImpact, analyzeRepository, importGitHub, lexicalAsk, lexicalAskStream, lexicalPreview, refreshGitHub, ragAsk, ragIndex, ragSearch, ragStatus } from './client';
 import { impactReport, report } from '../test/fixture';
 
 afterEach(() => vi.unstubAllGlobals());
@@ -162,4 +162,18 @@ it('surfaces SSE error events as ApiError and never auto-retries truncated strea
     .rejects.toThrow(/Not retried automatically/i);
   // Strictly 1 call for each invocation — zero automatic retries!
   expect(fetchMock).toHaveBeenCalledTimes(2);
+});
+
+it('sends semantic candidates only when they are supplied', async () => {
+  const fetchMock = vi.fn().mockResolvedValue({ ok: true, json: async () => ({}) });
+  vi.stubGlobal('fetch', fetchMock);
+  const semantic = { snapshotId: 'index-1', candidates: [{ id: 'a', score: 0.5 }] };
+  await lexicalPreview({ path: '/r', question: 'q' });
+  await lexicalAsk('/r', 'q', 'gemini', 'm', [], true, 6, {});
+  await lexicalPreview({ path: '/r', question: 'q', semantic });
+  await lexicalAsk('/r', 'q', 'gemini', 'm', [], true, 6, { semantic });
+  await lexicalAskStream('/r', 'q', 'gemini', 'm', [], true, 6, { semantic }).catch(() => undefined);
+  const bodies = fetchMock.mock.calls.map((call) => JSON.parse(call[1].body));
+  const sent = { snapshot_id: 'index-1', candidates: [{ chunk_id: 'a', score: 0.5 }] };
+  expect(bodies.map((body) => body.semantic)).toEqual([undefined, undefined, sent, sent, sent]);
 });

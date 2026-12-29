@@ -4,7 +4,7 @@ import { githubSource } from '../../api/client';
 import { CodeSnippet } from '../CodeSnippet';
 import { ChevronDownIcon, ChevronRightIcon } from '../Icons';
 import { InfoTooltip } from '../InfoTooltip';
-import { ABSTENTION_LABEL, RETRIEVAL_LABEL, formatLineRanges, friendlyReason } from './chatFormatting';
+import { ABSTENTION_LABEL, CONFIDENCE_LABEL, RETRIEVAL_LABEL, SEMANTIC_FALLBACK_LABEL, formatLineRanges, friendlyReason } from './chatFormatting';
 
 interface Props {
   preview: EvidencePreviewResponse;
@@ -27,6 +27,8 @@ interface Props {
   onConsentChange: (checked: boolean) => void;
   busy: boolean;
   onSend: () => void;
+  /** Leave semantic mode and preview the same question with keyword search. */
+  onUseKeywordOnly?: () => void;
   github?: GitHubSnapshot | null;
   sourceFiles: string[];
   onFocusFile: (path: string) => void;
@@ -37,8 +39,25 @@ export function EvidencePreviewDrawer({
   preview, previewIsFresh, previewReady, requiresPreviewFirst, conflictNotice,
   boundedHistory, showPreviewHistory, onToggleHistory, expandedIds, onToggleItem,
   provider, chosenModel, isRemoteProvider, providerUsable, consent, needsConsentRetry,
-  consentInputRef, onConsentChange, busy, onSend, github, sourceFiles, onFocusFile, cardRef,
+  consentInputRef, onConsentChange, busy, onSend, onUseKeywordOnly, github, sourceFiles, onFocusFile, cardRef,
 }: Props) {
+  const semantic = preview.semantic;
+  const confidence = semantic?.confidence ? CONFIDENCE_LABEL[semantic.confidence] : null;
+  const isWeak = semantic?.confidence === 'weak' && preview.evidence.length > 0;
+  const suggestions = (
+    <ul className="chat-suggestions">
+      <li>Ask about one specific behaviour instead of a broad topic.</li>
+      <li>Name a function, class or variable you expect to be involved.</li>
+      <li>Name a file or folder, for example <code>src/auth</code>.</li>
+    </ul>
+  );
+  const keywordButton = semantic?.applied && onUseKeywordOnly && (
+    <div className="chat-inline-actions">
+      <button type="button" className="button button-secondary" disabled={busy} onClick={onUseKeywordOnly}>
+        Use keyword search instead
+      </button>
+    </div>
+  );
   return (
     <>
       {!previewIsFresh && (
@@ -53,7 +72,7 @@ export function EvidencePreviewDrawer({
         <div className="chat-preview-head">
           <div>
             <p className="eyebrow">EVIDENCE PREVIEW · ZERO AI CALLS</p>
-            <h3 className="font-semibold">Review what will be shared</h3>
+            <h3 className="font-semibold">{isWeak ? 'Possibly related code' : 'Review what will be shared'}</h3>
           </div>
           <div className="chat-preview-chips">
             <span className="chat-meta-chip">{RETRIEVAL_LABEL[preview.retrieval] ?? preview.retrieval}</span>
@@ -78,6 +97,23 @@ export function EvidencePreviewDrawer({
         </div>
         {conflictNotice && (
           <div className="chat-conflict-banner" role="alert">{conflictNotice}</div>
+        )}
+        {confidence && (
+          <div className="info-label-inline">
+            <span className={`chat-confidence ${confidence.chip}`}>{confidence.title}</span>
+            <InfoTooltip label="About evidence confidence" text={confidence.help} />
+          </div>
+        )}
+        {semantic?.fallback_reason && (
+          <p className="chat-fallback-note" role="status">{SEMANTIC_FALLBACK_LABEL[semantic.fallback_reason]}</p>
+        )}
+        {isWeak && (
+          <div className="chat-insufficient-box" role="status">
+            <strong>This evidence is incomplete</strong>
+            <p>The code below may be related, but it is not enough to support an answer. Nothing was sent to {provider}, and it cannot be sent to an AI from here. You can read the code yourself, or try a clearer question:</p>
+            {suggestions}
+            {keywordButton}
+          </div>
         )}
         {preview.stale_files.length > 0 && (
           <p className="chat-warning-note">Stale files excluded: {preview.stale_files.join(', ')}. Refresh index for up-to-date results.</p>
@@ -105,11 +141,15 @@ export function EvidencePreviewDrawer({
             )}
           </div>
         )}
-        {preview.status === 'insufficient_evidence' ? (
+        {preview.status === 'insufficient_evidence' && !isWeak ? (
           <div className="chat-insufficient-box" role="status">
             <strong>Not enough code evidence found</strong>
             <p>{preview.message || ABSTENTION_LABEL[preview.abstention_reason ?? 'no_evidence']}</p>
-            <p className="text-xs">Nothing was sent to {provider}. Try mentioning a specific file, function, or concept.</p>
+            {semantic?.applied ? <>
+              <p>Nothing was sent to {provider}. To get a better match:</p>
+              {suggestions}
+              {keywordButton}
+            </> : <p className="text-xs">Nothing was sent to {provider}. Try mentioning a specific file, function, or concept.</p>}
           </div>
         ) : preview.status === 'retrieval_error' ? (
           <div className="chat-error-box" role="alert">
@@ -182,7 +222,7 @@ export function EvidencePreviewDrawer({
                 );
               })}
             </ul>
-            {isRemoteProvider && (
+            {isRemoteProvider && !isWeak && (
               <div className="chat-consent-footer">
                 <label className={`chat-consent-label${needsConsentRetry && !consent ? ' chat-consent-attn' : ''}`}>
                   <input

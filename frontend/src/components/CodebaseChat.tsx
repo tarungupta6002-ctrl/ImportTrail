@@ -29,6 +29,7 @@ import type {
   LexicalStatus,
   ProviderDetail,
   SearchResponse,
+  SemanticCandidates,
   TraversalDirection,
 } from '../api/types';
 import { rankHybridResults } from '../ml/hybridRank';
@@ -40,6 +41,7 @@ import { ChatMessageThread } from './chat/ChatMessageThread';
 import type { AnswerRecord } from './chat/ChatMessageThread';
 import { ChatSettingsDrawer } from './chat/ChatSettingsDrawer';
 import { EvidencePreviewDrawer } from './chat/EvidencePreviewDrawer';
+import { SemanticModeBar } from './chat/SemanticModeBar';
 import { LiveProgressBar } from './chat/LiveProgressBar';
 import type { LiveStreamState, StreamStageKey } from './chat/LiveProgressBar';
 import {
@@ -66,6 +68,7 @@ interface Props {
 const ALL_PROVIDERS: ChatProvider[] = ['ollama', 'gemini', 'openai', 'groq', 'openrouter'];
 const REMOTE: ChatProvider[] = ['gemini', 'openai', 'groq', 'openrouter'];
 const MAX_HINT_IDS = 20;
+const MAX_SEMANTIC_CANDIDATES = 60;
 
 function isProviderSelectable(detail: ProviderDetail | undefined): boolean {
   if (!detail) return false;
@@ -140,6 +143,7 @@ export function CodebaseChat({
   const [model, setModel] = useState('');
   const [useGraph, setUseGraph] = useState(true);
   const [direction, setDirection] = useState<TraversalDirection | null>(null);
+  const [semanticMode, setSemanticMode] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [consent, setConsent] = useState(false);
   const [needsConsentRetry, setNeedsConsentRetry] = useState(false);
@@ -152,6 +156,7 @@ export function CodebaseChat({
   const [preview, setPreview] = useState<EvidencePreviewResponse | null>(null);
   const [previewSignature, setPreviewSignature] = useState<string | null>(null);
   const [previewHintIds, setPreviewHintIds] = useState<string[]>([]);
+  const [previewSemantic, setPreviewSemantic] = useState<SemanticCandidates | null>(null);
   const [previewExpandedIds, setPreviewExpandedIds] = useState<Record<string, boolean>>({});
   const [showPreviewHistory, setShowPreviewHistory] = useState(false);
   const [expandedCitationIds, setExpandedCitationIds] = useState<Record<string, boolean>>({});
@@ -186,6 +191,7 @@ export function CodebaseChat({
     setPreview(null);
     setPreviewSignature(null);
     setPreviewHintIds([]);
+    setPreviewSemantic(null);
     setPreviewExpandedIds({});
     setShowPreviewHistory(false);
     setConsent(false);
@@ -209,6 +215,7 @@ export function CodebaseChat({
     setLastFailedQuestion(null);
     setBrowserFallbackNotice(null);
     setSettingsOpen(false);
+    setSemanticMode(false);
     autoOpenedForMissingModelRef.current = null;
     clearPreviewAndConsent();
 
@@ -336,7 +343,8 @@ export function CodebaseChat({
     history: boundedHistory,
     lexicalVersion: sharedLexicalVersion,
     browserReady: browserSemanticActive,
-  }), [root, question, provider, chosenModel, useGraph, direction, boundedHistory, sharedLexicalVersion, browserSemanticActive]);
+    semanticMode,
+  }), [root, question, provider, chosenModel, useGraph, direction, boundedHistory, sharedLexicalVersion, browserSemanticActive, semanticMode]);
 
   const previewIsFresh = Boolean(preview && previewSignature === currentSignature);
   const previewReady = Boolean(previewIsFresh && preview?.status === 'ready');
@@ -444,6 +452,26 @@ export function CodebaseChat({
     }
   }
 
+  /** Collect browser similarity scores; the server decides what they are worth. */
+  async function collectSemanticCandidates(queryText: string, signal: AbortSignal): Promise<SemanticCandidates | null> {
+    const snapshotId = browserSemantic?.snapshotId;
+    if (!browserSemanticActive || !browserSemantic?.engine || !snapshotId) {
+      setBrowserFallbackNotice('Semantic search is not ready, so this question used keyword search.');
+      return null;
+    }
+    try {
+      const { hits } = await browserSemantic.engine.search(root, queryText, MAX_SEMANTIC_CANDIDATES);
+      if (signal.aborted) return null;
+      setBrowserFallbackNotice(null);
+      return { snapshotId, candidates: hits.map((hit) => ({ id: hit.chunk.id, score: hit.score })) };
+    } catch (cause) {
+      if (!signal.aborted && isLocalBrowserFallbackSafe(cause)) {
+        setBrowserFallbackNotice('Semantic search stopped working for this question, so keyword search was used. Reload semantic search to try again.');
+      }
+      return null;
+    }
+  }
+
   async function refreshIndex() {
     if (busy || (targetsLexical && usesSharedLexical && sharedLexicalBusy)) return;
     abortInFlight();
@@ -497,7 +525,7 @@ export function CodebaseChat({
     }
   }
 
-  async function runPreview(overrideQuery?: string, conflictReason?: string) {
+  async function runPreview(overrideQuery?: string, conflictReason?: string, useSemantic = semanticMode) {
     const queryText = (overrideQuery ?? question).trim();
     if (!queryText) return;
     if (!lexicalIndexUsable) {
@@ -521,6 +549,7 @@ export function CodebaseChat({
       history: boundedHistory,
       lexicalVersion: sharedLexicalVersion,
       browserReady: browserSemanticActive,
+      semanticMode: useSemantic,
     });
     setBusy(true);
     setBusyAction('preview');
@@ -531,10 +560,12 @@ export function CodebaseChat({
     setPreview(null);
     setPreviewSignature(null);
     setPreviewHintIds([]);
+    setPreviewSemantic(null);
     setPreviewExpandedIds({});
     setShowPreviewHistory(false);
     try {
-      const hintIds = await collectBrowserHintIds(queryText, controller.signal);
+      const semantic = useSemantic ? await collectSemanticCandidates(queryText, controller.signal) : null;
+      const hintIds = useSemantic ? [] : await collectBrowserHintIds(queryText, controller.signal);
       if (seq !== requestSeq.current || controller.signal.aborted) return;
       const nextPreview = await lexicalPreview({
         path: root,
@@ -545,6 +576,7 @@ export function CodebaseChat({
         graph: useGraph,
         direction,
         hintChunkIds: hintIds,
+        semantic,
         history: boundedHistory,
         signal: controller.signal,
       });
@@ -552,6 +584,7 @@ export function CodebaseChat({
       setPreview(nextPreview);
       setPreviewSignature(sigAtStart);
       setPreviewHintIds(hintIds);
+      setPreviewSemantic(semantic);
       const firstId = nextPreview.evidence[0]?.id;
       setPreviewExpandedIds(firstId ? { [firstId]: true } : {});
       if (conflictReason) {
@@ -652,13 +685,17 @@ export function CodebaseChat({
       try {
         const hintIds = isRemoteProvider
           ? submittedHintIds
-          : await collectBrowserHintIds(query, controller.signal);
+          : semanticMode ? [] : await collectBrowserHintIds(query, controller.signal);
+        const semantic = isRemoteProvider
+          ? (previewReady ? previewSemantic : null)
+          : semanticMode ? await collectSemanticCandidates(query, controller.signal) : null;
         if (seq !== requestSeq.current || controller.signal.aborted) return;
 
         const askOptions = {
           graph: useGraph,
           direction,
           hintChunkIds: hintIds,
+          semantic,
           expectedSnapshotId: snapId,
           expectedEvidenceDigest: evDigest,
           expectedConsentDigest: consentDigest,
@@ -709,6 +746,7 @@ export function CodebaseChat({
         setPreview(null);
         setPreviewSignature(null);
         setPreviewHintIds([]);
+        setPreviewSemantic(null);
         setPreviewExpandedIds({});
         setShowPreviewHistory(false);
       } catch (cause) {
@@ -805,7 +843,9 @@ export function CodebaseChat({
   const groundingText = semanticIndexUsable
     ? 'Semantic / GraphRAG index'
     : useLexicalForChat
-      ? (browserSemanticActive && useGraph
+      ? semanticMode && browserSemanticActive
+        ? 'Semantic + keyword search'
+        : (browserSemanticActive && useGraph
         ? 'Browser hybrid + GraphRAG'
         : useGraph ? 'GraphRAG (keyword + dependencies)' : 'Keyword index (FTS5 · BM25)')
       : 'No index ready';
@@ -915,6 +955,14 @@ export function CodebaseChat({
             setConsent(checked);
             if (checked) setNeedsConsentRetry(false);
           }}
+          semanticSlot={useLexicalForChat && (
+            <SemanticModeBar
+              enabled={semanticMode}
+              onEnabledChange={(next) => { setSemanticMode(next); setConsent(false); setBrowserFallbackNotice(null); }}
+              semantic={browserSemantic ?? null}
+              disabled={busy}
+            />
+          )}
         />
         {answers.length > 0 && (
           <ChatMessageThread
@@ -986,6 +1034,10 @@ export function CodebaseChat({
             }}
             busy={busy}
             onSend={() => void submit('ask')}
+            onUseKeywordOnly={() => {
+              setSemanticMode(false);
+              void runPreview(undefined, undefined, false);
+            }}
             github={github}
             sourceFiles={sourceFiles}
             onFocusFile={focusFileInGraph}

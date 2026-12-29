@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react';
+import { act, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { MLDashboard } from './MLDashboard';
@@ -375,4 +375,32 @@ it('loads paginated lexical chunks across multiple pages and rejects mid-paginat
     });
   await user.click(screen.getByRole('button', { name: 'Refresh' }));
   expect(await screen.findByText(/keyword index changed while loading chunks/i)).toBeInTheDocument();
+});
+
+it('publishes load progress, the index version and failures without loading on its own', async () => {
+  api.lexicalStatus.mockResolvedValue({ indexed: true, state: 'ready', mode: 'lexical', lexical_ready: true,
+    file_count: 1, chunk_count: 3, configuration_stale: false });
+  api.mlLexicalChunks.mockResolvedValue({ chunks: [chunk, other], stale_files: [], truncated: false, has_more: false,
+    next_offset: null, snapshot_id: 'page-version', index_snapshot_id: 'index-version', total_available: 2 });
+  let finishDownload = (_info: { backend: string }) => {};
+  browserEngineMock.loadModel.mockReset().mockImplementation((onProgress: (event: object) => void) => {
+    onProgress({ file: 'model.onnx', progress: 43 });
+    return new Promise((resolve) => { finishDownload = resolve; });
+  });
+  browserEngineMock.indexChunks.mockReset().mockResolvedValue(2);
+  const onChange = vi.fn();
+  render(<MLDashboard root="gh:share" serverMode="hosted" onSelectFile={vi.fn()} onBrowserSemanticChange={onChange} />);
+  await screen.findByText(/1 indexed files/);
+  expect(browserEngineMock.loadModel).not.toHaveBeenCalled();
+  expect(onChange.mock.lastCall![0]).toMatchObject({ ready: false, phase: 'idle', engine: null });
+
+  await act(async () => { onChange.mock.lastCall![0].load(); });
+  expect(onChange.mock.lastCall![0]).toMatchObject({ ready: false, phase: 'downloading', progress: 40 });
+  await act(async () => { finishDownload({ backend: 'wasm' }); });
+  await vi.waitFor(() => expect(onChange.mock.lastCall![0]).toMatchObject({
+    ready: true, phase: 'ready', count: 2, total: 2, snapshotId: 'index-version' }));
+  browserEngineMock.loadModel.mockRejectedValue(new RangeError('WebAssembly.Memory(): could not allocate memory'));
+  await act(async () => { onChange.mock.lastCall![0].load(); });
+  await vi.waitFor(() => expect(onChange.mock.lastCall![0]).toMatchObject({
+    ready: false, engine: null, phase: 'error', error: expect.stringContaining('ran out of memory') }));
 });

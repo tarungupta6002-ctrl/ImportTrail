@@ -39,6 +39,7 @@ interface Props {
   needsConsentRetry: boolean;
   consentInputRef: React.RefObject<HTMLInputElement | null>;
   onConsentChange: (checked: boolean) => void;
+  semanticSlot?: React.ReactNode;
 }
 
 export function ChatSettingsDrawer({
@@ -48,6 +49,7 @@ export function ChatSettingsDrawer({
   providers, chatConfig, providerUsable, mustPickAllowlisted, allowlistedModels,
   useGraph, direction, onProviderChange, onModelChange, onGraphChange, onDirectionChange,
   isRemoteProvider, maxContextChars, consent, needsConsentRetry, consentInputRef, onConsentChange,
+  semanticSlot,
 }: Props) {
   useEffect(() => {
     if (!open) return;
@@ -102,6 +104,8 @@ export function ChatSettingsDrawer({
           <span>Settings</span>
         </button>
       </div>
+
+      {semanticSlot}
 
       {browserFallbackNotice && (
         <p className="chat-fallback-note" role="status">{browserFallbackNotice}</p>
