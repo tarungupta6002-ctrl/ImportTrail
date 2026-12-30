@@ -205,11 +205,12 @@ def fuse_semantic_candidates(
         return fallback("no_valid_candidates", rejected)
 
     stale_files = tuple(sorted(stale))
-    lexical = retrieve(index, query, mode="lexical", limit=MAX_SEMANTIC_CANDIDATES,
+    # The browser-score gate stays strict: it counts every word, filler included.
+    lexical = retrieve(index, query, mode="lexical", ignore_filler=False, limit=MAX_SEMANTIC_CANDIDATES,
                        filter_stop_words=True)
     if lexical.configuration_stale:
         return FusionResult((), stale_files, True, SemanticAssessment("none", len(scores), rejected))
-    lexical_ok = bool(retrieve(index, query, mode="lexical", limit=1, filter_stop_words=True,
+    lexical_ok = bool(retrieve(index, query, mode="lexical", ignore_filler=False, limit=1, filter_stop_words=True,
                                require_coverage=True).hits)
 
     fused: dict[str, float] = {}

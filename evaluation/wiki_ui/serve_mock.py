@@ -19,12 +19,11 @@ class MockModel:
             return json.dumps({"pages": [{"id": p["id"], "title": p["current_title"],
                                           "summary": "Mocked summary used to check the layout."}
                                          for p in data["pages"]]})
-        cites = [item["id"] for item in data["evidence"]]
-        body = lambda n: (f"Mocked explanation for layout checking. This paragraph stands where a beginner "
-                          f"friendly description of the code would be, with a citation [{cites[n % len(cites)]}].")
-        return json.dumps({"summary": body(0), "sections": [
-            {"heading": "What this part does", "body": body(1) + "\n\n" + body(2)},
-            {"heading": "How a request moves through it", "body": body(3)}]})
+        cites = data["evidence"]
+        line = lambda n: f"Mocked text for layout checking: see {cites[n % len(cites)]['path']} [{cites[n % len(cites)]['id']}]."
+        return json.dumps({"summary": line(0), "sections": [
+            {"heading": "What this part does", "body": line(1) + "\n\n" + line(2)},
+            {"heading": "Where to read next", "body": line(3)}]})
 
 
 def main() -> None:

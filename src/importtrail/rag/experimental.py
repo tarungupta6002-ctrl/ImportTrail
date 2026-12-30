@@ -31,6 +31,7 @@ from importtrail.rag.retrieval import (
 )
 from importtrail.rag.semantic_fusion import ConceptTable, SemanticCandidates, concept_table, sanitize_scores
 from importtrail.rag.storage import SQLiteIndex
+from importtrail.rag.wiki_topics import declares_routes, prefix_chunks
 
 MAX_INPUT_TOKENS = 10_000
 MAX_CONTEXT_CHARS = 32_000
@@ -225,7 +226,17 @@ def search(index: SQLiteIndex, query: str, semantic: SemanticCandidates | None, 
         result = [chunks[c] for c in ranked[:MAX_CANDIDATES]]
     if "macro" in COMPONENTS:
         result = _with_macro(query, table, documents, result)
+        result = _with_prefix(chunks.values(), result)
     return result
+
+
+def _with_prefix(chunks: Iterable[Chunk], code: list[Chunk]) -> list[Chunk]:
+    """Route code alone gives wrong addresses when a prefix is set elsewhere, so include that line."""
+    if not any(declares_routes(chunk.text) for chunk in code[:8]):
+        return code
+    have = {chunk.id for chunk in code[:8]}
+    extra = [chunk for chunk in prefix_chunks(chunks) if chunk.id not in have]
+    return code[:4] + extra + [chunk for chunk in code[4:] if chunk not in extra]
 
 
 def project_overview(root: Path) -> list[Chunk]:

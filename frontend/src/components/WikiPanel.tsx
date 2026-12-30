@@ -196,6 +196,7 @@ export function WikiPanel({ root, github, onRunLexicalIndex, onSelectFile }: Pro
               <h4>{section.heading}</h4>
               {section.body.split(/\n\s*\n/).map((text, position) => <p key={position}>{cited(text, page.content!.citations, setSource)}</p>)}
             </section>)}
+            {!!page.content.removed && <p><small>{page.content.removed} sentence(s) were removed because the cited code did not support them.</small></p>}
             <small>Written by AI. Each citation shows where a statement comes from; check it before relying on it.</small>
           </> : <p>No AI explanation yet. The files and connections below come directly from the code.</p>}
           {!!page.routes?.length && <>

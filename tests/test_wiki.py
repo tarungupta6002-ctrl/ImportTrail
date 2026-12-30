@@ -10,7 +10,7 @@ import pytest
 
 from importtrail.api import app as app_module
 from importtrail.api import wiki as wiki_api
-from importtrail.rag import wiki
+from importtrail.rag import retrieval, wiki
 from importtrail.rag.qa import preview_codebase_evidence
 from importtrail.rag.service import index_codebase_lexical, open_lexical_index
 
@@ -33,8 +33,9 @@ class FakeModel:
         if "pages" in data:
             return json.dumps({"pages": [{"id": p["id"], "title": "Named " + p["current_title"],
                                           "summary": "What it does."} for p in data["pages"]] + [{"id": "invented"}]})
-        return json.dumps({"summary": "Handles sign up and login [E1].",
-                           "sections": [{"heading": "How it works", "body": "It saves the user [E1]."}]})
+        first = data["evidence"][0]
+        return json.dumps({"summary": f"The register code is in {first['path']} [E1].",
+                           "sections": [{"heading": "How it works", "body": f"Read {first['path']} first [E1]."}]})
 
 
 @pytest.fixture
@@ -145,12 +146,47 @@ def test_budget_survives_restart_and_minute_ceiling(env, monkeypatch: pytest.Mon
     assert refused.value.status_code == 429 and refused.value.retry_after
 
 
-def test_grouped_citations_are_split_and_unknown_ids_still_fail() -> None:
-    reply = {"summary": "Two files [E1, E2].", "sections": [{"heading": "h", "body": "Both [E2; E1]."}]}
-    page = wiki.validate_page(json.dumps(reply), {"E1", "E2"})
-    assert page["summary"] == "Two files [E1][E2]." and page["sections"][0]["body"] == "Both [E2][E1]."
-    with pytest.raises(ValueError):
-        wiki.validate_page(json.dumps(reply), {"E1"})
+def test_only_sentences_their_citations_support_survive() -> None:
+    evidence = [{"id": "E1", "path": "article/dto/index.ts", "code": "export { CreateDto } from './create';"},
+                {"id": "E2", "path": "article/service.ts",
+                 "code": "async create(data) { return this.repository.save(data); }"}]
+    reply = {"summary": "This repository manages articles [E2]. The `create` method saves data [E2].", "sections": [
+        {"heading": "Saving", "body": "The create method saves to the repository [E1, E2]. "
+                                      "It validates the incoming format first [E1]. It calls `publishNow` [E2]. "
+                                      "The service stores data with save [E2]. It returns what save gives back. "
+                                      "Data is passed to save [E2]. The create export is listed here [E1]."}]}
+    page = wiki.validate_page(json.dumps(reply), evidence)
+    assert page["summary"] == "The `create` method saves data [E2]." and page["removed"] == 4
+    body = page["sections"][0]["body"]
+    assert "[E1][E2]" in body and "validates" not in body and "publishNow" not in body and "gives back" not in body
+    with pytest.raises(ValueError):  # nothing left once the cited excerpt was never sent
+        wiki.validate_page(json.dumps(reply), evidence[:0])
+
+
+def test_route_addresses_include_framework_prefixes() -> None:
+    sources = {
+        "main.ts": "app.setGlobalPrefix('api');\n",
+        "tag.controller.ts": "@Controller('tags')\nclass T { @Get() all() {} }\n",
+        "server.js": "const v1 = require('./v1');\napp.use('/rest', v1);\n",
+        "v1.js": "router.use('/users', require('./users'));\n",
+        "users.js": "router.get('/:id', (req, res) => {});\n",
+        "next.config.js": "module.exports = { basePath: '/docs' };\n",
+        "app/api/ping/route.ts": "export async function GET() {}\n",
+    }
+    targets = {("server.js", "./v1"): "v1.js", ("v1.js", "./users"): "users.js"}
+    labels = {route.label for route in wiki.find_routes(sources, targets)}
+    assert labels == {"GET /api/tags", "GET /rest/users/:id", "GET /docs/api/ping"}
+
+
+def test_filler_verbs_are_ignored_only_by_the_keyword_gate(env) -> None:
+    root, _model, _client = env
+    question = "How does it know how register saves the name?"
+    with open_lexical_index(root) as index:
+        relaxed, strict = (retrieval.retrieve(index, question, mode="lexical", filter_stop_words=True,
+                                              require_coverage=True, ignore_filler=flag) for flag in (True, False))
+    assert "know" not in relaxed.hits[0].match_reasons[-1] and relaxed.hits[0].match_reasons[-1].endswith("concepts")
+    assert int(relaxed.hits[0].match_reasons[-1].split("/")[1].split()[0]) == \
+        int(strict.hits[0].match_reasons[-1].split("/")[1].split()[0]) - 1
 
 
 def test_consent_preview_generation_cache_and_refresh(env) -> None:

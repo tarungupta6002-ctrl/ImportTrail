@@ -146,10 +146,10 @@ def run(out: Path, approve: str, transport=None, sleep=time.sleep) -> list[dict]
                     if usage else item["max_output_tokens"])
         row["usd"] = round(_cost(used_in, used_out), 6)
         spent += row["usd"]
-        if item["id"] == "page" and "answer" in row:
-            known = {e["id"] for e in json.loads(item["messages"][-1]["content"])["evidence"]}
+        if item["id"].startswith("page") and "answer" in row:
+            sent = json.loads(item["messages"][-1]["content"])
             try:
-                validate_page(row["answer"], known)
+                validate_page(row["answer"], sent["evidence"], facts=sent["page"].get("routes", ()))
                 row["citations_valid"] = True
             except ValueError as error:
                 row["citations_valid"] = False

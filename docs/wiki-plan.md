@@ -16,6 +16,12 @@ Status: the three milestones are implemented behind `IMPORTTRAIL_WIKI=1` (off by
 | `IMPORTTRAIL_WIKI_DAILY_TOKENS` | tokens per day, all visitors | 2,500,000 |
 | `IMPORTTRAIL_WIKI_VISITOR_DAILY_REQUESTS` | requests per day, one visitor | 40 |
 
+Generated pages are checked sentence by sentence (`rag/wiki_verify.py`): a sentence is removed when it has no valid citation, names something its cited code does not contain, claims a behaviour that code does not show, or speaks for the whole repository on a feature page. A page losing half its sentences is refused. These are lexical checks, not proof of meaning.
+
+Route addresses include a NestJS global prefix, Express mount and Fastify register prefixes, and a Next.js base path.
+
+To compare chat with and without wiki summaries: `evaluation/wiki_live/compare.py`.
+
 Not built from the plan below: the browser (IndexedDB) copy and the JSON export.
 
 ## Principle

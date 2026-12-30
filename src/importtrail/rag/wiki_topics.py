@@ -11,6 +11,7 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from pathlib import PurePosixPath
 import re
+from typing import Any
 
 _LAYERS = {"controllers", "controller", "routes", "router", "models", "model", "services", "service",
            "handlers", "views", "middleware", "middlewares", "repositories", "entities", "schemas",
@@ -33,6 +34,15 @@ _DECORATOR = re.compile(r"@(Get|Post|Put|Patch|Delete)\s*\(\s*(?:['\"`]([^'\"`\n
 _EXPORTED_METHOD = re.compile(r"export\s+(?:async\s+)?(?:function|const)\s+(GET|POST|PUT|PATCH|DELETE)\b")
 _REQUIRE = re.compile(r"(?:const|let|var)\s+(\w+|\{[^}]*\})\s*=\s*require\(\s*['\"]([^'\"]+)['\"]")
 _IMPORT = re.compile(r"import\s+([^'\";]+?)\s+from\s*['\"]([^'\"]+)['\"]")
+_GLOBAL_PREFIX = re.compile(r"\.setGlobalPrefix\s*\(\s*['\"`]([^'\"`\n]*)['\"`]")
+_BASE_PATH = re.compile(r"\bbasePath\s*:\s*['\"`](/[^'\"`\n]*)['\"`]")
+_MOUNT = re.compile(
+    rf"\b{_RECEIVER}\s*\.\s*use\s*\(\s*(?:['\"`](/[^'\"`\n]*)['\"`]\s*,\s*)?"
+    r"(?:require\(\s*['\"]([^'\"]+)['\"]\s*\)|([A-Za-z_$][\w$]*))\s*\)")
+_REGISTER = re.compile(
+    r"\.register\s*\(\s*(?:require\(\s*['\"]([^'\"]+)['\"]\s*\)|([A-Za-z_$][\w$]*))\s*,"
+    r"\s*\{[^}]*\bprefix\s*:\s*['\"`](/[^'\"`\n]*)['\"`]")
+_ROUTING = re.compile(rf"@(?:Controller|Get|Post|Put|Patch|Delete)\b|\b{_RECEIVER}\s*\.\s*(?:get|post|put|patch|delete)\s*\(\s*['\"`]/")
 _WORD = re.compile(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+|\d+")
 
 
@@ -58,6 +68,7 @@ class Route:
     url: str
     declared_in: str
     handler: str
+    local: str = ""  # the address as written, before any prefix
 
     @property
     def label(self) -> str:
@@ -89,8 +100,53 @@ def _file_url(path: str) -> str | None:
     return "/" + "/".join(part for part in parts if not part.startswith("("))
 
 
+def declares_routes(text: str) -> bool:
+    return bool(_ROUTING.search(text))
+
+
+def _sets_prefix(text: str) -> bool:
+    """A real prefix: not every ``use('/x', ...)``, which also serves static files and middleware."""
+    return bool(_GLOBAL_PREFIX.search(text) or _BASE_PATH.search(text) or _REGISTER.search(text)
+                or any(address for address, _specifier, _name in _MOUNT.findall(text)))
+
+
+def prefix_chunks(chunks: Iterable[Any], limit: int = 1) -> list[Any]:
+    """The smallest chunk that sets an address prefix for routes declared elsewhere."""
+    found = sorted((c for c in chunks if _sets_prefix(c.text)), key=lambda c: (len(c.text), c.path, c.start_line))
+    return found[:limit]
+
+
+def _join(*parts: str) -> str:
+    return "/" + "/".join(part.strip("/") for part in parts if part.strip("/"))
+
+
+def _mounts(sources: Mapping[str, str], targets: Mapping[tuple[str, str], str]) -> dict[str, str]:
+    """The prefix under which each router file is mounted, following nested routers."""
+    parents: dict[str, tuple[str, str]] = {}
+    for path in sorted(sources):
+        names = _bindings(path, sources[path], targets)
+        found = [(address, specifier, name) for address, specifier, name in _MOUNT.findall(sources[path])]
+        found += [(address, specifier, name) for specifier, name, address in _REGISTER.findall(sources[path])]
+        for address, specifier, name in found:
+            child = targets.get((path, specifier)) if specifier else names.get(name)
+            if child and child != path:
+                parents.setdefault(child, (path, address))
+
+    def prefix(path: str, seen: frozenset[str]) -> str:
+        if path not in parents or path in seen:
+            return ""
+        parent, address = parents[path]
+        return _join(prefix(parent, seen | {path}), address)
+
+    return {path: prefix(path, frozenset()) for path in parents}
+
+
 def find_routes(sources: Mapping[str, str], targets: Mapping[tuple[str, str], str]) -> list[Route]:
-    """Routes declared by Express-like calls, NestJS decorators or file-based API folders."""
+    """Routes declared by Express-like calls, NestJS decorators or file-based API folders.
+
+    Addresses include the prefix a framework adds: a NestJS global prefix, the path a router
+    is mounted or registered under, and a Next.js base path.
+    """
     routes: list[Route] = []
     middleware: set[str] = set()
     for path in sorted(sources):
@@ -121,8 +177,25 @@ def find_routes(sources: Mapping[str, str], targets: Mapping[tuple[str, str], st
             inline = re.search(r"=>|\bfunction\b", arguments)
             middleware.update(used if inline else used[:-1])
             routes.append(Route(method, address, path, used[-1] if used and not inline else path))
-    # A file that runs before other handlers is middleware, even where it comes last.
-    return [replace(r, handler=r.declared_in) if r.handler in middleware else r for r in routes]
+    everything = "\n".join(sources[path] for path in sorted(sources))
+    global_prefix = next(iter(_GLOBAL_PREFIX.findall(everything)), "")
+    base_path = next((found for path in sorted(sources) if PurePosixPath(path).name.startswith("next.config.")
+                      for found in _BASE_PATH.findall(sources[path])), "")
+    mounted = _mounts(sources, targets)
+
+    def full(route: Route) -> Route:
+        if _file_url(route.declared_in) is not None:
+            prefix = base_path
+        elif _CONTROLLER.search(sources[route.declared_in]):
+            prefix = global_prefix
+        else:
+            prefix = mounted.get(route.declared_in, "")
+        url = _join(prefix, route.url) if prefix else route.url
+        # A file that runs before other handlers is middleware, even where it comes last.
+        handler = route.declared_in if route.handler in middleware else route.handler
+        return replace(route, url=url, handler=handler, local=route.url)
+
+    return [full(route) for route in routes]
 
 
 def _url_word(url: str) -> str | None:
@@ -155,7 +228,7 @@ def find_features(files: Iterable[str], imports: Iterable[tuple[str, str]], rout
     for route in routes:
         term = file_stem(route.handler) if route.handler != route.declared_in else None
         if term is None or term in _GENERIC:
-            term = _url_word(route.url)
+            term = _url_word(route.local or route.url) or _url_word(route.url)
         if term is None and file_stem(route.declared_in) not in _GENERIC:
             term = file_stem(route.declared_in)
         if term is None or term in _GENERIC or len(term) < 2:

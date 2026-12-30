@@ -1,7 +1,8 @@
 /** Repository wiki endpoints. Errors keep the HTTP status and any retry delay. */
 
 export interface WikiCitation { id: string; path: string; start_line: number; end_line: number; excerpt_ranges: [number, number][]; code: string }
-export interface WikiContent { summary: string; sections: { heading: string; body: string }[]; citations: WikiCitation[] }
+export interface WikiContent {
+  removed?: number; summary: string; sections: { heading: string; body: string }[]; citations: WikiCitation[] }
 export interface WikiDiagram { nodes: { id: string; label: string; path?: string; page_id?: string; own?: boolean }[]; edges: [string, string][] }
 export interface WikiPage {
   id: string; title: string; description: string | null; section: string;

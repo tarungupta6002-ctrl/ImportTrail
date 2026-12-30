@@ -186,6 +186,17 @@ def _token_forms(raw: str) -> frozenset[str]:
     return frozenset(forms)
 
 
+# "How does the app know who ...": conversation, not something the code has to mention.
+_FILLER_VERBS = frozenset({"know", "knows", "known"})
+
+
+def _without_filler(groups: list[frozenset[str]], labels: list[str]) -> tuple[list[frozenset[str]], list[str]]:
+    kept = [(g, label) for g, label in zip(groups, labels) if label not in _FILLER_VERBS]
+    if not kept:
+        return groups, labels
+    return [g for g, _ in kept], [label for _, label in kept]
+
+
 def _text_token_set(text: str) -> set[str]:
     return set().union(*map(_token_forms, set(_QUERY_TERMS.findall(text))))
 
@@ -527,7 +538,7 @@ def _prefer_methods_over_parent_classes(
 def retrieve(index: SQLiteIndex, query: str, *, mode: RetrievalMode = "hybrid",
              provider: EmbeddingProvider | None = None, limit: int = 10,
              rrf_k: int = 60, filter_stop_words: bool = False,
-             require_coverage: bool = False) -> RetrievalReport:
+             require_coverage: bool = False, ignore_filler: bool = True) -> RetrievalReport:
     """Search stored chunks; never re-index or embed repository source.
 
     Semantic modes encode only the query with the explicitly supplied provider.
@@ -574,6 +585,8 @@ def retrieve(index: SQLiteIndex, query: str, *, mode: RetrievalMode = "hybrid",
                     fts_recall_scores = fts_scores
             if mode == "lexical" and filter_stop_words:
                 concept_groups, concept_labels = _concept_groups(query)
+                if ignore_filler:
+                    concept_groups, concept_labels = _without_filler(concept_groups, concept_labels)
                 if concept_groups:
                     query_words = {tok.lower() for tok in _QUERY_TERMS.findall(query)}
                     # Candidate selection: top weighted FTS5 recall matches plus path/symbol matches.
