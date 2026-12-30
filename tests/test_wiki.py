@@ -43,6 +43,8 @@ def env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
         monkeypatch.setenv(name, str(tmp_path / "cache"))
     monkeypatch.setenv("IMPORTTRAIL_WIKI", "1")
     monkeypatch.setenv("IMPORTTRAIL_WIKI_RPM", "100000")
+    monkeypatch.setenv("IMPORTTRAIL_WIKI_MAX_RPM", "100000")
+    monkeypatch.delenv("IMPORTTRAIL_WIKI_DIR", raising=False)
     monkeypatch.setenv("IMPORTTRAIL_WIKI_MODEL", "mock-model")
     monkeypatch.setenv("GEMINI_API_KEY", "server-key-for-tests")
     monkeypatch.delenv("IMPORTTRAIL_HOSTED", raising=False)
@@ -89,6 +91,52 @@ def test_structure_and_diagrams_need_no_model(env) -> None:
 def test_file_conventions_are_not_features() -> None:
     files = ["app/api/a/route.js", "app/api/b/route.js"] + [f"components/w{i}/contract.js" for i in range(13)]
     assert not [page for page in wiki.topics(files, []) if page.section == "Features"]
+
+
+def test_features_come_from_routes_handlers_and_module_folders() -> None:
+    sources = {
+        "app.js": "const users = require('./controllers/account');\nconst guard = require('./config/passport');\n"
+                  "app.get('/login', users.getLogin);\napp.post('/login', guard.check, users.postLogin);\n",
+        "article/article.controller.ts": "@Controller('articles')\nclass A { @Get('feed') feed() {} }\n",
+        "article/article.service.ts": "export class ArticleService {}\n",
+        "article/dto/create.ts": "export class CreateDto {}\n",
+    }
+    targets = {("app.js", "./controllers/account"): "controllers/account.js",
+               ("app.js", "./config/passport"): "config/passport.js"}
+    files = [*sources, "controllers/account.js", "config/passport.js"]
+    pages = {p.title: p for p in wiki.topics(files, [], wiki.find_routes(sources, targets))
+             if p.section == "Features"}
+    assert pages["Account"].routes == ("GET /login", "POST /login")
+    assert set(pages["Article"].files) == {"article/article.controller.ts", "article/article.service.ts",
+                                            "article/dto/create.ts"}
+    assert "Passport" not in pages
+
+
+def test_guidance_reorders_only_and_keeps_the_gate(env, monkeypatch: pytest.MonkeyPatch) -> None:
+    root, _model, _client = env
+    with open_lexical_index(root) as index:
+        plan = wiki.build_plan(index)
+        monkeypatch.setattr(wiki, "analyze_repository", lambda _root: pytest.fail("plan was not cached"))
+        assert wiki.build_plan(index).pages == plan.pages
+        assert "controllers/user.js" in wiki.guide(plan, "How does user register work?")
+        verdicts = {}
+        for flag in ("0", "1"):
+            monkeypatch.setenv("IMPORTTRAIL_WIKI", flag)
+            verdicts[flag] = [preview_codebase_evidence(index, q, provider="mock", model="mock-1").status
+                              for q in ("How does register save the user name?",
+                                        "Which colour theme does the user screen use?")]
+    assert verdicts["0"] == verdicts["1"] == ["ready", "insufficient_evidence"]
+
+
+def test_budget_survives_restart_and_minute_ceiling(env, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.setenv("IMPORTTRAIL_WIKI_DIR", str(tmp_path / "disk"))
+    monkeypatch.delenv("IMPORTTRAIL_WIKI_MAX_RPM")
+    for _ in range(12):
+        wiki.consume_budget("v", 10, pace=False)
+    assert (tmp_path / "disk" / "wiki.sqlite3").is_file()
+    with pytest.raises(wiki.WikiError) as refused:  # a new connection still sees all twelve
+        wiki.consume_budget("v", 10, pace=False)
+    assert refused.value.status_code == 429 and refused.value.retry_after
 
 
 def test_consent_preview_generation_cache_and_refresh(env) -> None:

@@ -26,6 +26,7 @@ from typing import Any
 from importtrail.analysis import analyze_repository
 from importtrail.ml.models import Chunk
 from importtrail.rag.experimental import project_overview
+from importtrail.rag.project_docs import document_chunks, load_documents
 from importtrail.rag.llm import LLMMessage, LLMProvider
 from importtrail.rag.qa import (_budgeted_tokens, _clean_for_llm, _estimate_tokens,
                                 _pack_chunk_excerpts, compute_snapshot_id)
@@ -33,6 +34,7 @@ from importtrail.rag.retrieval import (_concept_groups, _fresh_paths, _is_non_pr
                                        _is_type_only_path, _text_token_set)
 from importtrail.rag.service import open_lexical_index
 from importtrail.rag.storage import SQLiteIndex, _cache_root
+from importtrail.rag.wiki_topics import find_features, find_routes, words
 
 MAX_PAGES = 16
 MAX_INPUT_TOKENS = 10_000
@@ -46,18 +48,11 @@ _CHAT_PUBLIC_SECONDS = 3_600
 
 _TEST_PATH = re.compile(r"(^|/)(tests?|__tests__|__mocks__|spec|fixtures?|e2e)/|\.(test|spec)\.[cm]?[jt]sx?$", re.I)
 _WRAPPERS = {"src", "lib", "app", "source", "server", "client", "packages", "apps"}
-_LAYERS = {"controllers", "controller", "routes", "router", "models", "model", "services", "service",
-           "handlers", "views", "middleware", "middlewares", "repositories", "entities", "schemas",
-           "store", "stores", "reducers", "actions", "hooks", "components", "pages", "api", "resolvers"}
-_ROLE_SUFFIX = re.compile(
-    r"(?:[._-](?:controller|service|model|routes?|router|module|entity|dto|schema|middleware|handler|resolver|"
-    r"repository|store|slice)|(?<=[a-z])(?:Controller|Service|Model|Routes?|Router|Handler|Repository))$", re.I)
-_GENERIC_STEMS = {"index", "main", "app", "util", "type", "config", "constant", "helper", "common",
-                  # Framework file conventions, not feature names.
-                  "route", "page", "layout", "loading", "error", "template", "default"}
-# A stem repeated in more files than this is a naming convention, not one feature.
-_MAX_FEATURE_FILES = 12
 _GENERATED = re.compile(r"\.(generated|gen)\.[a-z]+$", re.I)
+_PLAN_VERSION = "2"
+_MAX_FEATURES = 10
+_MAX_PLANS = 32
+_HARD_RPM = 12
 _CITATION = re.compile(r"\[(E[1-9][0-9]*)\]")
 
 _PAGE_SYSTEM = (
@@ -121,7 +116,9 @@ def repository_key(root: Path, snapshot_id: str) -> RepositoryKey:
 
 @contextmanager
 def _database() -> Iterator[sqlite3.Connection]:
-    path = _cache_root() / "wiki" / "wiki.sqlite3"
+    # A host with a temporary home directory can point this at a persistent disk.
+    configured = os.environ.get("IMPORTTRAIL_WIKI_DIR", "").strip()
+    path = (Path(configured) if configured else _cache_root() / "wiki") / "wiki.sqlite3"
     path.parent.mkdir(parents=True, exist_ok=True)
     connection = sqlite3.connect(path, timeout=5.0, isolation_level=None)
     try:
@@ -130,7 +127,10 @@ def _database() -> Iterator[sqlite3.Connection]:
             "model TEXT, body TEXT, created REAL, PRIMARY KEY (repo, commit_sha, page_id));"
             "CREATE TABLE IF NOT EXISTS public_repos (repo TEXT PRIMARY KEY, checked REAL);"
             "CREATE TABLE IF NOT EXISTS usage (day TEXT, scope TEXT, requests INTEGER, tokens INTEGER, "
-            "last REAL, PRIMARY KEY (day, scope));")
+            "last REAL, PRIMARY KEY (day, scope));"
+            "CREATE TABLE IF NOT EXISTS plans (repo TEXT, fingerprint TEXT, body TEXT, created REAL, "
+            "PRIMARY KEY (repo, fingerprint));"
+            "CREATE TABLE IF NOT EXISTS calls (at REAL);")
         yield connection
     finally:
         connection.close()
@@ -166,6 +166,7 @@ def purge(repo: str) -> None:
     with _database() as db:
         db.execute("DELETE FROM pages WHERE repo=?", (repo,))
         db.execute("DELETE FROM public_repos WHERE repo=?", (repo,))
+        db.execute("DELETE FROM plans WHERE repo=?", (repo,))
 
 
 def verify_public(client: Any, key: RepositoryKey) -> bool:
@@ -204,7 +205,8 @@ def _limit(name: str, default: int) -> int:
 def consume_budget(visitor: str, tokens: int, *, pace: bool = True) -> None:
     """Reserve one model request within per-minute, per-visitor and daily limits, or raise."""
     day, now = datetime.now(timezone.utc).strftime("%Y-%m-%d"), time.time()
-    gap = 60 / _limit("IMPORTTRAIL_WIKI_RPM", 6)
+    ceiling = _limit("IMPORTTRAIL_WIKI_MAX_RPM", _HARD_RPM)
+    gap = 60 / min(_limit("IMPORTTRAIL_WIKI_RPM", 6), ceiling)
     limits = {"all": (_limit("IMPORTTRAIL_WIKI_DAILY_REQUESTS", 250),
                       _limit("IMPORTTRAIL_WIKI_DAILY_TOKENS", 2_500_000)),
               "visitor:" + visitor: (_limit("IMPORTTRAIL_WIKI_VISITOR_DAILY_REQUESTS", 40),
@@ -216,6 +218,11 @@ def consume_budget(visitor: str, tokens: int, *, pace: bool = True) -> None:
             if pace and last and now - last < gap:
                 raise WikiError("Wiki requests are paced for the model's rate limit.", 429,
                                 retry_after=math.ceil(gap - (now - last)))
+            db.execute("DELETE FROM calls WHERE at<=?", (now - 60,))
+            recent, oldest = db.execute("SELECT COUNT(*), MIN(at) FROM calls").fetchone()
+            if recent >= ceiling:  # a hard window that retries also count against
+                raise WikiError("The model's per-minute limit is reached.", 429,
+                                retry_after=max(1, math.ceil(oldest + 60 - now)))
             for scope, (requests, budget) in limits.items():
                 row = db.execute("SELECT requests, tokens FROM usage WHERE day=? AND scope=?", (day, scope)).fetchone()
                 if row and (row[0] >= requests or row[1] + tokens > budget):
@@ -224,6 +231,7 @@ def consume_budget(visitor: str, tokens: int, *, pace: bool = True) -> None:
                 db.execute("INSERT INTO usage VALUES (?,?,1,?,?) ON CONFLICT(day, scope) DO UPDATE SET "
                            "requests=requests+1, tokens=tokens+excluded.tokens, last=excluded.last",
                            (day, scope, tokens, now))
+            db.execute("INSERT INTO calls VALUES (?)", (now,))
             db.execute("COMMIT")
         except BaseException:
             db.execute("ROLLBACK")
@@ -241,6 +249,8 @@ class Page:
     title: str
     section: str
     files: tuple[str, ...]
+    terms: tuple[str, ...] = ()
+    routes: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -253,6 +263,7 @@ class Plan:
     hashes: dict[str, str]
     imports: tuple[tuple[str, str], ...]
     root: Path
+    documents: tuple[Chunk, ...] = ()
 
     def page(self, page_id: str) -> Page:
         for page in self.pages:
@@ -262,19 +273,14 @@ class Plan:
 
 
 def _title(text: str) -> str:
-    words = re.sub(r"([a-z0-9])([A-Z])", r"\1 \2", text.strip("()[]")).replace("_", " ").replace("-", " ").split()
-    return " ".join(word[:1].upper() + word[1:] for word in words) or "Core"
+    words_ = re.sub(r"([a-z0-9])([A-Z])", r"\1 \2", text.strip("()[]")).replace("_", " ").replace("-", " ").split()
+    return " ".join(word[:1].upper() + word[1:] for word in words_) or "Core"
 
 
-def _stem(path: str) -> str:
-    name = PurePosixPath(path).name.rsplit(".", 1)[0]
-    name = _ROLE_SUFFIX.sub("", name)
-    return name[:-1].lower() if name.lower().endswith("s") and len(name) > 3 else name.lower()
-
-
-def topics(files: Iterable[str], imports: Iterable[tuple[str, str]]) -> list[Page]:
-    """Overview, features that span layer folders, then code areas by folder."""
-    files = sorted(files)
+def topics(files: Iterable[str], imports: Iterable[tuple[str, str]],
+           routes: Iterable[Any] = (), symbols: dict[str, list[str]] | None = None) -> list[Page]:
+    """Overview, features found from routes and layers, then the remaining code by folder."""
+    files, imports = sorted(files), list(imports)
     degree: dict[str, int] = {}
     for _source, target in imports:
         degree[target] = degree.get(target, 0) + 1
@@ -282,36 +288,35 @@ def topics(files: Iterable[str], imports: Iterable[tuple[str, str]]) -> list[Pag
     def ranked(members: Iterable[str]) -> tuple[str, ...]:
         return tuple(sorted(members, key=lambda path: (-degree.get(path, 0), path.count("/"), path)))
 
-    stems: dict[str, list[str]] = {}
-    for path in files:
-        if set(part.lower() for part in PurePosixPath(path).parts[:-1]) & _LAYERS:
-            stems.setdefault(_stem(path), []).append(path)
-    features = {stem: members for stem, members in stems.items()
-                if stem not in _GENERIC_STEMS and len(members) <= _MAX_FEATURE_FILES and len({str(PurePosixPath(p).parent) for p in members}) >= 2}
-    used = {path for members in features.values() for path in members}
+    features = find_features(files, imports, routes, symbols or {})[:_MAX_FEATURES]
+    used = {path for feature in features for path in feature.files}
     areas: dict[str, list[str]] = {}
     for path in files:
         if path in used:
             continue
         folders = [part for part in PurePosixPath(path).parts[:-1] if part.lower() not in _WRAPPERS]
         areas.setdefault(folders[0] if folders else "", []).append(path)
-    groups = [("Features", stem, members) for stem, members in features.items()]
-    groups += [("Code areas", folder, members) for folder, members in areas.items()]
-    groups.sort(key=lambda g: (-(len(g[2]) + sum(degree.get(p, 0) for p in g[2])), g[1]))
-    kept, rest = groups[:MAX_PAGES - 2], groups[MAX_PAGES - 2:]
-    if rest:
-        kept.append(("Code areas", "other modules", [path for group in rest for path in group[2]]))
-    kept.sort(key=lambda g: (g[0] != "Features",))
+    rest_groups = sorted(areas.items(), key=lambda g: (-(len(g[1]) + sum(degree.get(p, 0) for p in g[1])), g[0]))
+    room = max(1, MAX_PAGES - 1 - len(features))
+    if len(rest_groups) > room:
+        other = [path for _name, members in rest_groups[room - 1:] for path in members]
+        rest_groups = rest_groups[:room - 1] + [("other modules", other)]
     entry = sorted((p for p in files if not degree.get(p)), key=lambda p: (p.count("/"), p))[:6]
     pages = [Page("overview", "Overview", "Start here", tuple(entry or files[:6]))]
-    for section, name, members in kept:
-        identifier = f"{'feature' if section == 'Features' else 'area'}-{sha256(name.encode()).hexdigest()[:10]}"
-        pages.append(Page(identifier, _title(name), section, ranked(members)))
+    for feature in features:
+        pages.append(Page(f"feature-{sha256(feature.term.encode()).hexdigest()[:10]}", _title(feature.term),
+                          "Features", ranked(feature.files), (feature.term,), tuple(feature.routes[:12])))
+    for name, members in rest_groups:
+        pages.append(Page(f"area-{sha256(name.encode()).hexdigest()[:10]}", _title(name), "Code areas",
+                          ranked(members), tuple(sorted(words(name)))))
     return pages
 
 
 def build_plan(index: SQLiteIndex) -> Plan:
-    """Read the indexed repository and decide pages, without any model."""
+    """Read the indexed repository and decide pages, without any model.
+
+    Grouping is the slow part, so it is cached until a source file or document changes.
+    """
     with index.snapshot():
         files, chunks = index.list_files(), index.list_chunks()
     root = Path(index.metadata.repository_root)
@@ -320,12 +325,40 @@ def build_plan(index: SQLiteIndex) -> Plan:
         _is_non_prod_path(f.path) or _TEST_PATH.search(f.path) or _is_type_only_path(f.path) or _GENERATED.search(f.path))}
     if not code:
         raise WikiError("No source files are indexed for a wiki.", 404)
-    analysis = analyze_repository(root)
-    imports = tuple(sorted({(d.source, d.target) for d in analysis.dependencies
-                            if d.source in code and d.target in code and d.source != d.target}))
-    return Plan(repository_key(root, compute_snapshot_id(index)), tuple(topics(code, imports)),
-                tuple(chunk for chunk in chunks if chunk.path in code),
-                {f.path: f.content_hash for f in files if f.path in fresh}, imports, root)
+    key = repository_key(root, compute_snapshot_id(index))
+    hashes = {f.path: f.content_hash for f in files if f.path in fresh}
+    documents = load_documents(root)
+    fingerprint = sha256(json.dumps([_PLAN_VERSION, sorted((p, hashes[p]) for p in code), documents]).encode()).hexdigest()
+    with _database() as db:
+        row = db.execute("SELECT body FROM plans WHERE repo=? AND fingerprint=?", (key.repo, fingerprint)).fetchone()
+    if row:
+        saved = json.loads(row[0])
+        pages = tuple(Page(p[0], p[1], p[2], tuple(p[3]), tuple(p[4]), tuple(p[5])) for p in saved["pages"])
+        imports = tuple((source, target) for source, target in saved["imports"])
+    else:
+        analysis = analyze_repository(root)
+        edges = [d for d in analysis.dependencies if d.source in code and d.target in code and d.source != d.target]
+        imports = tuple(sorted({(d.source, d.target) for d in edges}))
+        targets = {(d.source, d.specifier): d.target for d in edges}
+        sources = {}
+        for path in code:
+            try:
+                sources[path] = (root / path).read_text(encoding="utf-8", errors="replace")[:200_000]
+            except OSError:
+                continue
+        symbols: dict[str, list[str]] = {}
+        for chunk in chunks:
+            if chunk.path in code and chunk.name and chunk.kind != "module":
+                symbols.setdefault(chunk.path, []).append(chunk.name)
+        pages = tuple(topics(code, imports, find_routes(sources, targets), symbols))
+        body = {"pages": [[p.id, p.title, p.section, p.files, p.terms, p.routes] for p in pages], "imports": imports}
+        with _database() as db:
+            db.execute("INSERT OR REPLACE INTO plans VALUES (?,?,?,?)",
+                       (key.repo, fingerprint, json.dumps(body), time.time()))
+            db.execute("DELETE FROM plans WHERE rowid NOT IN (SELECT rowid FROM plans ORDER BY created DESC LIMIT ?)",
+                       (_MAX_PLANS,))
+    return Plan(key, pages, tuple(chunk for chunk in chunks if chunk.path in code), hashes, imports, root,
+                tuple(document_chunks(documents)))
 
 
 def diagram(plan: Plan, page: Page) -> dict[str, list[Any]]:
@@ -386,7 +419,12 @@ def page_payload(plan: Plan, page: Page) -> Payload:
     if page.id == "overview":
         ordered = project_overview(plan.root) + ordered
     evidence: list[dict[str, Any]] = []
-    header = {"title": page.title, "section": page.section}
+    header: dict[str, Any] = {"title": page.title, "section": page.section}
+    if page.routes:
+        header["routes"] = [_clean_for_llm(route) for route in page.routes]
+    if page.section == "Features":  # one documentation section that talks about this feature
+        mentioned = [c for c in plan.documents if set(page.terms) & words(c.text)]
+        ordered = ordered[:1] + mentioned[:1] + ordered[1:]
     nodes = {n["id"]: n["label"] for n in diagram(plan, page)["nodes"]}
     links = [[_clean_for_llm(nodes[s]), _clean_for_llm(nodes[t])] for s, t in diagram(plan, page)["edges"]][:20]
 
@@ -434,7 +472,8 @@ def read_wiki(plan: Plan) -> dict[str, Any]:
         body = _cached(plan.key, page.id, page_payload(plan, page).digest)
         pages.append({"id": page.id, "title": named.get("title") or page.title,
                       "description": named.get("summary"), "section": page.section,
-                      "files": outline_of(page, plan), "diagram": diagram(plan, page), "content": body})
+                      "routes": list(page.routes), "files": outline_of(page, plan),
+                      "diagram": diagram(plan, page), "content": body})
     return {"commit": plan.key.commit, "shared": plan.key.shared, "pages": pages}
 
 
@@ -545,7 +584,37 @@ def generate(plan: Plan, page_id: str, *, model: str, consent_digest: str, visit
         _GENERATING.release()
 
 
-# --- macro context for chat --------------------------------------------------------------------
+# --- guidance and macro context for chat --------------------------------------------------------
+
+
+def _summaries(plan: Plan) -> dict[str, str]:
+    """Summaries of local pages whose cited files are unchanged. Shared pages need a public check first."""
+    if plan.key.shared:
+        return {}
+    with _database() as db:
+        rows = db.execute("SELECT page_id, body FROM pages WHERE repo=? ORDER BY created", (plan.key.repo,)).fetchall()
+    found = {}
+    for page_id, raw in rows:
+        body = json.loads(raw)
+        if page_id != "outline" and all(plan.hashes.get(p) == h for p, h in (body.get("files") or {}).items()):
+            found[page_id] = body["summary"]
+    return found
+
+
+def guide(plan: Plan, question: str) -> set[str]:
+    """Files of the pages whose name, routes or cached summary speak about the question.
+
+    This only tells retrieval where to look first. It never decides whether there is evidence.
+    """
+    groups = _concept_groups(question)[0]
+    summaries = _summaries(plan)
+    scored = []
+    for position, page in enumerate(plan.pages[1:]):
+        said = _text_token_set(" ".join([page.title, *page.terms, *page.routes, summaries.get(page.id, "")]))
+        matched = sum(bool(group & said) for group in groups)
+        if matched:
+            scored.append((-matched, position, page))
+    return {path for *_rank, page in sorted(scored, key=lambda item: item[:2])[:2] for path in page.files}
 
 
 def related(index: SQLiteIndex, question: str, evidence_paths: Iterable[str]) -> list[dict[str, Any]]:

@@ -5,6 +5,7 @@ export interface WikiContent { summary: string; sections: { heading: string; bod
 export interface WikiDiagram { nodes: { id: string; label: string; path?: string; page_id?: string; own?: boolean }[]; edges: [string, string][] }
 export interface WikiPage {
   id: string; title: string; description: string | null; section: string;
+  routes?: string[];
   files: { path: string; symbols: string[]; used_by: number }[];
   diagram: WikiDiagram; content: WikiContent | null;
 }

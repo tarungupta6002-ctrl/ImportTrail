@@ -1,6 +1,6 @@
 /** Three-column repository wiki: topics, page and source. Structure is free; AI pages need consent. */
 import dagre from '@dagrejs/dagre';
-import { Background, Controls, ReactFlow, type Edge, type Node } from '@xyflow/react';
+import { Background, Controls, Position, ReactFlow, type Edge, type Node } from '@xyflow/react';
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import '@xyflow/react/dist/style.css';
 import { githubSource } from '../api/client';
@@ -30,6 +30,7 @@ function layout(diagram: WikiDiagram): { nodes: Node[]; edges: Edge[] } {
   return {
     nodes: diagram.nodes.map((node) => ({
       id: node.id, data: { label: node.label }, className: node.own === false ? 'external-node' : 'file-node',
+      sourcePosition: Position.Right, targetPosition: Position.Left,
       position: { x: graph.node(node.id).x - 90, y: graph.node(node.id).y - 22 }, style: { width: 180 },
     })),
     edges: diagram.edges.map(([source, target]) => ({ id: `${source}>${target}`, source, target })),
@@ -197,6 +198,10 @@ export function WikiPanel({ root, github, onRunLexicalIndex, onSelectFile }: Pro
             </section>)}
             <small>Written by AI. Each citation shows where a statement comes from; check it before relying on it.</small>
           </> : <p>No AI explanation yet. The files and connections below come directly from the code.</p>}
+          {!!page.routes?.length && <>
+            <h4>Web addresses handled here</h4>
+            <ul>{page.routes.map((route) => <li key={route}><code>{route}</code></li>)}</ul>
+          </>}
           {flow && <>
             <h4>{page.id === 'overview' ? 'How the parts connect' : 'Which file uses which'}</h4>
             <div className="wiki-diagram">

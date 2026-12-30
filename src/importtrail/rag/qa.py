@@ -848,6 +848,32 @@ _WIKI_NOTE = (" wiki_summaries are machine-written orientation, not evidence: ne
               "and never state a claim that only they support.")
 
 
+_WIKI_PLACES = 3  # how many ranks a chunk moves up when the wiki points at its file
+
+
+def _wiki_guidance(index: SQLiteIndex, question: str) -> set[str]:
+    """Files the wiki associates with a question; empty when the wiki is off or unavailable."""
+    if os.environ.get("IMPORTTRAIL_WIKI", "").strip() != "1":
+        return set()
+    from importtrail.rag import wiki
+    try:
+        return wiki.guide(wiki.build_plan(index), question)
+    except (RuntimeError, OSError, ValueError, sqlite3.Error):
+        return set()
+
+
+def _prefer_paths(candidates: list[Any], preferred: set[str]) -> list[Any]:
+    """Reorder candidates that already passed the evidence gate, keeping the best hit first.
+
+    Only the order changes, so this can neither create evidence nor turn a refusal into an answer.
+    """
+    if not preferred:
+        return candidates
+    ranked = sorted(enumerate(candidates[1:], 1), key=lambda pair: (
+        pair[0] - (_WIKI_PLACES + 0.5 if pair[1][0].path in preferred else 0), pair[0]))
+    return candidates[:1] + [item for _rank, item in ranked]
+
+
 def _fair_shares(needs: list[int], weights: list[float], total: int) -> list[int]:
     """Weighted max-min allocation: no need is exceeded and freed budget is redistributed."""
     shares = [0] * len(needs)
@@ -966,6 +992,7 @@ def _build_evidence_bundle(
             hints_accepted = len(valid_hint_ids)
 
         focus: dict[str, _LineRanges] = {}
+        preferred = _wiki_guidance(index, question)
 
         def distinct(raw: tuple[_Candidate, ...]) -> list[_Candidate]:
             wanted = {_symbol_key(item[0]) for item in raw if "#p" in item[0].id}
@@ -977,7 +1004,7 @@ def _build_evidence_bundle(
                             windows.setdefault(_symbol_key(chunk), []).append(chunk)
             symbols, matched = _distinct_symbols(raw, windows)
             focus.update(matched)
-            return symbols
+            return _prefer_paths(symbols, preferred)
 
         effective_retrieval: RetrievalKind = retrieval
         result: Any = None
