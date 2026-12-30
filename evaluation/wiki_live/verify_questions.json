@@ -1,0 +1,38 @@
+{
+ "nestjs-boilerplate": {
+  "kind": "NestJS backend",
+  "url": "https://github.com/brocoders/nestjs-boilerplate",
+  "commit": "9620f159eefe38f47747d02ab162852367c5472c",
+  "questions": [
+   {"id": "beginner-1", "question": "What does this project do and where does the application start?"},
+   {"id": "beginner-2", "question": "How does a user register with an email and password?"},
+   {"id": "flow", "question": "What happens from the login request to the access token being returned?"},
+   {"id": "followup", "question": "And how is that token refreshed later?", "follows": "flow"},
+   {"id": "unsupported", "question": "How are payments processed through Stripe?"}
+  ]
+ },
+ "nextjs-subscription-payments": {
+  "kind": "React/Next.js full-stack application",
+  "url": "https://github.com/vercel/nextjs-subscription-payments",
+  "commit": "bdd0813206e47e6b218d42f15a7976c8a0d3c3eb",
+  "questions": [
+   {"id": "beginner-1", "question": "What does this app do and which page does a visitor see first?"},
+   {"id": "beginner-2", "question": "How does a user sign in?"},
+   {"id": "flow", "question": "What happens after a customer clicks subscribe on a pricing plan until the subscription is saved in the database?"},
+   {"id": "followup", "question": "And what happens if that subscription is later cancelled?", "follows": "flow"},
+   {"id": "unsupported", "question": "How does the app send push notifications to mobile devices?"}
+  ]
+ },
+ "valtio": {
+  "kind": "JavaScript/TypeScript library",
+  "url": "https://github.com/pmndrs/valtio",
+  "commit": "05a4635d20f031eba0bf56c67b2f0343766150e3",
+  "questions": [
+   {"id": "beginner-1", "question": "What is this library for and what are its main functions?"},
+   {"id": "beginner-2", "question": "How do I create a state and read it in a React component?"},
+   {"id": "flow", "question": "How does a change to a proxy object end up re-rendering a component that uses useSnapshot?"},
+   {"id": "followup", "question": "And how does subscribe get notified about that change?", "follows": "flow"},
+   {"id": "unsupported", "question": "How does this library connect to a PostgreSQL database?"}
+  ]
+ }
+}
