@@ -465,6 +465,7 @@ export interface EvidencePreviewResponse {
   abstention_reason: string | null;
   message: string | null;
   semantic?: SemanticAssessment;
+  wiki_context?: string[];
 }
 
 export interface AnswerResponse {

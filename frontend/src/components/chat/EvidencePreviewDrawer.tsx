@@ -222,6 +222,12 @@ export function EvidencePreviewDrawer({
                 );
               })}
             </ul>
+            {preview.wiki_context && (
+              <div className="chat-wiki-context">
+                <strong>Also sent: wiki summaries (AI-written background, not evidence)</strong>
+                {preview.wiki_context.map((text) => <p key={text}>{text}</p>)}
+              </div>
+            )}
             {isRemoteProvider && !isWeak && (
               <div className="chat-consent-footer">
                 <label className={`chat-consent-label${needsConsentRetry && !consent ? ' chat-consent-attn' : ''}`}>

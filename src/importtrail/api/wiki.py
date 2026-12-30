@@ -1,0 +1,111 @@
+"""Wiki endpoints: free structure, previewed consent and one generated page per request."""
+
+from collections.abc import Callable
+from contextlib import AbstractContextManager
+import os
+from pathlib import Path
+from typing import Any
+
+from fastapi import APIRouter, HTTPException, Request
+from pydantic import BaseModel, Field
+from starlette.concurrency import run_in_threadpool
+
+from importtrail.rag import wiki
+from importtrail.rag.config import KEY_VARIABLES, load_local_env
+from importtrail.rag.hosted_chat import (client_ip_key, hosted_chat_enabled, parse_model_allowlist)
+from importtrail.rag.llm import GeminiProvider, LLMProvider, LLMProviderError
+from importtrail.rag.service import lexical_index_status, open_lexical_index
+
+
+class WikiRequest(BaseModel):
+    path: str = Field(min_length=1, max_length=4096)
+
+
+class WikiGenerateRequest(WikiRequest):
+    page_id: str = Field(min_length=1, max_length=64)
+    consent_digest: str = Field(min_length=1, max_length=64)
+    consent_remote_source: bool = False
+    consent_share: bool = False
+
+
+def wiki_model() -> tuple[str | None, str | None]:
+    """The server's Gemini model, or why generation is unavailable. Visitor keys are not accepted."""
+    load_local_env()
+    model = (os.environ.get("IMPORTTRAIL_WIKI_MODEL", "").strip()
+             or next(iter(parse_model_allowlist().get("gemini", ())), ""))
+    if not hosted_chat_enabled():
+        return None, "AI features are disabled on this server."
+    if not os.environ.get(KEY_VARIABLES["gemini"]) or not model:
+        return None, "The server has no Gemini key and model configured."
+    return model, None
+
+
+def make_provider(model: str) -> LLMProvider:
+    return GeminiProvider(model, max_output_tokens=wiki.MAX_OUTPUT_TOKENS, timeout=45)
+
+
+def create_wiki_router(hold_root: Callable[[str, Request], AbstractContextManager[Path]],
+                       github_client: Callable[[], Any]) -> APIRouter:
+    router = APIRouter(prefix="/api/wiki")
+
+    async def with_plan(path: str, request: Request, work: Callable[[wiki.Plan], Any]) -> Any:
+        if not wiki.wiki_enabled():
+            raise HTTPException(status_code=404, detail="The repository wiki is not enabled.")
+
+        def run() -> Any:
+            with hold_root(path, request) as root:
+                if not lexical_index_status(root)["indexed"]:
+                    raise HTTPException(status_code=409, detail="Index this repository first.")
+                with open_lexical_index(root) as index:
+                    plan = wiki.build_plan(index)
+                # Shared content is only read or written while the repository is verifiably public.
+                if not wiki.verify_public(github_client(), plan.key):
+                    raise HTTPException(status_code=403, detail="Could not confirm that this repository is public.")
+                return work(plan)
+
+        try:
+            return await run_in_threadpool(run)
+        except wiki.WikiError as error:
+            headers = {"Retry-After": str(error.retry_after)} if error.retry_after else None
+            raise HTTPException(status_code=error.status_code, detail=str(error), headers=headers) from error
+        except LLMProviderError as error:
+            raise HTTPException(status_code=502, detail="The model request failed. Try again later.") from error
+        except HTTPException:
+            raise
+        except (OSError, ValueError, RuntimeError) as error:
+            raise HTTPException(status_code=422, detail="The wiki could not be built for this repository.") from error
+
+    @router.get("/config")
+    async def config() -> dict[str, object]:
+        enabled = wiki.wiki_enabled()
+        model, reason = wiki_model() if enabled else (None, None)
+        return {"enabled": enabled, "model": model, "reason": reason}
+
+    @router.post("")
+    async def read(payload: WikiRequest, request: Request) -> dict[str, Any]:
+        return await with_plan(payload.path, request, wiki.read_wiki)
+
+    @router.post("/preview")
+    async def preview(payload: WikiRequest, request: Request) -> dict[str, Any]:
+        model, reason = wiki_model()
+        if not model:
+            raise HTTPException(status_code=409, detail=reason)
+        return await with_plan(payload.path, request, lambda plan: wiki.preview(plan, model))
+
+    @router.post("/generate")
+    async def generate(payload: WikiGenerateRequest, request: Request) -> dict[str, Any]:
+        model, reason = wiki_model()
+        if not model:
+            raise HTTPException(status_code=409, detail=reason)
+        visitor = client_ip_key(request.client.host if request.client else None,
+                                request.headers.get("x-forwarded-for"))
+
+        def work(plan: wiki.Plan) -> dict[str, Any]:
+            if not payload.consent_remote_source or (plan.key.shared and not payload.consent_share):
+                raise HTTPException(status_code=403, detail="Explicit consent is required.")
+            return wiki.generate(plan, payload.page_id, model=model, consent_digest=payload.consent_digest,
+                                 visitor=visitor, provider=lambda: make_provider(model))
+
+        return await with_plan(payload.path, request, work)
+
+    return router

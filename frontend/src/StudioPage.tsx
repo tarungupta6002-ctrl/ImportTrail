@@ -12,6 +12,7 @@ import { ImpactPanel } from './components/ImpactPanel';
 import { PanelSkeleton } from './components/Skeletons';
 
 const CodebaseChat = lazy(() => import('./components/CodebaseChat').then((module) => ({ default: module.CodebaseChat })));
+const WikiPanel = lazy(() => import('./components/WikiPanel').then((module) => ({ default: module.WikiPanel })));
 const MLDashboard = lazy(() => import('./components/ml/MLDashboard').then((module) => ({ default: module.MLDashboard })));
 
 export function StudioPage({ initialPath = '', initialReport = null, initialGitHub = null,
@@ -435,6 +436,8 @@ export function StudioPage({ initialPath = '', initialReport = null, initialGitH
               </aside>
             </section>
           }
+          <div id="studio-wiki"><Suspense fallback={null}><WikiPanel key={report.root} root={report.root} github={github}
+            onRunLexicalIndex={runSharedLexicalIndex} onSelectFile={selectNode} /></Suspense></div>
           <div id="studio-impact"><ImpactPanel report={impact} loading={impactLoading} error={impactError} /></div>
           <div id="studio-ml"><Suspense fallback={<PanelSkeleton label="Loading ML insights…" lines={4} />}><MLDashboard key={report.root} root={report.root} github={github}
             serverMode={serverMode} onSelectFile={selectNode}

@@ -15,6 +15,7 @@ import math
 import os
 from pathlib import Path
 import re
+import sqlite3
 from typing import Any, Literal
 
 from importtrail.ml.embeddings import EmbeddingProvider
@@ -679,6 +680,7 @@ class EvidencePreview:
     abstention_reason: AbstentionReason | None = None
     message: str | None = None
     semantic: SemanticAssessment | None = None
+    wiki_context: tuple[str, ...] = ()
 
     def to_dict(self) -> dict[str, Any]:
         """Return a JSON-native preview payload containing no secrets or server paths."""
@@ -703,6 +705,8 @@ class EvidencePreview:
         }
         if self.semantic is not None:
             payload["semantic"] = self.semantic.to_dict()
+        if self.wiki_context:
+            payload["wiki_context"] = list(self.wiki_context)
         return payload
 
 
@@ -837,6 +841,11 @@ class _EvidenceBundle:
     abstention_reason: AbstentionReason | None = None
     message: str | None = None
     semantic: SemanticAssessment | None = None
+    wiki_context: tuple[str, ...] = ()
+
+
+_WIKI_NOTE = (" wiki_summaries are machine-written orientation, not evidence: never cite them "
+              "and never state a claim that only they support.")
 
 
 def _fair_shares(needs: list[int], weights: list[float], total: int) -> list[int]:
@@ -1087,6 +1096,23 @@ def _build_evidence_bundle(
             widened = False
     candidates = overview + candidates
 
+    # Wiki pages about the accepted files add their cited source and, later, a summary. Both only
+    # exist once the gate has passed, so wiki text can never authorize an answer by itself.
+    pages: list[dict[str, Any]] = []
+    if os.environ.get("IMPORTTRAIL_WIKI", "").strip() == "1" and (assessment is None or assessment.confidence != "weak"):
+        from importtrail.rag import wiki
+        try:
+            pages = wiki.related(index, question, [item[0].path for item in candidates[:limit]])
+            if widened and pages:
+                have = {item[0].id for item in candidates}
+                spans = [c for page in pages for c in page.get("citations", ())]
+                with index.snapshot():
+                    cited = [chunk for chunk in index.list_chunks() if chunk.id not in have and any(
+                        chunk.path == c["path"] and chunk.start_line == c["start_line"] for c in spans)]
+                candidates = candidates + [(chunk, "lexical_match", (), (chunk.path,), (), ()) for chunk in cited[:4]]
+        except (RuntimeError, OSError, ValueError, sqlite3.Error):
+            pages = []
+
     citations: dict[str, AnswerCitation] = {}
     safe_question = _clean_for_llm(question)
     base_tokens = (
@@ -1181,6 +1207,14 @@ def _build_evidence_bundle(
 
     digest = _compute_evidence_digest(repo_scope, evidence)
     input_tokens = _calc_total_tokens(evidence)
+    wiki_context: tuple[str, ...] = ()
+    if pages:
+        summaries = tuple(_clean_for_llm(str(page["summary"]))[:600] for page in pages)
+        summaries = tuple(re.sub(r"\s*\[E[0-9]+\]", "", text) for text in summaries)  # its IDs are not ours
+        extra = _estimate_tokens(_WIKI_NOTE + json.dumps(summaries, ensure_ascii=False))
+        if max_input_tokens is None or _budgeted_tokens(input_tokens + extra) <= max_input_tokens:
+            wiki_context, input_tokens = summaries, input_tokens + extra
+            digest = sha256(json.dumps([digest, summaries]).encode("utf-8")).hexdigest()[:24]
     if assessment is not None and assessment.confidence == "weak":
         # Weak evidence is shown to the user but can never start a generation request.
         return _EvidenceBundle(
@@ -1191,7 +1225,7 @@ def _build_evidence_bundle(
     return _EvidenceBundle(
         "ready", effective_retrieval, out_dir, effective_query, snapshot_id,
         evidence, citations, digest, result.stale_files, hints_accepted, hints_rejected,
-        input_tokens, semantic=assessment,
+        input_tokens, semantic=assessment, wiki_context=wiki_context,
     )
 
 
@@ -1270,6 +1304,7 @@ def preview_codebase_evidence(
         abstention_reason=bundle.abstention_reason,
         message=bundle.message,
         semantic=bundle.semantic,
+        wiki_context=bundle.wiki_context,
     )
 
 
@@ -1425,12 +1460,14 @@ def ask_codebase(
             )
 
     safe_question = _clean_for_llm(question)
+    user_payload: dict[str, Any] = {"question": safe_question, "evidence": bundle.evidence}
+    if bundle.wiki_context:
+        user_payload["wiki_summaries"] = list(bundle.wiki_context)
     messages = (
-        LLMMessage("system", _SYSTEM),
+        LLMMessage("system", _SYSTEM + (_WIKI_NOTE if bundle.wiki_context else "")),
         *(LLMMessage(turn.role, _HISTORY_FRAME + _clean_for_llm(turn.content))
           for turn in history),
-        LLMMessage("user", json.dumps({"question": safe_question, "evidence": bundle.evidence},
-                                      ensure_ascii=False)),
+        LLMMessage("user", json.dumps(user_payload, ensure_ascii=False)),
     )
 
     if llm_provider.is_remote and not consent_remote_source:

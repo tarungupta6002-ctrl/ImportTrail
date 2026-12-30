@@ -24,6 +24,7 @@ from starlette.types import Scope
 from importtrail.analysis import analyze_repository
 from importtrail.api.graph_view import graph_payload
 from importtrail.api.ml import create_ml_router
+from importtrail.api.wiki import create_wiki_router
 from importtrail.api.schemas import (AnalyzeRequest, AnalyzeResponse, GitHubImportRequest,
                                      GitHubRefreshRequest, ImpactRequest,
                                      ImpactResponse, LexicalChatPreviewRequest,
@@ -40,6 +41,7 @@ from importtrail.ml.dashboard import (MLBusyError, MLLimitError, index_codebase_
 from importtrail.rag.hosted_chat import (ChatQuotaError, HostedChatGuard, chat_limits,
                                          client_ip_key, public_chat_config,
                                          validate_hosted_chat_choice)
+from importtrail.rag import wiki
 from importtrail.rag.llm import ollama_available
 from importtrail.rag.qa import ConsentMismatchError, ConversationTurn
 from importtrail.rag.service import (answer_codebase, answer_codebase_lexical,
@@ -386,6 +388,9 @@ async def lexical_chat_preview(
                 history = tuple(ConversationTurn(turn.role, turn.content)
                                 for turn in request.history)
                 repo_scope = request.path if request.path.startswith("gh:") else str(root)
+                if wiki.wiki_enabled() and request.path.startswith("gh:"):
+                    # Refreshes the visibility check that shared wiki summaries depend on.
+                    wiki.verify_public(_snapshots.client, wiki.repository_key(root, ""))
                 preview = preview_codebase_lexical(
                     root,
                     request.question,
@@ -819,6 +824,7 @@ def _resolve_static_dir() -> Path | None:
 
 
 app.include_router(create_ml_router(_validate_root, hold_root=_hold_root, is_hosted=_hosted))
+app.include_router(create_wiki_router(_hold_root, lambda: _snapshots.client))
 
 _static_dir = _resolve_static_dir()
 if _static_dir is not None:

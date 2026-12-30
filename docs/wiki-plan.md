@@ -1,6 +1,20 @@
 # Automatic Repository Wiki: implementation plan
 
-Status: proposal. Nothing here is implemented.
+Status: the three milestones are implemented behind `IMPORTTRAIL_WIKI=1` (off by default). AI generation has been tested only with a mocked model.
+
+## Enable it
+
+| Variable | Meaning | Default |
+| --- | --- | --- |
+| `IMPORTTRAIL_WIKI` | `1` turns the wiki on | off |
+| `GEMINI_API_KEY` | server-side key, needed for AI explanations (hosted chat must be enabled) | none |
+| `IMPORTTRAIL_WIKI_MODEL` | model for wiki pages | first allowlisted Gemini model |
+| `IMPORTTRAIL_WIKI_RPM` | model requests per minute | 6 |
+| `IMPORTTRAIL_WIKI_DAILY_REQUESTS` | requests per day, all visitors | 250 |
+| `IMPORTTRAIL_WIKI_DAILY_TOKENS` | tokens per day, all visitors | 2,500,000 |
+| `IMPORTTRAIL_WIKI_VISITOR_DAILY_REQUESTS` | requests per day, one visitor | 40 |
+
+Not built from the plan below: the browser (IndexedDB) copy and the JSON export.
 
 ## Principle
 Structure comes from code analysis. The model only explains it. Diagrams, file lists and links are computed, so they cannot be invented. Wiki text is never used as evidence.
