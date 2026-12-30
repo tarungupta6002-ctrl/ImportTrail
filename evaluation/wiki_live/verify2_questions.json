@@ -1,0 +1,53 @@
+{
+ "fastify-demo": {
+  "kind": "Fastify backend",
+  "url": "https://github.com/fastify/demo",
+  "pages": ["Login", "Assign"],
+  "commit": "d4ee38fa6bac369cddda762110b90829381ed7da",
+  "questions": [
+   {"id": "beginner-1", "question": "What does this project do and where does the application start?",
+    "expected": ["README.md", "src/server.ts", "src/app.ts"]},
+   {"id": "beginner-2", "question": "How are user passwords stored safely?",
+    "expected": ["src/plugins/app/password-manager.ts"]},
+   {"id": "flow", "question": "What happens when a user logs in, from the request until the session is saved?",
+    "expected": ["src/routes/api/auth/index.ts", "src/plugins/app/users/users-repository.ts", "src/plugins/app/password-manager.ts"]},
+   {"id": "followup", "question": "And how is that login checked on later requests?", "follows": "flow",
+    "expected": ["src/routes/api/autohooks.ts", "src/plugins/external/session.ts"]},
+   {"id": "unsupported", "question": "How does the app send an email when a task is assigned to someone?", "expected": []}
+  ]
+ },
+ "ai-chatbot": {
+  "kind": "Next.js full-stack application",
+  "url": "https://github.com/vercel/ai-chatbot",
+  "pages": ["Chat", "Auth"],
+  "commit": "a8989b522fa3672a2ae52f053105e40993b36ca1",
+  "questions": [
+   {"id": "beginner-1", "question": "What does this app do and which page does a visitor see first?",
+    "expected": ["README.md", "app/(chat)/page.tsx", "proxy.ts"]},
+   {"id": "beginner-2", "question": "How does a new user create an account?",
+    "expected": ["app/(auth)/register/page.tsx", "app/(auth)/actions.ts", "lib/db/queries.ts"]},
+   {"id": "flow", "question": "What happens after a user sends a chat message until the reply is shown and saved?",
+    "expected": ["app/(chat)/api/chat/route.ts", "hooks/use-active-chat.tsx", "lib/db/queries.ts"]},
+   {"id": "followup", "question": "And what limits how many of those messages they can send?", "follows": "flow",
+    "expected": ["app/(chat)/api/chat/route.ts", "lib/ai/entitlements.ts", "lib/ratelimit.ts"]},
+   {"id": "unsupported", "question": "How does the app charge users for a paid subscription with Stripe?", "expected": []}
+  ]
+ },
+ "p-queue": {
+  "kind": "TypeScript library",
+  "url": "https://github.com/sindresorhus/p-queue",
+  "pages": ["Core"],
+  "commit": "7f272ab5ff2254c0dc2537b7977e88ede1cd55e8",
+  "questions": [
+   {"id": "beginner-1", "question": "What is this library for and what are its main features?",
+    "expected": ["readme.md", "source/index.ts"]},
+   {"id": "beginner-2", "question": "How do I limit how many tasks run at the same time?",
+    "expected": ["readme.md", "source/index.ts"]},
+   {"id": "flow", "question": "What happens from calling add until the task has finished running?",
+    "expected": ["source/index.ts", "source/priority-queue.ts"]},
+   {"id": "followup", "question": "And how does a rate limit delay the next task?", "follows": "flow",
+    "expected": ["source/index.ts"]},
+   {"id": "unsupported", "question": "How does this library encrypt the data of each task?", "expected": []}
+  ]
+ }
+}

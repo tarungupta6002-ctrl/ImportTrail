@@ -4,6 +4,8 @@ python evaluation/wiki_live/verify.py pages REPOS_DIR OUT                  # off
 python evaluation/wiki_live/verify.py questions REPOS_DIR OUT [--mock]     # offline, stage 2
 python evaluation/wiki_live/verify.py run REPOS_DIR OUT/STAGE --approve DIGEST
 
+``--questions FILE`` (before the command) freezes another set of repositories and questions.
+
 The questions and pages are fixed before retrieval runs: a question the evidence gate refuses is
 recorded and costs no request; it is never replaced. ``run`` sends each frozen request once, with
 zero retries, at most 10 a minute, stopping at the first error (`--resume` sends only what has no result yet) (a follow-up is rebuilt with the real earlier answer and sent only
@@ -51,9 +53,12 @@ def _request(identifier: str, label: str, messages, max_output: int, **extra) ->
             "input_tokens_estimate": wiki._tokens(tuple(messages)), "messages": _stored(messages), **extra}
 
 
-def _pages_of(plan) -> list:
-    """Overview, then the first feature pages in plan order (other pages when there are too few)."""
+def _pages_of(plan, name: str) -> list:
+    """Overview, then the set's named pages, else the first feature pages in plan order."""
     overview, *rest = plan.pages
+    if named := QUESTIONS[name].get("pages"):
+        by_title = {page.title: page for page in rest}
+        return [overview, *(by_title[title] for title in named)]
     rest.sort(key=lambda page: page.section != "Features")  # stable: plan order inside each group
     return [overview, *rest[:FEATURE_PAGES]]
 
@@ -107,12 +112,12 @@ def pages(repos: Path, out: Path) -> None:
         plan = _plan(repos / name)
         messages, _digest = wiki._outline_payload(plan)
         requests.append(_request(f"{name}:outline", "page titles", messages, wiki.MAX_OUTPUT_TOKENS))
-        for page in _pages_of(plan):
+        for page in _pages_of(plan, name):
             payload = wiki.page_payload(plan, page)
             requests.append(_request(f"{name}:page:{page.id}", f"{page.section}: {page.title}",
                                      payload.messages, wiki.MAX_OUTPUT_TOKENS, wiki_digest=payload.digest))
         notes[name] = [f"{page.section}: {page.title}" for page in plan.pages]
-        print(f"{name}: {len(plan.pages)} planned pages; verifying {[p.title for p in _pages_of(plan)]}")
+        print(f"{name}: {len(plan.pages)} planned pages; verifying {[p.title for p in _pages_of(plan, name)]}")
     for item in requests:
         print(f"  {item['id']}: ~{item['input_tokens_estimate']} in")
     _freeze(out / "stage1-pages", requests, notes)
@@ -128,7 +133,7 @@ def _store_summaries(repos: Path, out: Path, mock: bool) -> None:
         replies = {row["id"]: row for row in json.loads((folder / "results.json").read_text(encoding="utf-8"))}
     for name in QUESTIONS:
         plan = _plan(repos / name)
-        for page in _pages_of(plan):
+        for page in _pages_of(plan, name):
             payload = wiki.page_payload(plan, page)
             if mock:
                 body = {"summary": f"STAND-IN SUMMARY of {page.title}: {', '.join(page.files[:4])}.",
@@ -358,6 +363,7 @@ def run(repos: Path, folder: Path, approve: str, transport=None, sleep=time.slee
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--questions", type=Path, help="another frozen question set")
     sub = parser.add_subparsers(dest="command", required=True)
     for command in ("pages", "questions", "run"):
         make = sub.add_parser(command)
@@ -369,6 +375,9 @@ def main() -> None:
             make.add_argument("--approve", required=True)
             make.add_argument("--resume", action="store_true")
     args = parser.parse_args()
+    if args.questions:
+        QUESTIONS.clear()
+        QUESTIONS.update(json.loads(args.questions.read_text(encoding="utf-8")))
     print(f"prices per 1M tokens: ${INPUT_USD_PER_1M} in, ${OUTPUT_USD_PER_1M} out")
     if args.command == "pages":
         pages(args.repos.resolve(), args.out)
