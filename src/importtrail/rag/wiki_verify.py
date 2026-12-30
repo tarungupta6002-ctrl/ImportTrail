@@ -21,13 +21,13 @@ _NAMED = re.compile(
     r"`([^`]+)`|(?<![\w/])(/[\w:\-.]+(?:/[\w:\-.]+)*)|\b([a-z]+[A-Z]\w*|[A-Z][a-z0-9]+[A-Z]\w*|\w+_\w+)\b")
 # A claim using one of these words needs matching code in what it cites.
 _BEHAVIOURS: tuple[tuple[str, str], ...] = (
-    (r"validat|ensur\w*|verif|sanitiz|\brules?\b|\bformat\b",
+    (r"validat|ensur\w*|verif|sanitiz|\brules?\b",
      r"valid|verify|check|assert|schema|pipe|guard|throw|unique|isnotempty|isemail|sanitiz|format"),
-    (r"authenticat|authoriz|\bsecur|\bprotect|permission|log(?:s|ged)? ?in\b",
+    (r"authenticat|authoriz|\bsecur|\bprotect|permission|log(?:s|ged|ging)? ?in\b",
      r"auth|token|jwt|guard|login|password|session|passport|secur|permission"),
     (r"encrypt|hash", r"encrypt|hash|argon|bcrypt|crypto|cipher"),
     (r"\bcach", r"cache|memo|redis"),
-    (r"\blogs\b|\blogging\b|\blogged\b(?! in)", r"console\.|logger|logging|\blog\("),
+    (r"\blogs\b|\blogging\b(?! in\b)|\blogged\b(?! in\b)", r"console\.|logger|logging|\blog\("),
     (r"paginat", r"limit|offset|skip|page|cursor"),
     (r"rate.?limit|throttl", r"throttl|rate.?limit"),
     (r"handles? errors?|error handling", r"catch|throw|error|exception"),

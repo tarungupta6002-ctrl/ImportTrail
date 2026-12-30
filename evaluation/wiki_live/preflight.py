@@ -105,7 +105,7 @@ def build(repo: Path, out: Path) -> None:
           f"worst case ${_cost(total_in, total_out):.4f} (cap ${MAX_USD}) | digest {digest}")
 
 
-def run(out: Path, approve: str, transport=None, sleep=time.sleep) -> list[dict]:
+def run(out: Path, approve: str, transport=None, sleep=time.sleep, max_usd: float = MAX_USD) -> list[dict]:
     body = (out / "payload.json").read_text(encoding="utf-8")
     if sha256(body.encode()).hexdigest()[:32] != approve:
         raise SystemExit("The payload does not match the approved digest. Nothing was sent.")
@@ -128,7 +128,7 @@ def run(out: Path, approve: str, transport=None, sleep=time.sleep) -> list[dict]
 
     results, spent = [], 0.0
     for position, item in enumerate(data["requests"]):
-        if spent + _cost(item["input_tokens_estimate"], item["max_output_tokens"]) > MAX_USD:
+        if spent + _cost(item["input_tokens_estimate"], item["max_output_tokens"]) > max_usd:
             break
         if position:
             sleep(SPACING_SECONDS)
@@ -171,11 +171,12 @@ def main() -> None:
     send = sub.add_parser("run")
     send.add_argument("out", type=Path)
     send.add_argument("--approve", required=True)
+    send.add_argument("--max-usd", type=float, default=MAX_USD)
     args = parser.parse_args()
     if args.command == "build":
         build(args.repo.resolve(), args.out)
     else:
-        run(args.out, args.approve)
+        run(args.out, args.approve, max_usd=args.max_usd)
 
 
 if __name__ == "__main__":

@@ -163,6 +163,16 @@ def test_only_sentences_their_citations_support_survive() -> None:
         wiki.validate_page(json.dumps(reply), evidence[:0])
 
 
+def test_ordinary_wording_is_not_read_as_an_unsupported_behaviour() -> None:
+    evidence = [{"id": "E1", "path": "user/dto.ts", "code": "class LoginUserDto { email: string; password: string }"}]
+    reply = {"summary": "Uncited.", "sections": [
+        {"heading": "a", "body": "A DTO holds the email for logging in [E1]. It defines the format of a password [E1]."},
+        {"heading": "b", "body": "The LoginUserDto has an email [E1]."}]}
+    page = wiki.validate_page(json.dumps(reply), evidence)
+    assert page["removed"] == 1
+    assert page["summary"] == "A DTO holds the email for logging in [E1]. The LoginUserDto has an email [E1]."
+
+
 def test_route_addresses_include_framework_prefixes() -> None:
     sources = {
         "main.ts": "app.setGlobalPrefix('api');\n",

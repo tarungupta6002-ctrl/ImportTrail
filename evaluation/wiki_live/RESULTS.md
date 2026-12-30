@@ -97,3 +97,19 @@ None of the three answers received a wiki summary: the payloads were frozen befo
   ]
 }
 ```
+
+## Stage 1: three feature pages (gemini-3.1-flash-lite)
+
+- Digest `2b02b9d8a37823fabc092df5219a8c4f`; exactly 3 requests, no retries, $0.0040 at paid-tier prices.
+- 9,836 input and 1,048 output tokens. All three pages were accepted and every citation id was valid.
+- With the rules that were approved: 33 sentences, 7 removed, 26 kept (24 directly supported,
+  2 partly supported, no factual error found among the kept ones).
+- Two correct sentences were removed by mistake ("define the format" read as validation,
+  "logging in" read as logging). Both patterns are fixed; the stored replies re-validate offline
+  with 2, 2 and 1 removals (Article, User, Profile).
+- The model cited no summary, so each summary is now the first kept sentence of each section.
+  On the page this repeats those sentences.
+- Missing from the pages: favourites, the follow feed and slug suffix (Article); the unprotected
+  user delete route and token expiry (User); self-follow prevention (Profile).
+
+Stage 2 (8 question requests, digest `e827bf7fdcb6a138e96eae10110e3476`) is prepared, not sent.

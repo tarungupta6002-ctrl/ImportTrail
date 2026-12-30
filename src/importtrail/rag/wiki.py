@@ -541,7 +541,12 @@ def validate_page(raw: str, evidence: Iterable[dict[str, Any]], *, facts: Iterab
                              "body": text})
     if not body or len(removed) * 2 >= total:
         raise ValueError("Most of the page is not supported by the code it cites")
-    summary = summary or sentences(body[0]["body"])[0]
+    if not summary:  # recap from checked sentences: the first of each section
+        for first in (sentences(section["body"])[0] for section in body):
+            if len(summary) + len(first) > 600:
+                break
+            summary = f"{summary} {first}".strip()
+        summary = summary or sentences(body[0]["body"])[0]
     return {"summary": summary, "sections": body, "removed": len(removed)}
 
 

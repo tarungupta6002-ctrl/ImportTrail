@@ -12,7 +12,8 @@ const [repo, url = 'http://127.0.0.1:5173'] = process.argv.slice(2);
 const out = path.join(path.dirname(fileURLToPath(import.meta.url)), 'screenshots');
 mkdirSync(out, { recursive: true });
 
-const prefix = process.env.REAL ? 'real-' : '';
+const wanted = process.env.PAGE; // a feature page to capture instead of the first one
+const prefix = (process.env.REAL ? 'real-' : '') + (wanted ? `${wanted.toLowerCase()}-` : '');
 const sizes = { desktop: [1440, 900], tablet: [834, 1112], mobile: [390, 844] };
 const browser = await chromium.launch({ channel: 'chrome' });
 const report = {};
@@ -52,7 +53,8 @@ for (const [name, [width, height]] of Object.entries(sizes)) {
     await page.locator('p[role=status]').waitFor({ state: 'detached', timeout: 90_000 });
   }
   const select = page.getByRole('combobox', { name: 'Wiki page' });
-  if (await select.isVisible()) await select.selectOption({ index: 1 });
+  if (await select.isVisible()) await select.selectOption(wanted ? { label: `Features: ${wanted}` } : { index: 1 });
+  else if (wanted) await page.locator('.wiki-tree button', { hasText: wanted }).first().click();
   else await page.locator('.wiki-tree button').nth(1).click();
   await page.locator('.wiki-diagram .react-flow__node').first().waitFor();
   await page.waitForTimeout(500);
