@@ -186,12 +186,18 @@ def _token_forms(raw: str) -> frozenset[str]:
     return frozenset(forms)
 
 
-# "How does the app know who ...": conversation, not something the code has to mention.
-_FILLER_VERBS = frozenset({"know", "knows", "known"})
+# "How does the app know who ...", "stored safely": conversation or a judgement about how well
+# something is done, not something the code has to mention.
+_FILLER_WORDS = frozenset({"know", "knows", "known", "safely", "securely", "properly", "correctly",
+                           "reliably", "actually", "exactly", "nicely", "easily"})
+
+# Questions say where something is "stored"; code hashes, inserts or writes it. A verb the
+# repository never uses is then no sign that the question is about something else.
+_KEEPING_VERBS = frozenset({"store", "stores", "stored", "save", "saves", "saved", "keep", "keeps", "kept"})
 
 
 def _without_filler(groups: list[frozenset[str]], labels: list[str]) -> tuple[list[frozenset[str]], list[str]]:
-    kept = [(g, label) for g, label in zip(groups, labels) if label not in _FILLER_VERBS]
+    kept = [(g, label) for g, label in zip(groups, labels) if label not in _FILLER_WORDS]
     if not kept:
         return groups, labels
     return [g for g, _ in kept], [label for _, label in kept]
@@ -632,6 +638,9 @@ def retrieve(index: SQLiteIndex, query: str, *, mode: RetrievalMode = "hybrid",
                         log((1.0 + total_docs) / (1.0 + doc_freq[idx])) + 1.0
                         for idx in range(len(concept_groups))
                     ]
+                    if ignore_filler and any(doc_freq.values()):
+                        concept_idf = [0.0 if not doc_freq[idx] and concept_labels[idx] in _KEEPING_VERBS else value
+                                       for idx, value in enumerate(concept_idf)]
                     total_idf = sum(concept_idf) or 1.0
                     # A term found in most chunks (syntax such as "export", or the project's own
                     # name) cannot show that the repository covers the question.

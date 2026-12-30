@@ -98,3 +98,48 @@ caught. Three of the 6 removals come from the absence rule added in d9fd811.
    type-test and benchmark files.
 
 Not blocking: tangled or clipped desktop diagrams, odd reading order, and provider timeouts (1 of 23 requests).
+
+## Offline fixes for the five blockers
+
+No AI calls. The saved replies and evidence above are unchanged; only the checks and the evidence
+selection were rerun. These repositories were used to find the causes, so the numbers below are
+development results, not an unbiased estimate.
+
+| Check | Before | After |
+|---|---|---|
+| True sentences wrongly removed (of the 6) | 6 | 0 |
+| False statements in saved replies removed / marked (of 5) | 0 / 0 | 1 / 1 |
+| Expected files in the evidence, 15 questions | 21/28 | 26/28 |
+| "How are user passwords stored safely?" | refused | accepted, with `password-manager.ts` in the evidence |
+| fastify task routes on their Wiki page | 1 of 10 | 10 of 10 |
+
+1. **Claims:** a method and address must match a known route; a statement the cited text denies is
+   removed; "every request" and "global" claims get a note when the cited code does not show it.
+2. **Evidence:** client code leads to the handler of the address it calls; Next.js middleware joins
+   first-page questions; helpers a chosen function calls are added within a fixed size limit.
+3. **Filter:** opening words are narrowed instead of deleting the sentence, a check in the code
+   supports "checks that ... not", "It" keeps a subject, and numbered lists stay in order.
+4. **Gate:** manner words ("safely") are ignored, and "stored/saved/kept" too when the repository
+   never uses that verb. The other words must still be found.
+5. **Wiki:** route files name topics, `/` and `/:id` are kept, each route is shown with its body,
+   README-called methods come first, and type tests and benchmarks are left out.
+
+Still open:
+
+- Three of the five false statements are not caught in the saved text. Their deciding code is now in
+  the evidence, but whether a model then answers correctly needs a live run.
+- Still missing from the evidence: `lib/ai/entitlements.ts` (the hourly message limit value) and
+  `source/priority-queue.ts` for the add-to-finish question.
+- Claim checks are text patterns, not proof of meaning.
+
+Earlier holdouts, complete evidence (retrieval only):
+
+| Mode | holdout4 | holdout5 | Wrong accepts |
+|---|---|---|---|
+| Flag off, keyword only | 54/96, unchanged | 21/56, unchanged | 54/232, unchanged |
+| Flag off, browser scores | 52/96, unchanged | 15/56, unchanged | 17/232, unchanged |
+| Experimental, keyword only | 61/96, unchanged | **32 to 30** of 56 | 54/232, unchanged |
+| Experimental, browser scores | 55/96, unchanged | **17 to 16** of 56 | 9/232, unchanged |
+
+The small loss is a cost of the second fix: added helpers use part of the fixed 10,000-token budget
+and can push out lower-ranked code. It was not tuned away, because these sets are already spent.

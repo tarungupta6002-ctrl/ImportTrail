@@ -157,7 +157,9 @@ def test_only_sentences_their_citations_support_survive() -> None:
                                       "The service stores data with save [E2]. It returns what save gives back. "
                                       "Data is passed to save [E2]. The create export is listed here [E1]."}]}
     page = wiki.validate_page(json.dumps(reply), evidence)
-    assert page["summary"] == "The `create` method saves data [E2]." and page["removed"] == 4
+    # A true sentence is narrowed to this page rather than deleted for its opening words.
+    assert page["summary"] == "This part manages articles [E2]. The `create` method saves data [E2]."
+    assert page["removed"] == 3
     body = page["sections"][0]["body"]
     assert "[E1][E2]" in body and "validates" not in body and "publishNow" not in body and "gives back" not in body
     with pytest.raises(ValueError):  # nothing left once the cited excerpt was never sent

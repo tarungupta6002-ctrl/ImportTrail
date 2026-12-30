@@ -3,7 +3,9 @@
 These are deterministic lexical checks, not proof of meaning. They remove the errors that can be
 seen in text: a sentence with no citation, a name or address the cited code never mentions, a
 claimed behaviour or guarantee with no trace in that code, a "never" or "no" that the code does not
-itself say, and a feature page defining the whole project.
+itself say, a request method the address does not have, a statement the cited text denies, and a
+feature page defining the whole project. A claim that something covers every request is kept but
+marked when the cited code does not show it.
 """
 
 from __future__ import annotations
@@ -36,7 +38,7 @@ _BEHAVIOURS: tuple[tuple[str, str], ...] = (
      r"auth|token|jwt|guard|login|password|session|passport|secur|permission|signedurl|presign|https"),
     (r"encrypt|hash", r"encrypt|hash|argon|bcrypt|crypto|cipher"),
     (r"\bcach", r"cache|memo|redis"),
-    (r"\blogs\b|\blogging\b(?! in\b)|\blogged\b(?! in\b)", r"console\.|logger|logging|\blog\("),
+    (r"\blogs\b(?! in\b)|\blogging\b(?! in\b)|\blogged\b(?! in\b)", r"console\.|logger|logging|\blog\("),
     (r"paginat", r"limit|offset|skip|page|cursor"),
     (r"rate.?limit|throttl", r"throttl|rate.?limit"),
     (r"handles? errors?|error handling", r"catch|throw|error|exception"),
@@ -52,10 +54,33 @@ _GUARANTEES: tuple[tuple[str, str], ...] = (
 )
 _NEGATION = re.compile(r"\b(?:not(?! only\b)|never|without|cannot|no(?= \w))\b|n't\b", re.I)
 # A condition ("if the key is not set") or a remark about the excerpts is not a claim of absence.
-_CONDITIONAL = re.compile(r"\b(?:if|when|unless|whether|until|otherwise|else)\b"
+_CONDITIONAL = re.compile(r"\b(?:if|when|whenever|once|unless|whether|until|otherwise|else)\b"
                           r"|\b(?:excerpts?|evidence|provided|retrieved|shown|snippets?)\b", re.I)
-_CODE_NEGATION = re.compile(r"\b(?:not|never|no|without|cannot|false|none|skip\w*|disabl\w*|exclud\w*|omit\w*)\b"
+# "Checks that the name is not taken" describes a check, which a condition in the code does show.
+_CHECKED = re.compile(r"\b(?:ensur|check|verif|confirm|prevent|avoid|make sure|makes sure)\w*", re.I)
+_CODE_CONDITION = re.compile(r"\bif\s*\(|\bunless\b|\s\?\s|\bthrow\b|&&|\|\|", re.I)
+_CODE_NEGATION = re.compile(r"\b(?:not|never|no|zero|without|cannot|false|none|skip\w*|disabl\w*|exclud\w*|omit\w*)\b"
                             r"|n't\b|!=|!(?=[a-z_($])", re.I)
+# Opposites that prose states outright: a claim, and the words that deny it.
+_OPPOSITES: tuple[tuple[str, str], ...] = (
+    (r"\b(?:stop(?:s|ped)?|halt(?:s|ed)?|kill(?:s|ed)?|terminat(?:es?|ed))\b",
+     r"\b(?:keeps?|continues?|still) (?:to )?run(?:ning|s)?\b|\b(?:not|never|n't) (?:be )?(?:stop|halt|kill|terminat)"),
+    (r"\bby default\b.*\b(?:enabled|on)\b|\b(?:enabled|on) by default\b", r"\b(?:disabled|off) by default\b"),
+    (r"\b(?:disabled|off) by default\b", r"\b(?:enabled|on) by default\b"),
+)
+_METHOD_PATH = re.compile(r"\b(GET|POST|PUT|PATCH|DELETE)\b[\s`*:]*(/[\w/:\[\]{}.$*-]*)")
+_EVERYWHERE = re.compile(
+    r"\b(?:every|all|any)\s+(?:single\s+|other\s+|incoming\s+|later\s+|subsequent\s+|http\s+|api\s+)*(?:requests?|routes?|endpoints?)\b"
+    r"|\bglobal(?:ly)?\b(?=.*\b(?:hook|middleware|guard|filter|interceptor|handler|limit\w*)\b)", re.I)
+_SHOWN_EVERYWHERE = re.compile(r"\b(?:every|all|each|any)\s+(?:\w+\s+)?(?:requests?|routes?|endpoints?|pages?|paths?)\b"
+                               r"|\bglobal(?:ly)?\b|\bmatcher\b|\b(?:app|server)\.use\s*\(\s*[^'\"`/\s]"
+                               r"|useGlobal|setGlobal", re.I)
+EVERYWHERE_NOTE = "(The cited code does not show that this covers every request.)"
+_BROAD_DOCUMENT = re.compile(r"(^|/)(readme[^/]*|package\.json)$", re.I)
+_SUBJECT = re.compile(r"^(\W*)(?:this|the)\s+(?:repository|project|codebase)\s+"
+                      r"(?=(?:\w+ly\s+)?(?:manages|handles|provides|offers|allows|focuses|serves)\b)", re.I)
+_BARE_PRONOUN = re.compile(r"^(\W*)(?:it|they|this|these|those)\s+(?=(?:also\s+)?(?:\w+s|are|were|have|can|will|then)\b)", re.I)
+_POINTS_BACK = re.compile(r"^\W*(?:they|its|their)\b", re.I)
 _FILLER = frozenset("part parts code thing things system way ways use used uses using allow allows "
                     "help helps also called like such specific various".split())
 
@@ -82,27 +107,74 @@ def _words(text: str) -> set[str]:
             if word.lower() not in _STOP_WORDS and word.lower() not in _FILLER}
 
 
+def _denied(sentence: str, code: str) -> bool:
+    """Whether a sentence of the cited text about the same thing says the opposite."""
+    for claim, opposite in _OPPOSITES:
+        if not re.search(claim, sentence, re.I) or re.search(opposite, sentence, re.I):
+            continue
+        about = [_token_forms(word) for word in _words(CITATION.sub(" ", sentence))
+                 if not re.fullmatch(r"(?:stop|halt|kill|terminat|default|enabl|disabl)\w*", word, re.I)]
+        for text in re.split(r"(?<=[.!?])\s|\n\s*\n", code):
+            if re.search(opposite, text, re.I) and any(forms & _text_token_set(text) for forms in about):
+                return True
+    return False
+
+
+def _shape(address: str) -> tuple[str, ...]:
+    """An address with every parameter alike, so ``/:id`` and ``/{id}`` compare equal."""
+    return tuple("*" if part[0] in ":[{$*" else part.lower() for part in address.rstrip(".,").split("/") if part)
+
+
+def wrong_method(sentence: str, routes: Iterable[str]) -> str | None:
+    """A request method given for an address that the code serves only with other methods.
+
+    ``routes`` are ``METHOD /address`` labels. An address no route ends with is left to other checks.
+    """
+    known = [(label.split()[0].upper(), _shape(label.split()[1])) for label in routes if len(label.split()) > 1]
+    for method, address in _METHOD_PATH.findall(sentence):
+        shape = _shape(address)
+        methods = {m for m, full in known if (full[-len(shape):] == shape if shape else not full)}
+        if methods and not methods & {method, "ANY", "ALL"}:
+            return f"gives {method} for an address the code serves with {', '.join(sorted(methods))}"
+    return None
+
+
+def covers_everything(sentence: str, code: str) -> bool:
+    """A claim about every request or route that the cited code does not itself show."""
+    return bool(_EVERYWHERE.search(sentence)) and not _NEGATION.search(sentence) and not _SHOWN_EVERYWHERE.search(code)
+
+
 def overreach(sentence: str, code: str) -> str | None:
     """A guarantee or a claim of absence that the cited text does not itself state."""
     for claim, proof in _GUARANTEES:
         if re.search(claim, sentence, re.I) and not re.search(proof, code, re.I):
             return "promises a guarantee the cited code does not show"
+    denied = _denied(sentence, code)
+    if denied:
+        return "says the opposite of the cited text"
     if _NEGATION.search(sentence) and not _CONDITIONAL.search(sentence):
         said = [_token_forms(word) for word in _words(CITATION.sub(" ", sentence))]
-        lines = [line for line in code.splitlines() if _CODE_NEGATION.search(line)]
+        checks = _CHECKED.search(sentence) and not re.search(r"\bnever\b", sentence, re.I)
+        lines = [line for line in code.splitlines()
+                 if _CODE_NEGATION.search(line) or checks and _CODE_CONDITION.search(line)]
         if not any(forms & _text_token_set(line) for line in lines for forms in said):
             return "says something is absent, which the cited code does not state"
     return None
 
 
 def problem(sentence: str, evidence: Mapping[str, Mapping[str, Any]], *, facts: Iterable[str] = (),
-            whole_project: bool = False) -> str | None:
-    """Why a sentence is not supported by what it cites, or ``None``."""
+            whole_project: bool = False, routes: Iterable[str] | None = None) -> str | None:
+    """Why a sentence is not supported by what it cites, or ``None``.
+
+    ``facts`` may be named without being in the cited code. ``routes`` are all known routes, needed
+    to judge a request method; without them ``facts`` must be complete.
+    """
     cited = CITATION.findall(sentence)
     if not cited or not set(cited) <= set(evidence):
         return "no valid citation"
     text = CITATION.sub(" ", sentence)
-    if not whole_project and _PROJECT_SCOPE.search(text):
+    documented = any(_BROAD_DOCUMENT.search(str(evidence[i].get("path", ""))) for i in cited)
+    if not whole_project and not documented and _PROJECT_SCOPE.search(text):
         return "speaks for the whole project"
     written = "\n".join(f"{evidence[i].get('path', '')}\n{evidence[i].get('symbol_name') or ''}\n"
                         f"{evidence[i].get('code', '')}" for i in cited)
@@ -116,7 +188,7 @@ def problem(sentence: str, evidence: Mapping[str, Mapping[str, Any]], *, facts: 
     for claim, proof in _BEHAVIOURS:
         if re.search(claim, text, re.I) and not re.search(proof, code):
             return "claims a behaviour the cited code does not show"
-    if reason := overreach(text, code):
+    if reason := wrong_method(text, facts if routes is None else routes) or overreach(text, code):
         return reason
     said = _words(text)
     present = _text_token_set(written)  # in its own case, so camelCase names split
@@ -125,18 +197,46 @@ def problem(sentence: str, evidence: Mapping[str, Mapping[str, Any]], *, facts: 
     return None
 
 
+def reconnect(sentence: str, subject: str) -> str | None:
+    """A sentence whose neighbour was removed: "It ..." gets a subject; one that only makes sense
+    after the removed sentence ("They ...", "This ensures ...") is ``None``."""
+    bare = _BARE_PRONOUN.match(sentence)
+    if bare and re.match(r"\W*it\b", sentence, re.I):
+        return f"{bare[1]}{subject} {sentence[bare.end():]}"
+    return None if bare or _POINTS_BACK.match(sentence) else sentence
+
+
 def prune(text: str, evidence: Mapping[str, Mapping[str, Any]], removed: list[dict[str, str]],
           **context: Any) -> str:
-    """Keep the supported sentences of a text, recording why others were dropped."""
+    """Keep the supported sentences of a text, recording why others were dropped.
+
+    A sentence is not lost for its opening words: on a feature page "This repository provides" is
+    narrowed to "This part provides", and "It" after a dropped sentence gets its subject back.
+    """
+    context["facts"] = tuple(context.get("facts", ()))
+    subject = "The project" if context.get("whole_project") else "This part"
     paragraphs = []
+    noted = False
     for paragraph in re.split(r"\n\s*\n", split_groups(text).strip()):
-        kept = []
+        kept, gap = [], False
         for sentence in sentences(paragraph):
             reason = problem(sentence, evidence, **context)
+            if reason == "speaks for the whole project" and _SUBJECT.search(sentence):
+                narrowed = _SUBJECT.sub(lambda m: f"{m[1]}{subject} ", sentence)
+                if problem(narrowed, evidence, **context) is None:
+                    sentence, reason = narrowed, None
+            if reason is None and gap:
+                whole = reconnect(sentence, subject)
+                sentence, reason = (whole, None) if whole else (sentence, "refers to a sentence that was removed")
             if reason:
                 removed.append({"sentence": sentence, "reason": reason})
-            else:
-                kept.append(sentence)
+                gap = True
+                continue
+            gap = False
+            code = "\n".join(str(evidence[i].get("code", "")) for i in CITATION.findall(sentence))
+            if not noted and covers_everything(sentence, code):
+                sentence, noted = f"{sentence} {EVERYWHERE_NOTE}", True
+            kept.append(sentence)
         if kept:
             paragraphs.append(" ".join(kept))
     return "\n\n".join(paragraphs)

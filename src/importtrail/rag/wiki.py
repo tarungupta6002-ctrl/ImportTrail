@@ -26,7 +26,8 @@ from typing import Any
 from importtrail.analysis import analyze_repository
 from importtrail.ml.models import Chunk
 from importtrail.rag.experimental import project_overview
-from importtrail.rag.priority import entry_points, is_tool_config, package_scripts, side_folder
+from importtrail.rag.priority import (entry_points, is_tool_config, package_scripts, readme_calls,
+                                     request_files, side_folder)
 from importtrail.rag.project_docs import document_chunks, load_documents
 from importtrail.rag.llm import LLMMessage, LLMProvider
 from importtrail.rag.qa import (_budgeted_tokens, _clean_for_llm, _estimate_tokens,
@@ -36,7 +37,7 @@ from importtrail.rag.retrieval import (_concept_groups, _fresh_paths, _is_non_pr
 from importtrail.rag.route_facts import complete_paths, routes_for
 from importtrail.rag.service import open_lexical_index
 from importtrail.rag.storage import SQLiteIndex, _cache_root
-from importtrail.rag.wiki_topics import find_features, find_routes, prefix_chunks, words
+from importtrail.rag.wiki_topics import find_features, find_routes, prefix_chunks, route_spans, words
 from importtrail.rag.wiki_verify import CITATION as _CITATION, prune, sentences, split_groups
 from importtrail.resolver import RESOLVER_VERSION
 
@@ -46,14 +47,17 @@ MAX_OUTPUT_TOKENS = 2_048
 MAX_ITEMS = 14
 _EXCERPT_CHARS = 2_400
 _MAX_PAGE_FILES = 12
+_MAX_ROUTE_PARTS = 6
+_METHOD_NAMES = frozenset({"GET", "POST", "PUT", "PATCH", "DELETE"})  # exported handlers of file-based routes
 _MAX_CACHE_CHARS = 100_000_000
 _PUBLIC_RECHECK_SECONDS = 600
 _CHAT_PUBLIC_SECONDS = 3_600
 
-_TEST_PATH = re.compile(r"(^|/)(tests?|__tests__|__mocks__|spec|fixtures?|e2e)/|\.(test|spec)\.[cm]?[jt]sx?$", re.I)
+_TEST_PATH = re.compile(r"(^|/)(tests?|__tests__|__mocks__|spec|fixtures?|e2e)/|\.(test|spec)\.[cm]?[jt]sx?$"
+                        r"|(^|/)(test-d|bench|benchmarks?)/|(^|/)bench(mark)?\.[cm]?[jt]sx?$|\.(test-d|bench)\.", re.I)
 _WRAPPERS = {"src", "lib", "app", "source", "server", "client", "packages", "apps"}
 _GENERATED = re.compile(r"\.(generated|gen)\.[a-z]+$", re.I)
-_PLAN_VERSION = "5"
+_PLAN_VERSION = "6"
 _MAX_FEATURES = 10
 _MAX_PLANS = 32
 _HARD_RPM = 12
@@ -294,15 +298,20 @@ def _title(text: str) -> str:
 
 def topics(files: Iterable[str], imports: Iterable[tuple[str, str]],
            routes: Iterable[Any] = (), symbols: dict[str, list[str]] | None = None,
-           core: Iterable[str] = ()) -> list[Page]:
-    """Overview, features found from routes and layers, then the remaining code by folder."""
-    files, imports = sorted(files), list(imports)
+           core: Iterable[str] = (), scripts: Iterable[str] = ()) -> list[Page]:
+    """Overview, features found from routes and layers, then the remaining code by folder.
+
+    ``scripts`` are files that package.json runs by hand; nothing imports them, but they are not
+    where the application starts.
+    """
+    files, imports, routes = sorted(files), list(imports), list(routes)
+    handlers = {route.handler for route in routes}
     degree: dict[str, int] = {}
     for _source, target in imports:
         degree[target] = degree.get(target, 0) + 1
 
     def ranked(members: Iterable[str]) -> tuple[str, ...]:
-        return tuple(sorted(members, key=lambda path: (-degree.get(path, 0), path.count("/"), path)))
+        return tuple(sorted(members, key=lambda path: (path not in handlers, -degree.get(path, 0), path.count("/"), path)))
 
     # A documentation site, an example or a lint configuration is not a feature of the project.
     minor = {path for path in files if side_folder(path) or is_tool_config(path)}
@@ -324,8 +333,11 @@ def topics(files: Iterable[str], imports: Iterable[tuple[str, str]],
         other = [path for _name, members in rest_groups[room - 1:] for path in members]
         rest_groups = rest_groups[:room - 1] + [("other modules", other)]
     core = [path for path in core if path in set(files)][:4]
-    unused = sorted((p for p in files if not degree.get(p) and p not in minor), key=lambda p: (p.count("/"), p))
-    entry = list(dict.fromkeys([*core, *unused]))[:6]
+    scripts = set(scripts)
+    unused = sorted((p for p in files if not degree.get(p) and p not in minor and p not in scripts),
+                    key=lambda p: (p.count("/"), p))
+    main = [ranked(feature.files)[0] for feature in features if feature.routes][:2]
+    entry = list(dict.fromkeys([*core, *main, *unused]))[:6]
     if len(entry) < 3:  # too few to explain a project: add what they import, nearest first
         for path in entry:  # the list grows as we go
             entry += [target for source, target in imports if source == path and target not in entry]
@@ -379,7 +391,9 @@ def build_plan(index: SQLiteIndex) -> Plan:
             if chunk.path in code and chunk.name and chunk.kind != "module":
                 symbols.setdefault(chunk.path, []).append(chunk.name)
         pages = tuple(topics(code, imports, find_routes(sources, targets), symbols,
-                             core=entry_points(root, code)))
+                             core=list(dict.fromkeys([*entry_points(root, code)[:2], *request_files(code)[:1],
+                                                      *entry_points(root, code)])),
+                             scripts=package_scripts(root)))
         body = {"pages": [[p.id, p.title, p.section, p.files, p.terms, p.routes] for p in pages], "imports": imports}
         with _database() as db:
             db.execute("INSERT OR REPLACE INTO plans VALUES (?,?,?,?)",
@@ -437,14 +451,56 @@ class Payload:
     tokens: int
 
 
+def _route_chunks(plan: Plan, path: str) -> list[Chunk]:
+    """The routes declared inside one large function, each with its own body.
+
+    Such a function is indexed in fixed windows, which can part an address from what it does.
+    """
+    lines: dict[int, str] = {}
+    for chunk in plan.chunks:
+        if chunk.path == path:
+            for offset, line in enumerate(chunk.text.split("\n")):
+                lines.setdefault(chunk.start_line + offset, line)
+    if not lines:
+        return []
+    text = "\n".join(lines.get(number, "") for number in range(1, max(lines) + 1))
+    groups: list[tuple[int, int, list[str]]] = []
+    for start, end, label in route_spans(text):
+        if groups and end - groups[-1][0] <= _EXCERPT_CHARS:  # short neighbours share an excerpt
+            groups[-1] = (groups[-1][0], end, [*groups[-1][2], label])
+        else:
+            groups.append((start, end, [label]))
+    if len(groups) < 2:
+        return []
+    result = []
+    for start, end, labels in groups:
+        first = text.count("\n", 0, start) + 1
+        last = first + text[start:end].rstrip().count("\n")
+        body = "\n".join(lines.get(number, "") for number in range(first, last + 1))
+        result.append(Chunk(f"{path}#route{first}", path, "function", ", ".join(labels)[:120], first, last, body))
+    return result
+
+
+def _page_chunks(plan: Plan, path: str, calls: dict[str, int]) -> list[Chunk]:
+    """What a page shows of one file, most telling first: routes, then what the README calls."""
+    parts = _route_chunks(plan, path)
+    if parts:
+        return parts
+    every = [c for c in plan.chunks if c.path == path]
+    # A long function exists only as windows; a long class also as its methods.
+    own = [c for c in every if "#p" not in c.id or c.kind in ("function", "method")] or every
+    return sorted(own, key=lambda c: (c.kind == "module", c.name not in _METHOD_NAMES, -calls.get(c.name or "", 0), c.start_line))
+
+
 def page_payload(plan: Plan, page: Page) -> Payload:
     """Pick line-exact excerpts for one page inside the input budget. Deterministic."""
     queues: list[list[Chunk]] = []
+    calls = readme_calls(plan.root)
     for path in page.files[:_MAX_PAGE_FILES]:
-        own = [c for c in plan.chunks if c.path == path and "#p" not in c.id]
-        own = own or [c for c in plan.chunks if c.path == path]
-        queues.append(sorted(own, key=lambda c: (c.kind == "module", c.start_line)))
+        queues.append(_page_chunks(plan, path, calls))
     ordered = [queue[turn] for turn in range(4) for queue in queues if turn < len(queue)]
+    if page.routes and queues:  # the first file serves the routes: all of it before the helpers
+        ordered = list(dict.fromkeys([*queues[0][:_MAX_ROUTE_PARTS], *ordered]))
     if page.id == "overview":
         ordered = project_overview(plan.root, plan.chunks) + ordered
     script_runs = package_scripts(plan.root)
@@ -593,8 +649,16 @@ def _json_object(raw: str) -> dict[str, Any]:
     return value
 
 
+def _all_routes(plan: Plan) -> tuple[str, ...]:
+    """Every route label of the repository; a page itself lists only some."""
+    try:
+        return tuple(route.label for route in routes_for(plan.root, plan.hashes))
+    except (RuntimeError, OSError, ValueError):
+        return ()
+
+
 def validate_page(raw: str, evidence: Iterable[dict[str, Any]], *, facts: Iterable[str] = (),
-                  whole_project: bool = False) -> dict[str, Any]:
+                  whole_project: bool = False, routes: tuple[str, ...] | None = None) -> dict[str, Any]:
     """Keep only sentences their cited excerpts support; refuse a page that is mostly unsupported."""
     known, facts = {item["id"]: item for item in evidence}, tuple(facts)
     removed: list[dict[str, str]] = []
@@ -605,7 +669,7 @@ def validate_page(raw: str, evidence: Iterable[dict[str, Any]], *, facts: Iterab
         if not isinstance(value, str) or not value.strip() or len(value) > limit:
             raise ValueError("Missing or oversized text")
         total += sum(len(sentences(part)) for part in re.split(r"\n\s*\n", split_groups(value)))
-        kept = prune(value, known, removed, facts=facts, whole_project=whole_project)
+        kept = prune(value, known, removed, facts=facts, whole_project=whole_project, routes=routes)
         return _clean_for_llm(kept, multiline=True)
 
     data = _json_object(raw)
@@ -662,7 +726,7 @@ def generate(plan: Plan, page_id: str, *, model: str, consent_digest: str, visit
         payload = page_payload(plan, plan.page(page_id))
         messages, digest, tokens = payload.messages, payload.digest, payload.tokens
         files, evidence = payload.files, payload.evidence
-        parse = lambda raw: validate_page(raw, evidence, facts=plan.page(page_id).routes,
+        parse = lambda raw: validate_page(raw, evidence, facts=plan.page(page_id).routes, routes=_all_routes(plan),
                                           whole_project=page_id == "overview")
     done = _cached(plan.key, page_id, digest)
     if done is not None:

@@ -30,9 +30,10 @@ from importtrail.rag.retrieval import (
     _token_forms,
     retrieve,
 )
+from importtrail.rag.route_facts import repository_routes
 from importtrail.rag.semantic_fusion import ConceptTable, SemanticCandidates, concept_table, sanitize_scores
 from importtrail.rag.storage import SQLiteIndex
-from importtrail.rag.wiki_topics import declares_routes, prefix_chunks
+from importtrail.rag.wiki_topics import called_routes, declares_routes, prefix_chunks
 
 MAX_INPUT_TOKENS = 10_000
 MAX_CONTEXT_CHARS = 32_000
@@ -51,9 +52,18 @@ _COVERAGE_GAIN = 0.5       # weight of question concepts not covered by better e
 _EXCERPT_CHARS = 2_400
 _PACK_MISSES = 4           # stop once this many candidates in a row did not fit
 _MAX_EXPANSION = 8
+_FOLLOWED = 12             # leading chunks whose requests are followed to their handlers
+_MAX_HANDLERS = 3
+_NEARBY_LINES = 30
+_HELPER_CHARS = 2_000
+_HELPERS_EACH = 2
+_MAX_HELPERS = 8
+_HELPERS_CHARS = 3_000     # all helpers together, so that they cannot crowd out ranked evidence
+_OWN_CALL = re.compile(r"(?:(?<![\w$.#])|\bthis\.#?)([A-Za-z_$][\w$]*)\s*\(")
 _MACRO_SECTIONS = 2
 _MACRO_SUPPORT = 0.34      # share of the question a section must cover to join a code question
-_TEST_PATH = re.compile(r"(^|/)(tests?|__tests__|__mocks__|spec|fixtures?|e2e)/|\.(test|spec)\.[cm]?[jt]sx?$", re.I)
+_TEST_PATH = re.compile(r"(^|/)(tests?|__tests__|__mocks__|spec|fixtures?|e2e)/|\.(test|spec)\.[cm]?[jt]sx?$"
+                        r"|(^|/)(test-d|bench|benchmarks?)/|(^|/)bench(mark)?\.[cm]?[jt]sx?$|\.(test-d|bench)\.", re.I)
 _GENERATED = re.compile(
     r"@generated\b|do not (?:edit|modify)|(?:file|code) (?:is|was|has been) (?:automatically |auto-?)?generated", re.I)
 _IDENTIFIER = re.compile(r"`([A-Za-z_$][\w$]*)`|\b([a-z]+[A-Z]\w*|[A-Za-z]+_\w+)\b")
@@ -144,7 +154,7 @@ class _Links:
         self._defined: dict[str, list[str]] = {}
         for chunk in chunks.values():
             if chunk.name and chunk.kind != "module":
-                self._defined.setdefault(chunk.name, []).append(chunk.id)
+                self._defined.setdefault(chunk.name.lstrip("#"), []).append(chunk.id)
 
     def of(self, chunk_id: str) -> list[str]:
         """Linked chunks; an ambiguous name (several definitions) is not followed."""
@@ -233,24 +243,57 @@ def search(index: SQLiteIndex, query: str, semantic: SemanticCandidates | None, 
     else:
         result = [chunks[c] for c in ranked[:MAX_CANDIDATES]]
     if "hops" in COMPONENTS and order:
-        result = _with_handlers(links, chunks, weight, result)
+        result = _with_handlers(links, chunks, weight, table, repository_routes(index), result)
+        result = _with_callees(chunks.values(), table, result)
     if "macro" in COMPONENTS:
         result = _with_macro(query, table, documents, result)
         result = _with_prefix(chunks.values(), result)
     return result
 
 
-def _with_handlers(links: _Links, chunks: dict[str, Chunk], weight: dict[str, float],
-                   code: list[Chunk]) -> list[Chunk]:
-    """Follow the execution path back: a chosen function brings the request handler that calls it."""
+def _with_handlers(links: _Links, chunks: dict[str, Chunk], weight: dict[str, float], table: ConceptTable,
+                   routes: Iterable[Any], code: list[Chunk]) -> list[Chunk]:
+    """Follow the execution path through requests, in both directions.
+
+    A chosen function brings the request handler that calls it, and chosen client code that spells
+    out an address of this repository brings the handler of that address.
+    """
+    routes = [route for route in routes if route.handler]
     routed = {chunk.path for chunk in chunks.values() if declares_routes(chunk.text)}
+    routed |= {route.handler for route in routes}
     result = list(code)
-    for picked in code[:8]:
+    by_path: dict[str, list[Chunk]] = {}
+    for chunk in chunks.values():
+        by_path.setdefault(chunk.path, []).append(chunk)
+    added = 0
+    for picked in code[:_FOLLOWED]:
+        if picked.path in routed or added >= _MAX_HANDLERS:
+            continue
+        found: dict[tuple[str, str], list[Chunk]] = {}
+        for route in called_routes(_surroundings(picked, by_path[picked.path]), routes):
+            serving = [c for c in by_path.get(route.handler, ()) if c.kind in ("function", "method")
+                       and (c.name == route.method or (route.local or route.url) in c.text)]
+            # Where the method is not written, the handler closest to the question is meant.
+            key = (route.handler, route.url)
+            if serving and max(table.support(c.id) for c in serving) > max(
+                    (table.support(c.id) for c in found.get(key, ())), default=_LINKED_FLOOR):
+                found[key] = serving
+        for serving in found.values():
+            # The start says what is accepted; the best-matching part answers the question.
+            first = min(serving, key=lambda c: (c.start_line, c.id))
+            best = max(serving, key=lambda c: (table.support(c.id), -c.start_line, c.id))
+            for chunk in dict.fromkeys((first.id, best.id)):
+                if chunks[chunk] not in result[:_FOLLOWED] and added < _MAX_HANDLERS:
+                    if chunks[chunk] in result:
+                        result.remove(chunks[chunk])
+                    result.insert(result.index(picked) + 1, chunks[chunk])
+                    added += 1
+    for picked in code[:_FOLLOWED]:
         if not picked.name or picked.kind == "module" or picked.path in routed:
             continue
         callers = [chunks[c] for c in links.of(picked.id)
                    if chunks[c].path in routed and chunks[c].kind in ("function", "method")
-                   and f".{picked.name}(" in chunks[c].text]
+                   and re.search(rf"(?<![\w$]){re.escape(picked.name)}\(", chunks[c].text)]
         if not callers:
             continue
         handler = max(callers, key=lambda chunk: (weight[chunk.id], chunk.id))
@@ -259,6 +302,64 @@ def _with_handlers(links: _Links, chunks: dict[str, Chunk], weight: dict[str, fl
         if handler in result:
             result.remove(handler)
         result.insert(result.index(picked) + 1, handler)
+    return result
+
+
+def _surroundings(chunk: Chunk, siblings: Iterable[Chunk]) -> str:
+    """A chunk with the lines just around it: the address is often written beside a callback."""
+    lines = {}
+    for other in siblings:
+        if other.start_line <= chunk.end_line and chunk.start_line <= other.end_line:
+            for number, line in enumerate(other.text.split("\n"), other.start_line):
+                if chunk.start_line - _NEARBY_LINES <= number <= chunk.end_line + _NEARBY_LINES:
+                    lines.setdefault(number, line)
+    return "\n".join(lines[number] for number in sorted(lines))
+
+
+def _with_callees(chunks: Iterable[Chunk], table: ConceptTable, code: list[Chunk]) -> list[Chunk]:
+    """Bring the helpers in the same file that a chosen function calls: they do the actual work.
+
+    The functions of a very small file belong together and are brought the same way.
+    """
+    defined: dict[str, dict[str, list[Chunk]]] = {}
+    for chunk in chunks:
+        if chunk.name and chunk.kind in ("function", "method"):
+            defined.setdefault(chunk.path, {}).setdefault(chunk.name.lstrip("#"), []).append(chunk)
+    calls: dict[str, set[str]] = {}
+
+    def called(chunk: Chunk) -> set[str]:
+        if chunk.id not in calls:
+            calls[chunk.id] = set(_OWN_CALL.findall(chunk.text)) - {(chunk.name or "").lstrip("#")}
+        return calls[chunk.id]
+
+    wanted: list[list[tuple[Chunk, Chunk]]] = []
+    for picked in code[:_FOLLOWED]:
+        if picked.kind not in ("function", "method"):
+            continue
+        local = defined[picked.path]
+        every = [c for same in local.values() for c in same]
+        small = len(every) <= _HELPERS_EACH + 1 and sum(len(c.text) for c in every) <= _HELPER_CHARS
+        names = set(local) if small else called(picked)
+        found = [local[name][0] for name in sorted(names) if len(local.get(name, ())) == 1]
+        found = [c for c in found if len(c.text) <= _HELPER_CHARS and c not in code[:_FOLLOWED]
+                 and not (picked.start_line <= c.start_line and c.end_line <= picked.end_line)]
+        # A helper that everything calls (an event emitter) explains less than a specific one.
+        users = {c.id: sum(c.name.lstrip("#") in called(other) for other in every) for c in found if c.name}
+        found.sort(key=lambda c: (users[c.id] - 4 * table.support(c.id), c.start_line))
+        wanted.append([(picked, helper) for helper in found[:_HELPERS_EACH]])
+    result, added, used = list(code), set(), 0
+    for turn in range(_HELPERS_EACH):  # every chosen function gets one before any gets two
+        for pairs in wanted:
+            if turn >= len(pairs) or len(added) >= _MAX_HELPERS or pairs[turn][1].id in added:
+                continue
+            picked, helper = pairs[turn]
+            if used + len(helper.text) > _HELPERS_CHARS:
+                continue
+            used += len(helper.text)
+            if helper in result:
+                result.remove(helper)
+            result.insert(result.index(picked) + 1, helper)
+            added.add(helper.id)
     return result
 
 

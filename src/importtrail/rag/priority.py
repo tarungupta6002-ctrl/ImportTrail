@@ -24,9 +24,13 @@ _SEVERAL_VARIANTS = frozenset("social provider providers oauth third party every
 _SOURCE = (".ts", ".tsx", ".js", ".jsx", ".mts", ".mjs", ".cjs", ".cts")
 # Where applications and libraries conventionally start, most telling first.
 _ENTRY_NAMES = ("src/main", "src/index", "index", "app/page", "src/app/page", "pages/index", "src/pages/index",
-                "src/app.module", "src/server", "server", "src/app", "app", "app/layout", "src/main/index")
+                "src/app.module", "src/server", "server", "src/app", "app", "app/layout", "src/main/index",
+                "source/index", "source/main", "lib/index")
+_REQUEST_FILE = re.compile(r"^(?:src/)?(?:middleware|proxy)\.[cm]?[jt]s$")
+_BUILD_FOLDER = re.compile(r"^(?:dist|build|lib|out)/(?:(?:esm|cjs|es|module)/)?")
 _EXPORT_FROM = re.compile(r"export\s+(?!type\b)(?:\{([^}]*)\}|\*)\s*from\s*['\"](\.[^'\"]+)['\"]")
 _MAX_EXPORTS = 10
+_MAX_METHODS = 4
 
 
 def is_tool_config(path: str) -> bool:
@@ -115,14 +119,30 @@ def entry_points(root: Path, paths: Iterable[str]) -> list[str]:
             for target in _manifest_targets(manifest.get(key)):
                 plain = target.removeprefix("./")
                 # A published build folder usually mirrors the source folder.
-                for option in (plain, re.sub(r"^(?:dist|build|lib|out)/", "src/", plain)):
+                for option in (plain, *(_BUILD_FOLDER.sub(folder, plain) for folder in ("src/", "source/", "lib/"))):
                     if (hit := _resolve(option, paths)) and not side_folder(hit):
                         found.setdefault(hit)
                         break
+    # A route group such as ``app/(shop)/page.tsx`` serves the address without the group.
+    plain_paths: dict[str, str] = {}
+    for path in sorted(paths):
+        plain_paths.setdefault(re.sub(r"(?<=/)\([^/]+\)/", "", path), path)
     for name in _ENTRY_NAMES:
-        if hit := _resolve(name, paths):
-            found.setdefault(hit)
+        if hit := _resolve(name, set(plain_paths)):
+            found.setdefault(plain_paths[hit])
     return list(found)
+
+
+def request_files(paths: Iterable[str]) -> list[str]:
+    """Next.js middleware (``proxy`` in newer versions), which decides what a visitor reaches first."""
+    return sorted(path for path in paths if _REQUEST_FILE.search(path))
+
+
+def readme_calls(root: Path) -> Counter[str]:
+    """How often the README shows each function being called, as in ``queue.add(``."""
+    text = "\n".join(p.read_text(encoding="utf-8", errors="replace")[:100_000]
+                     for p in sorted(root.glob("[Rr][Ee][Aa][Dd][Mm][Ee]*")) if p.is_file())
+    return Counter(re.findall(r"[.`#]([A-Za-z_$][\w$]*)\(", text))
 
 
 def public_exports(entries: Iterable[str], texts: dict[str, str]) -> list[tuple[str, str | None]]:
@@ -174,6 +194,17 @@ def core_chunks(root: Path, chunks: Iterable[Any]) -> list[Any]:
         declared = sorted((c for c in by_path[entry] if c.kind != "module"),
                           key=lambda c: not c.text.lstrip().startswith(("export", "@"))) or by_path[entry]
         picked.setdefault(declared[0].id, declared[0])
+    for path in request_files(by_path)[:1]:
+        chunk = min(by_path[path], key=lambda c: (c.kind == "module", c.start_line))
+        picked.setdefault(chunk.id, chunk)
+    # A library is used through the methods its README calls.
+    calls = readme_calls(root)
+    methods = [c for entry in entries for c in by_path[entry] if c.kind == "method" and calls[c.name or ""]]
+    named: set[str] = set()
+    for chunk in sorted(methods, key=lambda c: (-calls[c.name], c.path, c.start_line)):
+        if chunk.name not in named and len(named) < _MAX_METHODS:
+            named.add(chunk.name)
+            picked.setdefault(chunk.id, chunk)
     exported = 0
     # Under a tight budget, what the README talks about most matters first.
     readme = " ".join(p.read_text(encoding="utf-8", errors="replace")[:100_000]

@@ -33,7 +33,8 @@ from importtrail.rag.semantic_fusion import (SemanticAssessment, SemanticCandida
                                              fuse_semantic_candidates)
 from importtrail.rag.models import FileMetadata
 from importtrail.rag.storage import SQLiteIndex
-from importtrail.rag.wiki_verify import overreach, sentences, split_groups
+from importtrail.rag.wiki_verify import (EVERYWHERE_NOTE, covers_everything, overreach, reconnect, sentences,
+                                        split_groups, wrong_method)
 
 AnswerStatus = Literal["answered", "insufficient_evidence", "provider_error", "retrieval_error"]
 RetrievalKind = Literal["hybrid", "graph", "lexical", "lexical_graph", "browser_hybrid_graph",
@@ -598,8 +599,11 @@ def _parse_and_validate_answer(
     return "answered", rendered, ordered
 
 
-def _drop_overreach(raw: str, code: dict[str, str]) -> tuple[str, int]:
-    """Remove cited sentences that promise a guarantee or an absence their excerpts do not state.
+def _drop_overreach(raw: str, code: dict[str, str], routes: Iterable[str] = ()) -> tuple[str, int]:
+    """Remove cited sentences that their excerpts deny or that promise more than those state.
+
+    That is a guarantee, an absence, or a request method the known ``routes`` do not have. A claim
+    about every request is kept with a note when the cited code does not show it.
 
     Code blocks and anything that is not the expected JSON are left for the ordinary checks.
     """
@@ -612,25 +616,43 @@ def _drop_overreach(raw: str, code: dict[str, str]) -> tuple[str, int]:
         assert isinstance(answer, str) and all(isinstance(item, str) for item in ids)
     except (ValueError, RecursionError, KeyError, TypeError, AssertionError):
         return raw, 0
-    lines, removed, in_code = [], 0, False
+    routes = tuple(routes)
+    lines, removed, in_code, noted = [], 0, False, False
+    dropped: dict[str, int] = {}  # list items removed so far, per indentation
     for line in split_groups(answer).split("\n"):
         if line.lstrip().startswith("```"):
             in_code = not in_code
+        number = None if in_code else re.match(r"(\s*)(\d+)(\.\s)", line)
+        if number and int(number[2]) == 1:
+            dropped.pop(number[1], None)
+        if number and dropped.get(number[1]):  # keep a list counting up after an item went
+            line = f"{number[1]}{int(number[2]) - dropped[number[1]]}{line[number.end(2):]}"
         if in_code or not _CITATION.search(line):
             lines.append(line)
             continue
         marker = re.match(r"\s*(?:[-*]|\d+\.|#+)?\s*", line).group()
-        kept = []
+        kept, gap = [], False
         for sentence in sentences(line[len(marker):]):
             cited = [found[1:-1] for found in _CITATION.findall(sentence)]
-            if cited and all(item in code for item in cited) and overreach(
-                    _CITATION.sub(" ", sentence), "\n".join(code[item] for item in cited).lower()):
-                removed += 1
-            else:
-                kept.append(sentence)
+            if cited and all(item in code for item in cited):
+                text, source = _CITATION.sub(" ", sentence), "\n".join(code[item] for item in cited)
+                if overreach(text, source.lower()) or wrong_method(text, routes):
+                    removed, gap = removed + 1, True
+                    continue
+                whole = reconnect(sentence, "The code") if gap else sentence
+                if whole is None:
+                    removed += 1
+                    continue
+                sentence = whole
+                if not noted and covers_everything(text, source):
+                    sentence, noted = f"{sentence} {EVERYWHERE_NOTE}", True
+            gap = False
+            kept.append(sentence)
         if kept:
             lines.append(marker + " ".join(kept))
-    if not removed:
+        elif number:
+            dropped[number[1]] = dropped.get(number[1], 0) + 1
+    if not removed and not noted:
         return raw, 0
     answer = "\n".join(lines).strip()
     left = {found[1:-1] for found in _CITATION.findall(answer)}
@@ -1683,7 +1705,8 @@ def ask_codebase(
                       input_tokens_estimate=bundle.input_tokens_estimate)
 
     _emit_stage("validating_citations")
-    raw, overreached = _drop_overreach(raw, {item["id"]: f"{item['path']}\n{item['code']}" for item in bundle.evidence})
+    raw, overreached = _drop_overreach(raw, {item["id"]: f"{item['path']}\n{item['code']}" for item in bundle.evidence},
+                                       [route.label for route in bundle.routes])
     verdict, rendered, used = _parse_and_validate_answer(raw, bundle.citations)
     if overreached and verdict == "model_abstained":  # nothing supported is left
         verdict = "invalid_citations"
@@ -1707,8 +1730,8 @@ def ask_codebase(
                       input_tokens_estimate=bundle.input_tokens_estimate)
     rendered = complete_paths(rendered, bundle.routes)
     if overreached:
-        rendered += (f"\n\n_{overreached} statement(s) removed: the cited code does not state the guarantee "
-                     "or absence they claimed._")
+        rendered += (f"\n\n_{overreached} statement(s) removed: the cited code contradicts them or does "
+                     "not state what they claimed._")
     return report("answered", rendered, citations=used, evidence_count=len(bundle.evidence),
                   stale_files=bundle.stale_files, evidence_digest=bundle.evidence_digest,
                   input_tokens_estimate=bundle.input_tokens_estimate)

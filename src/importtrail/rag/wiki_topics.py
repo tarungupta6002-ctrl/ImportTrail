@@ -43,6 +43,8 @@ _REGISTER = re.compile(
     r"\.register\s*\(\s*(?:require\(\s*['\"]([^'\"]+)['\"]\s*\)|([A-Za-z_$][\w$]*))\s*,"
     r"\s*\{[^}]*\bprefix\s*:\s*['\"`](/[^'\"`\n]*)['\"`]")
 _ROUTING = re.compile(rf"@(?:Controller|Get|Post|Put|Patch|Delete)\b|\b{_RECEIVER}\s*\.\s*(?:get|post|put|patch|delete)\s*\(\s*['\"`]/")
+_ADDRESS = re.compile(r"['\"`](?:\$\{[^}]*\}|https?://[^/'\"`\s]*)?(/(?:\$\{[^}]*\}|[^'\"`\s?#])+)")
+_ROOTS = {"src", "source", "lib", "server", "client"}
 _WORD = re.compile(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+|\d+")
 
 
@@ -171,10 +173,12 @@ def find_routes(sources: Mapping[str, str], targets: Mapping[tuple[str, str], st
         calls.sort()
         for position, (_start, end, method, address) in enumerate(calls):
             limit = calls[position + 1][0] if position + 1 < len(calls) else len(text)
-            arguments = text[end:min(limit, end + 400)].split(";")[0]
+            # Options such as a schema may be long; a handler written in place ends the arguments.
+            arguments = text[end:min(limit, end + 4_000)]
+            inline = re.search(r"=>|\bfunction\b", arguments)
+            arguments = arguments[:inline.start()] if inline else arguments[:400].split(";")[0]
             # Earlier arguments are middleware; the last imported name is the handler.
             used = [names[name] for name in re.findall(r"(?<![.\w$])([A-Za-z_$][\w$]*)", arguments) if name in names]
-            inline = re.search(r"=>|\bfunction\b", arguments)
             middleware.update(used if inline else used[:-1])
             routes.append(Route(method, address, path, used[-1] if used and not inline else path))
     everything = "\n".join(sources[path] for path in sorted(sources))
@@ -196,6 +200,44 @@ def find_routes(sources: Mapping[str, str], targets: Mapping[tuple[str, str], st
         return replace(route, url=url, handler=handler, local=route.url)
 
     return [full(route) for route in routes]
+
+
+def route_spans(text: str) -> list[tuple[int, int, str]]:
+    """``(start, end, label)`` offsets of each Express-like route, its declaration with its body."""
+    calls = [(m.start(), f"{m.group(1).upper()} {m.group(3)}") for m in _CALL_ROUTE.finditer(text)]
+    ends = [start for start, _label in calls[1:]] + [len(text)]
+    return [(start, end, label) for (start, label), end in zip(calls, ends)]
+
+
+def called_routes(text: str, routes: Iterable[Route]) -> list[Route]:
+    """Routes whose whole address the code spells out, as a client calling them does."""
+    shapes: dict[tuple[str, ...], list[Route]] = {}
+    for route in routes:
+        shapes.setdefault(_address(route.url), []).append(route)
+    found: dict[Route, None] = {}
+    for match in _ADDRESS.finditer(text):
+        shape = _address(match.group(1))
+        if any(part != "*" and part not in _URL_NOISE for part in shape):
+            asked = re.search(r"\bmethod\s*:\s*['\"`](\w+)", text[match.end():match.end() + 200])
+            same = shapes.get(shape, [])
+            exact = [r for r in same if asked and r.method == asked.group(1).upper()]
+            found.update(dict.fromkeys(exact or same))
+    return list(found)
+
+
+def _address(url: str) -> tuple[str, ...]:
+    return tuple("*" if part[0] in ":[{$*" else part.lower() for part in url.split("/") if part)
+
+
+def file_term(path: str) -> str | None:
+    """What a route file is about: its own name, or its folder's when the name is a convention."""
+    parts = PurePosixPath(path).parts
+    for name in (parts[-1].rsplit(".", 1)[0], *parts[-2:-1]):
+        term = stem(name)
+        if (term not in _GENERIC and len(term) > 1 and name.lower() not in _LAYERS | _URL_NOISE | _ROOTS
+                and name[0] not in "([_"):
+            return term
+    return None
 
 
 def _url_word(url: str) -> str | None:
@@ -228,9 +270,12 @@ def find_features(files: Iterable[str], imports: Iterable[tuple[str, str]], rout
     for route in routes:
         term = file_stem(route.handler) if route.handler != route.declared_in else None
         if term is None or term in _GENERIC:
-            term = _url_word(route.local or route.url) or _url_word(route.url)
-        if term is None and file_stem(route.declared_in) not in _GENERIC:
-            term = file_stem(route.declared_in)
+            term = _url_word(route.local or route.url)
+            # "/:id/assign" in tasks/index.ts is about tasks: the file names the topic unless the
+            # address agrees with it. A file-based address already is its folder.
+            if _file_url(route.declared_in) is None and (term is None or term not in words(route.declared_in)):
+                term = file_term(route.declared_in) or term
+            term = term or _url_word(route.url)
         if term is None or term in _GENERIC or len(term) < 2:
             continue
         features.setdefault(term, Feature(term)).routes.append(route.label)
