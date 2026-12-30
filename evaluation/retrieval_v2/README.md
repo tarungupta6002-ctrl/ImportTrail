@@ -20,7 +20,7 @@ Offline, on holdout4 and holdout5. Both are development data now, so these are n
 | Answerable but rejected | 21 → 21 | 13 → 13 | 31 → 31 | 31 → 31 |
 | Near-miss accepted | 6 → 6 /32 | 11 → 11 /24 | 2 → 2 /32 | 2 → 2 /24 |
 | Wrong-repo accepted | 40 → 40 /192 | 14 → 14 /40 | 11 → 11 /192 | 6 → 6 /40 |
-| Mean tokens | 3031 → 8098 | 3120 → 7956 | 2903 → 7955 | not recorded → 7971 |
+| Mean tokens | 3031 → 8098 | 3120 → 7956 | 2903 → 7955 | 3064 → 7971 |
 
 - Expected-line coverage, both suites: keyword 51.6% → 58.7%, browser scores 45.7% → 49.6%.
 - holdout5 expected call edges found: 9 → 14 of 26.
