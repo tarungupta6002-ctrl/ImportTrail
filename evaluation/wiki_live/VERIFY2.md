@@ -82,8 +82,8 @@ caught. Three of the 6 removals come from the absence rule added in d9fd811.
 
 ## Release blockers
 
-1. False statements pass with citations (5). In 4 of the 5 the deciding code was missing from the
-   evidence; the p-queue timeout claim contradicts its own cited text. Fix: keep a handler's
+1. False statements pass with citations (5). In 3 of the 5 the deciding code was missing from the
+   evidence; the p-queue timeout and fastify hook claims were wrong although it was there. Fix: keep a handler's
    declaration with its body, check HTTP method and path claims against known routes, and flag
    "every/all/global" and "stops" claims the cited text contradicts.
 2. Main execution paths are missing from the evidence (`POST /api/chat`, `proxy.ts`, the p-queue timers).
