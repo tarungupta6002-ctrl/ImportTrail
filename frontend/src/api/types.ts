@@ -466,6 +466,7 @@ export interface EvidencePreviewResponse {
   message: string | null;
   semantic?: SemanticAssessment;
   wiki_context?: string[];
+  route_facts?: string[];
 }
 
 export interface AnswerResponse {

@@ -222,6 +222,12 @@ export function EvidencePreviewDrawer({
                 );
               })}
             </ul>
+            {preview.route_facts && (
+              <div className="chat-wiki-context">
+                <strong>Also sent: full request addresses computed from the code</strong>
+                {preview.route_facts.map((fact) => <p key={fact}><code>{fact}</code></p>)}
+              </div>
+            )}
             {preview.wiki_context && (
               <div className="chat-wiki-context">
                 <strong>Also sent: wiki summaries (AI-written background, not evidence)</strong>

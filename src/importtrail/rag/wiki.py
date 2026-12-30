@@ -32,6 +32,7 @@ from importtrail.rag.qa import (_budgeted_tokens, _clean_for_llm, _estimate_toke
                                 _pack_chunk_excerpts, compute_snapshot_id)
 from importtrail.rag.retrieval import (_concept_groups, _fresh_paths, _is_non_prod_path,
                                        _is_type_only_path, _text_token_set)
+from importtrail.rag.route_facts import complete_paths, routes_for
 from importtrail.rag.service import open_lexical_index
 from importtrail.rag.storage import SQLiteIndex, _cache_root
 from importtrail.rag.wiki_topics import find_features, find_routes, prefix_chunks, words
@@ -471,6 +472,18 @@ def _outline_payload(plan: Plan) -> tuple[tuple[LLMMessage, ...], str]:
 def read_wiki(plan: Plan) -> dict[str, Any]:
     """Structure, diagrams and whatever cited pages are already cached. Never calls a model."""
     outline = _cached(plan.key, "outline", _outline_payload(plan)[1]) or {}
+    try:
+        routes = routes_for(plan.root, plan.hashes)
+    except (RuntimeError, OSError, ValueError):
+        routes = ()
+
+    def completed(body: dict[str, Any] | None) -> dict[str, Any] | None:
+        """The cached page with partly written request addresses filled in; the cache is untouched."""
+        if body is None:
+            return None
+        return {**body, "summary": complete_paths(body["summary"], routes),
+                "sections": [{**s, "body": complete_paths(s["body"], routes)} for s in body["sections"]]}
+
     pages = []
     for page in plan.pages:
         named = outline.get(page.id, {})
@@ -478,7 +491,10 @@ def read_wiki(plan: Plan) -> dict[str, Any]:
         pages.append({"id": page.id, "title": named.get("title") or page.title,
                       "description": None, "section": page.section,
                       "routes": list(page.routes), "files": outline_of(page, plan),
-                      "diagram": diagram(plan, page), "content": body})
+                      "diagram": diagram(plan, page), "content": completed(body),
+                      "endpoints": sorted(({"method": r.method, "url": r.url, "file": r.handler}
+                                           for r in routes if r.label in page.routes),
+                                          key=lambda e: (e["url"], e["method"]))})
     return {"commit": plan.key.commit, "shared": plan.key.shared, "pages": pages}
 
 

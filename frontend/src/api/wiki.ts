@@ -7,6 +7,7 @@ export interface WikiDiagram { nodes: { id: string; label: string; path?: string
 export interface WikiPage {
   id: string; title: string; description: string | null; section: string;
   routes?: string[];
+  endpoints?: { method: string; url: string; file: string }[];
   files: { path: string; symbols: string[]; used_by: number }[];
   diagram: WikiDiagram; content: WikiContent | null;
 }

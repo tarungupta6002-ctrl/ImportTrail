@@ -52,8 +52,59 @@ it('sends nothing to the model until consent, then opens a cited source line', a
   expect(calls.some((call) => call.url === '/api/wiki/generate')).toBe(false);
   await user.click(screen.getByRole('checkbox'));
   await user.click(generate);
-  await user.click(await screen.findByRole('button', { name: 'E1' }));
+  await user.click((await screen.findAllByRole('button', { name: 'user.js:3-4' }))[0]);
   expect(screen.getByRole('complementary', { name: 'Cited source' })).toHaveTextContent('3function save() {4}');
   expect(calls.find((call) => call.url === '/api/wiki/generate')?.body).toMatchObject(
     { consent_digest: 'digest', consent_remote_source: true, consent_share: true });
+});
+
+it('renders markdown, hides a repeated summary and lists the page headings', async () => {
+  const content = {
+    summary: 'Calls `save` first [E1].',
+    sections: [{ heading: 'Saving', body: 'Calls `save` first [E1].\n\n1. Then it stops [E1].' }],
+    citations: [citation],
+  };
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => new Response(JSON.stringify(
+    url === '/api/wiki/config' ? { enabled: true, model: null, reason: 'off' }
+      : url === '/api/wiki' ? { commit: 'c', shared: false, pages: [{ ...page, content }] }
+        : { enabled: false, providers: [] }))));
+  const user = userEvent.setup();
+  const { container } = render(<WikiPanel root="gh:x" onRunLexicalIndex={index} />);
+  await user.click(await screen.findByRole('button', { name: 'Build wiki' }));
+  await screen.findByRole('complementary', { name: 'On this page' });
+  expect(container.querySelector('.wiki-summary')).toBeNull();
+  expect(container.querySelector('article code')).toHaveTextContent('save');
+  expect(container.querySelector('article ol li')).toHaveTextContent('Then it stops');
+  expect(screen.getAllByRole('button', { name: 'Saving' }).length).toBeGreaterThan(0);
+});
+
+it('asks a follow-up only after the excerpts are reviewed and confirmed', async () => {
+  const bodies: Record<string, unknown>[] = [];
+  const evidence = [{ ...citation, reason: 'lexical_match' }];
+  vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+    const reply = (data: object) => new Response(JSON.stringify(data), { status: 200 });
+    if (url === '/api/wiki/config') return reply({ enabled: true, model: null, reason: 'off' });
+    if (url === '/api/wiki') return reply({ commit: 'c', shared: false, pages: [page] });
+    if (url === '/api/lexical/chat/config') return reply({ enabled: true, limits: { max_history_turns: 6, max_question_chars: 500 },
+      providers: [{ id: 'gemini', state: 'configured', models: ['m'], remote: true, requires_allowlist: false }] });
+    if (url === '/api/lexical/chat/preview') return reply({ status: 'ready', question: 'How?', evidence, evidence_count: 1,
+      input_tokens_estimate: 10, snapshot_id: 's', evidence_digest: 'e', consent_digest: 'c', route_facts: ['GET /api/a (a.ts)'] });
+    bodies.push(JSON.parse(String(init?.body)));
+    return reply({ question: 'How?', status: 'answered', answer: 'It saves [src/user.js:L3-L4].',
+      citations: [{ ...citation, chunk_id: 'x', reason: 'lexical_match', graph_evidence: [] }], stale_files: [] });
+  }));
+  const user = userEvent.setup();
+  render(<WikiPanel root="gh:x" onRunLexicalIndex={index} />);
+  await user.click(await screen.findByRole('button', { name: 'Build wiki' }));
+  await user.type(await screen.findByRole('textbox', { name: 'Ask a follow-up question' }), 'How?');
+  await user.click(screen.getByRole('button', { name: 'Review' }));
+  const send = await screen.findByRole('button', { name: 'Send question' });
+  expect(send).toBeDisabled();
+  expect(screen.getByText(/GET \/api\/a/)).toBeInTheDocument();
+  expect(bodies).toHaveLength(0);
+  await user.click(screen.getByRole('checkbox'));
+  await user.click(send);
+  await user.click(await screen.findByRole('button', { name: 'user.js:3-4' }));
+  expect(screen.getByRole('complementary', { name: 'Cited source' })).toHaveTextContent('function save()');
+  expect(bodies[0]).toMatchObject({ consent_remote_source: true, expected_consent_digest: 'c' });
 });

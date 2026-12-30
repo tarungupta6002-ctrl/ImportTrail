@@ -172,7 +172,8 @@ export function parseInlineSegments(
 
 export type BlockNode =
   | { kind: 'paragraph'; lines: string[] }
-  | { kind: 'list'; items: string[] }
+  | { kind: 'heading'; text: string }
+  | { kind: 'list'; items: string[]; ordered?: true; start?: number }
   | { kind: 'codeblock'; lang: string; code: string };
 
 /** Safely parse assistant prose into paragraphs, bullet lists, and fenced code blocks. */
@@ -199,17 +200,25 @@ export function parseMarkdownBlocks(text: string): BlockNode[] {
       i += 1;
       continue;
     }
-    if (/^\s*(?:[-*•]|\d+\.)\s+/.test(line)) {
+    const heading = line.match(/^#{1,6}\s+(.*)$/);
+    if (heading) {
+      blocks.push({ kind: 'heading', text: heading[1] });
+      i += 1;
+      continue;
+    }
+    const number = line.match(/^\s*(\d+)\.\s+/);
+    if (number || /^\s*[-*•]\s+/.test(line)) {
+      const marker = number ? /^\s*\d+\.\s+/ : /^\s*[-*•]\s+/;
       const items: string[] = [];
-      while (i < lines.length && /^\s*(?:[-*•]|\d+\.)\s+/.test(lines[i])) {
-        items.push(lines[i].replace(/^\s*(?:[-*•]|\d+\.)\s+/, ''));
+      while (i < lines.length && marker.test(lines[i])) {
+        items.push(lines[i].replace(marker, ''));
         i += 1;
       }
-      blocks.push({ kind: 'list', items });
+      blocks.push(number ? { kind: 'list', items, ordered: true, start: Number(number[1]) } : { kind: 'list', items });
       continue;
     }
     const paraLines: string[] = [];
-    while (i < lines.length && lines[i].trim() && !lines[i].startsWith('```') && !/^\s*(?:[-*•]|\d+\.)\s+/.test(lines[i])) {
+    while (i < lines.length && lines[i].trim() && !lines[i].startsWith('```') && !/^#{1,6}\s/.test(lines[i]) && !/^\s*(?:[-*•]|\d+\.)\s+/.test(lines[i])) {
       paraLines.push(lines[i]);
       i += 1;
     }

@@ -24,6 +24,7 @@ from importtrail.rag.config import KEY_VARIABLES, experimental_retrieval_enabled
 from importtrail.rag.graph_retrieval import GraphStep, TraversalDirection, retrieve_graph
 from importtrail.rag.llm import LLMMessage, LLMProvider, LLMProviderError
 from importtrail.rag.retrieval import extract_query_terms, retrieve
+from importtrail.rag.route_facts import complete_paths, repository_routes, route_facts
 from importtrail.rag.semantic_fusion import (SemanticAssessment, SemanticCandidates,
                                              fuse_semantic_candidates)
 from importtrail.rag.models import FileMetadata
@@ -112,6 +113,18 @@ _SYSTEM = (
     "If evidence is insufficient, explain briefly what is missing and return citations as []."
 )
 
+
+# Optional like the other notes: a tight token budget keeps the code and drops the advice.
+_DEPTH_NOTE = (
+    " Answer completely but only from the evidence. For a question about how something works or what happens, "
+    "cover each of these that the excerpts show and leave out those they do not: the entry point (request "
+    "method and full address, or the function called), the steps in order, input validation, what can fail "
+    "and with which status or error, and what is saved or returned. "
+    "The answer string may use Markdown numbered lists and `inline code`."
+)
+
+_ROUTE_NOTE = (" routes lists full request addresses computed from this repository's code, including "
+               "prefixes set in other files. Write request addresses exactly as listed there.")
 
 _DOC_QUERY_TERMS = frozenset({"doc", "docs", "docstring", "jsdoc", "comment", "comments", "readme"})
 _IMPL_LINE_RE = re.compile(
@@ -681,6 +694,7 @@ class EvidencePreview:
     message: str | None = None
     semantic: SemanticAssessment | None = None
     wiki_context: tuple[str, ...] = ()
+    route_facts: tuple[str, ...] = ()
 
     def to_dict(self) -> dict[str, Any]:
         """Return a JSON-native preview payload containing no secrets or server paths."""
@@ -707,6 +721,8 @@ class EvidencePreview:
             payload["semantic"] = self.semantic.to_dict()
         if self.wiki_context:
             payload["wiki_context"] = list(self.wiki_context)
+        if self.route_facts:
+            payload["route_facts"] = list(self.route_facts)
         return payload
 
 
@@ -842,6 +858,9 @@ class _EvidenceBundle:
     message: str | None = None
     semantic: SemanticAssessment | None = None
     wiki_context: tuple[str, ...] = ()
+    route_facts: tuple[str, ...] = ()
+    routes: tuple[Any, ...] = ()
+    detailed: bool = False
 
 
 _WIKI_NOTE = (" wiki_summaries are machine-written orientation, not evidence: never cite them "
@@ -1237,12 +1256,33 @@ def _build_evidence_bundle(
 
     digest = _compute_evidence_digest(repo_scope, evidence)
     input_tokens = _calc_total_tokens(evidence)
+    # The wider experimental context has its own ceiling, which the optional additions share.
+    ceiling = (min(max_input_tokens or experimental.MAX_INPUT_TOKENS, experimental.MAX_INPUT_TOKENS)
+               if widened else max_input_tokens)
+    detailed = ceiling is None or _budgeted_tokens(input_tokens + _estimate_tokens(_DEPTH_NOTE)) <= ceiling
+    if detailed:
+        input_tokens += _estimate_tokens(_DEPTH_NOTE)
+    # Full addresses are computed from the code; they are sent only alongside evidence about them.
+    all_routes: tuple[Any, ...] = ()
+    facts: tuple[str, ...] = ()
+    try:
+        all_routes = repository_routes(index)
+        facts = tuple(_clean_for_llm(fact) for fact in route_facts(all_routes, [c.path for c in citations.values()]))
+    except (RuntimeError, OSError, ValueError):
+        all_routes = ()
+    if facts:
+        extra = _estimate_tokens(_ROUTE_NOTE + json.dumps(facts, ensure_ascii=False))
+        if ceiling is None or _budgeted_tokens(input_tokens + extra) <= ceiling:
+            input_tokens += extra
+            digest = sha256(json.dumps([digest, facts]).encode("utf-8")).hexdigest()[:24]
+        else:
+            facts = ()
     wiki_context: tuple[str, ...] = ()
     if pages:
         summaries = tuple(_clean_for_llm(str(page["summary"]))[:600] for page in pages)
         summaries = tuple(re.sub(r"\s*\[E[0-9]+\]", "", text) for text in summaries)  # its IDs are not ours
         extra = _estimate_tokens(_WIKI_NOTE + json.dumps(summaries, ensure_ascii=False))
-        if max_input_tokens is None or _budgeted_tokens(input_tokens + extra) <= max_input_tokens:
+        if ceiling is None or _budgeted_tokens(input_tokens + extra) <= ceiling:
             wiki_context, input_tokens = summaries, input_tokens + extra
             digest = sha256(json.dumps([digest, summaries]).encode("utf-8")).hexdigest()[:24]
     if assessment is not None and assessment.confidence == "weak":
@@ -1255,7 +1295,8 @@ def _build_evidence_bundle(
     return _EvidenceBundle(
         "ready", effective_retrieval, out_dir, effective_query, snapshot_id,
         evidence, citations, digest, result.stale_files, hints_accepted, hints_rejected,
-        input_tokens, semantic=assessment, wiki_context=wiki_context,
+        input_tokens, semantic=assessment, wiki_context=wiki_context, route_facts=facts, routes=all_routes,
+        detailed=detailed,
     )
 
 
@@ -1335,6 +1376,7 @@ def preview_codebase_evidence(
         message=bundle.message,
         semantic=bundle.semantic,
         wiki_context=bundle.wiki_context,
+        route_facts=bundle.route_facts,
     )
 
 
@@ -1491,10 +1533,14 @@ def ask_codebase(
 
     safe_question = _clean_for_llm(question)
     user_payload: dict[str, Any] = {"question": safe_question, "evidence": bundle.evidence}
+    if bundle.route_facts:
+        user_payload["routes"] = list(bundle.route_facts)
     if bundle.wiki_context:
         user_payload["wiki_summaries"] = list(bundle.wiki_context)
     messages = (
-        LLMMessage("system", _SYSTEM + (_WIKI_NOTE if bundle.wiki_context else "")),
+        LLMMessage("system", _SYSTEM + (_DEPTH_NOTE if bundle.detailed else "")
+                   + (_ROUTE_NOTE if bundle.route_facts else "")
+                   + (_WIKI_NOTE if bundle.wiki_context else "")),
         *(LLMMessage(turn.role, _HISTORY_FRAME + _clean_for_llm(turn.content))
           for turn in history),
         LLMMessage("user", json.dumps(user_payload, ensure_ascii=False)),
@@ -1563,6 +1609,7 @@ def ask_codebase(
                       message="Provider answer exceeded the configured output limit",
                       evidence_digest=bundle.evidence_digest, error_code="invalid_response",
                       input_tokens_estimate=bundle.input_tokens_estimate)
+    rendered = complete_paths(rendered, bundle.routes)
     return report("answered", rendered, citations=used, evidence_count=len(bundle.evidence),
                   stale_files=bundle.stale_files, evidence_digest=bundle.evidence_digest,
                   input_tokens_estimate=bundle.input_tokens_estimate)
