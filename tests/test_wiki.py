@@ -313,3 +313,27 @@ def test_wiki_summaries_reach_chat_only_after_the_gate_passes(env, monkeypatch: 
     monkeypatch.setenv("IMPORTTRAIL_WIKI", "0")
     assert show(question).consent_digest == before.consent_digest
     assert client.post("/api/wiki", json={"path": str(root)}).status_code == 404
+
+
+def test_pages_cached_under_an_older_resolver_stay_out_of_chat(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("IMPORTTRAIL_WIKI_DIR", str(tmp_path))
+    key = wiki.RepositoryKey("local:demo", "c1")
+    plan = wiki.Plan(key, (), (), {"a.ts": "h"}, (), tmp_path)
+    body = {"summary": "About a.", "sections": [], "files": {"a.ts": "h"}}
+    monkeypatch.setattr(wiki, "RESOLVER_VERSION", "older")
+    wiki._store(key, "page-a", "digest", "model", body)
+    monkeypatch.setattr(wiki, "RESOLVER_VERSION", "newer")
+
+    assert wiki._summaries(plan) == {}
+    # An identical payload proves the page is still right: reused without a model call, and nothing is lost.
+    assert wiki._cached(key, "page-a", "digest") == body
+    assert wiki._summaries(plan) == {"page-a": "About a."}
+
+
+def test_overview_follows_imports_when_there_are_few_entry_points() -> None:
+    files = ["main.ts", "app.module.ts", "user.module.ts", "unused.ts"]
+    imports = [("main.ts", "app.module.ts"), ("app.module.ts", "user.module.ts")]
+
+    overview = wiki.topics(files, imports)[0]
+
+    assert overview.files == ("main.ts", "unused.ts", "app.module.ts", "user.module.ts")

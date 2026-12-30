@@ -25,7 +25,7 @@ from importtrail.rag.graph_index import (
 )
 from importtrail.rag.models import EmbeddingRecord, FileMetadata, IndexedFile, IndexMetadata
 from importtrail.rag.storage import LEXICAL_MODEL, LEXICAL_REVISION, SQLiteIndex
-from importtrail.resolver import resolve_asset_import, resolve_import
+from importtrail.resolver import RESOLVER_VERSION, resolve_asset_import, resolve_import
 from importtrail.scanner import scan_repository
 from importtrail.tsconfig import AliasConfig, load_alias_configs
 
@@ -78,6 +78,8 @@ def _alias_config_hash(aliases: tuple[AliasConfig, ...]) -> str:
         }
         for cfg in aliases
     ]
+    # Stored imports are resolver output, so a resolver change makes an index stale too.
+    payload = {"resolver": RESOLVER_VERSION, "aliases": payload}
     return sha256(json.dumps(payload, sort_keys=True).encode("utf-8")).hexdigest()
 
 
@@ -125,11 +127,11 @@ def _resolve(
     available: frozenset[str],
     aliases: tuple[AliasConfig, ...] = (),
 ) -> ImportRecord:
-    status, target, candidates = resolve_import(record.source, record.specifier, available, aliases)
-    if status == "unresolved":
-        asset = resolve_asset_import(repository, record.source, record.specifier, aliases)
-        if asset is not None:
-            status, target = "asset", asset
+    asset = resolve_asset_import(repository, record.source, record.specifier, aliases)
+    if asset is None:
+        status, target, candidates = resolve_import(record.source, record.specifier, available, aliases)
+    else:
+        status, target, candidates = "asset", asset, ()
     return ImportRecord(
         record.source, record.line, record.specifier, record.kind,
         status, target, candidates,

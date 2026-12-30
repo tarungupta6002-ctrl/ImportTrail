@@ -197,7 +197,7 @@ def _compile_paths(
                 norm_pre = _norm_rel(anchor_dir, t_pre) if t_pre not in ("", ".") else anchor_dir
                 if norm_pre is None:
                     continue
-                if t_pre.endswith("/") and norm_pre:
+                if (not t_pre or t_pre.endswith("/")) and norm_pre:  # "*" means a child, not a prefix
                     norm_target = f"{norm_pre}/*{t_suf}"
                 elif norm_pre:
                     norm_target = f"{norm_pre}*{t_suf}"

@@ -89,11 +89,12 @@ def _analyze_scanned(
         imports: list[ImportRecord] = []
         source_cfg = config_for_source(source, aliases) if aliases else None
         for occurrence in raw_imports:
-            status, target, candidates = resolve_import(source, occurrence.specifier, available, aliases)
-            if status == "unresolved":
-                asset = resolve_asset_import(repository, source, occurrence.specifier, aliases)
-                if asset is not None:
-                    status, target = "asset", asset
+            # An existing asset file wins over a source file whose name merely starts with it.
+            asset = resolve_asset_import(repository, source, occurrence.specifier, aliases)
+            if asset is None:
+                status, target, candidates = resolve_import(source, occurrence.specifier, available, aliases)
+            else:
+                status, target, candidates = "asset", asset, ()
             record = ImportRecord(
                 source, occurrence.line, occurrence.specifier, occurrence.kind,
                 status, target, candidates,

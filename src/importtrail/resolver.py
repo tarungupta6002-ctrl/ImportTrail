@@ -27,23 +27,59 @@ def package_name(specifier: str) -> str | None:
     return parts[0]
 
 
-def _resolve_local_base(base: str, available: frozenset[str]) -> tuple[Resolution, str | None, tuple[str, ...]]:
-    if not base or base in (".", "..") or base.startswith("../") or base.startswith("/"):
+RESOLVER_VERSION = "2"
+"""Bump when resolution changes, so stored indexes and Wiki pages are rebuilt."""
+
+_DECLARATION_EXTENSIONS = (".d.ts", ".d.mts", ".d.cts")
+# TypeScript lets an import name the file that will be emitted, not the one on disk.
+# It is a compiler convention, so it applies only to imports written in TypeScript.
+_TYPESCRIPT_EXTENSIONS = (".ts", ".tsx", ".mts", ".cts")
+_EMITTED_SOURCES = {  # emitted extension -> what to look for, in order
+    ".js": ((".ts", ".tsx"), (".d.ts",)),
+    ".jsx": ((".tsx",),),
+    ".mjs": ((".mts",), (".d.mts",)),
+    ".cjs": ((".cts",), (".d.cts",)),
+}
+
+
+def _resolve_local_base(
+    base: str,
+    available: frozenset[str],
+    *,
+    directory: bool = False,
+    emitted: bool = True,
+) -> tuple[Resolution, str | None, tuple[str, ...]]:
+    """Match a root-relative path to source files.
+
+    A dot in a file name (``user.service``) does not make it an extension: only
+    an existing file, or the emitted-name convention, gives a suffix meaning.
+    ``directory`` marks specifiers that can only name a folder, such as ``..``.
+    """
+    if base == ".." or base.startswith("../") or base.startswith("/"):
         return "unresolved", None, ()
-    suffix = posixpath.splitext(base)[1].lower()
-    if suffix:
-        candidates = (base,) if suffix in SOURCE_EXTENSIONS and base in available else ()
-    else:
-        possible = {
-            candidate
-            for extension in SOURCE_EXTENSIONS
-            for candidate in (base + extension, base + "/index" + extension)
-        }
-        candidates = tuple(sorted(possible & available))
-    if len(candidates) == 1:
-        return "local", candidates[0], candidates
-    if len(candidates) > 1:
-        return "ambiguous", None, candidates
+    if base in ("", "."):
+        if not directory:
+            return "unresolved", None, ()
+        base = ""
+    stem, suffix = posixpath.splitext(base)
+    suffix = suffix.lower()
+    if not directory and suffix in SOURCE_EXTENSIONS and base in available:
+        return "local", base, (base,)
+
+    index = posixpath.join(base, "index")
+    groups = []
+    if not directory and emitted:
+        groups += [[stem + extension for extension in extensions]
+                   for extensions in _EMITTED_SOURCES.get(suffix, ())]
+    for extensions in (SOURCE_EXTENSIONS, _DECLARATION_EXTENSIONS):
+        stems = (index,) if directory else (base, index)
+        groups.append([name + extension for name in stems for extension in extensions])
+    for group in groups:
+        candidates = tuple(sorted(available.intersection(group)))
+        if len(candidates) == 1:
+            return "local", candidates[0], candidates
+        if candidates:
+            return "ambiguous", None, candidates
     return "unresolved", None, ()
 
 
@@ -59,9 +95,11 @@ def resolve_import(
     the nearest ``tsconfig.json``/``jsconfig.json`` ``paths`` and ``baseUrl``
     rules when supplied before falling back to external package resolution.
     """
+    typescript = posixpath.splitext(source)[1].lower() in _TYPESCRIPT_EXTENSIONS
     if specifier.startswith("."):
         base = posixpath.normpath(posixpath.join(posixpath.dirname(source), specifier))
-        return _resolve_local_base(base, available)
+        directory = specifier.endswith("/") or specifier.rsplit("/", 1)[-1] in (".", "..")
+        return _resolve_local_base(base, available, directory=directory, emitted=typescript)
 
     cfg = config_for_source(source, aliases) if aliases else None
     matched_alias = False
@@ -71,14 +109,15 @@ def resolve_import(
             matched_alias = True
             rule, captured = hit
             for candidate_base in expand_alias_targets(rule, captured):
-                status, target, candidates = _resolve_local_base(candidate_base, available)
+                status, target, candidates = _resolve_local_base(candidate_base, available, emitted=typescript)
                 if status in ("local", "ambiguous"):
                     return status, target, candidates
         if cfg.base_url is not None and not specifier.startswith("/") and ":" not in specifier:
             base_joined = posixpath.normpath(
                 posixpath.join(cfg.base_url, specifier) if cfg.base_url else specifier
             )
-            status, target, candidates = _resolve_local_base(base_joined, available)
+            # A bare name may be a package ("chart.js"), so no emitted-name rewrite here.
+            status, target, candidates = _resolve_local_base(base_joined, available, emitted=False)
             if status in ("local", "ambiguous"):
                 return status, target, candidates
 

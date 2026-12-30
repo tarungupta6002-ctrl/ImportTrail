@@ -37,6 +37,7 @@ from importtrail.rag.service import open_lexical_index
 from importtrail.rag.storage import SQLiteIndex, _cache_root
 from importtrail.rag.wiki_topics import find_features, find_routes, prefix_chunks, words
 from importtrail.rag.wiki_verify import CITATION as _CITATION, prune, sentences, split_groups
+from importtrail.resolver import RESOLVER_VERSION
 
 MAX_PAGES = 16
 MAX_INPUT_TOKENS = 10_000
@@ -51,7 +52,7 @@ _CHAT_PUBLIC_SECONDS = 3_600
 _TEST_PATH = re.compile(r"(^|/)(tests?|__tests__|__mocks__|spec|fixtures?|e2e)/|\.(test|spec)\.[cm]?[jt]sx?$", re.I)
 _WRAPPERS = {"src", "lib", "app", "source", "server", "client", "packages", "apps"}
 _GENERATED = re.compile(r"\.(generated|gen)\.[a-z]+$", re.I)
-_PLAN_VERSION = "3"
+_PLAN_VERSION = "4"
 _MAX_FEATURES = 10
 _MAX_PLANS = 32
 _HARD_RPM = 12
@@ -143,7 +144,8 @@ def _database() -> Iterator[sqlite3.Connection]:
 def _store(key: RepositoryKey, page_id: str, digest: str, model: str, body: dict[str, Any]) -> None:
     with _database() as db:
         db.execute("INSERT OR REPLACE INTO pages VALUES (?,?,?,?,?,?,?)",
-                   (key.repo, key.commit, page_id, digest, model, json.dumps(body), time.time()))
+                   (key.repo, key.commit, page_id, digest, model,
+                    json.dumps({**body, "resolver": RESOLVER_VERSION}), time.time()))
         total = db.execute("SELECT COALESCE(SUM(LENGTH(body)),0) FROM pages").fetchone()[0]
         for rowid, size in db.execute("SELECT rowid, LENGTH(body) FROM pages ORDER BY created").fetchall():
             if total <= _MAX_CACHE_CHARS:
@@ -160,9 +162,16 @@ def _cached(key: RepositoryKey, page_id: str, digest: str) -> dict[str, Any] | N
     if row is None:
         return None
     body = json.loads(row[0])
-    if row[2] != key.commit:  # unchanged since an earlier commit: record it for this one, without a model call
+    # The digest proves this payload still produces the page, so it is current for this commit and resolver.
+    if body.pop("resolver", None) != RESOLVER_VERSION or row[2] != key.commit:
         _store(key, page_id, digest, row[1], body)
     return body
+
+
+def _current(raw: str) -> dict[str, Any] | None:
+    """A cached page written from, or re-checked against, the current import graph."""
+    body = json.loads(raw)
+    return body if body.pop("resolver", None) == RESOLVER_VERSION else None
 
 
 def purge(repo: str) -> None:
@@ -306,6 +315,10 @@ def topics(files: Iterable[str], imports: Iterable[tuple[str, str]],
         other = [path for _name, members in rest_groups[room - 1:] for path in members]
         rest_groups = rest_groups[:room - 1] + [("other modules", other)]
     entry = sorted((p for p in files if not degree.get(p)), key=lambda p: (p.count("/"), p))[:6]
+    if len(entry) < 3:  # too few to explain a project: add what they import, nearest first
+        for path in entry:  # the list grows as we go
+            entry += [target for source, target in imports if source == path and target not in entry]
+        entry = entry[:6]
     pages = [Page("overview", "Overview", "Start here", tuple(entry or files[:6]))]
     for feature in features:
         pages.append(Page(f"feature-{sha256(feature.term.encode()).hexdigest()[:10]}", _title(feature.term),
@@ -332,7 +345,7 @@ def build_plan(index: SQLiteIndex) -> Plan:
     key = repository_key(root, compute_snapshot_id(index))
     hashes = {f.path: f.content_hash for f in files if f.path in fresh}
     documents = load_documents(root)
-    fingerprint = sha256(json.dumps([_PLAN_VERSION, sorted((p, hashes[p]) for p in code), documents]).encode()).hexdigest()
+    fingerprint = sha256(json.dumps([_PLAN_VERSION, RESOLVER_VERSION, sorted((p, hashes[p]) for p in code), documents]).encode()).hexdigest()
     with _database() as db:
         row = db.execute("SELECT body FROM plans WHERE repo=? AND fingerprint=?", (key.repo, fingerprint)).fetchone()
     if row:
@@ -634,8 +647,10 @@ def _summaries(plan: Plan) -> dict[str, str]:
         rows = db.execute("SELECT page_id, body FROM pages WHERE repo=? ORDER BY created", (plan.key.repo,)).fetchall()
     found = {}
     for page_id, raw in rows:
-        body = json.loads(raw)
-        if page_id != "outline" and all(plan.hashes.get(p) == h for p, h in (body.get("files") or {}).items()):
+        body = _current(raw)
+        if body is None or page_id == "outline":
+            continue
+        if all(plan.hashes.get(p) == h for p, h in (body.get("files") or {}).items()):
             found[page_id] = body["summary"]
     return found
 
@@ -677,9 +692,9 @@ def related(index: SQLiteIndex, question: str, evidence_paths: Iterable[str]) ->
     paths, words = set(evidence_paths), _concept_groups(question)[0]
     scored, seen = [], set()
     for page_id, raw in rows:
-        body = json.loads(raw)
-        files = body.get("files") or {}
-        if page_id == "outline" or page_id in seen or any(hashes.get(p) != h for p, h in files.items()):
+        body = _current(raw)
+        files = (body or {}).get("files") or {}
+        if body is None or page_id == "outline" or page_id in seen or any(hashes.get(p) != h for p, h in files.items()):
             continue
         seen.add(page_id)
         shared = len(paths & set(files))

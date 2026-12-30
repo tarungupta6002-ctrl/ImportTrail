@@ -142,9 +142,9 @@ def test_index_and_direct_file_are_ambiguous(tmp_path: Path) -> None:
     assert not result.dependencies
 
 
-def test_explicit_extension_does_not_guess_typescript_equivalent(tmp_path: Path) -> None:
+def test_javascript_does_not_guess_typescript_equivalent(tmp_path: Path) -> None:
     write(tmp_path, "src/lib.ts", "")
-    write(tmp_path, "src/main.ts", "import './lib.js';")
+    write(tmp_path, "src/main.js", "import './lib.js';")
 
     result = analyze_repository(tmp_path)
 
