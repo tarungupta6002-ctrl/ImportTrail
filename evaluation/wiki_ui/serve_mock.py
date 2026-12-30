@@ -3,7 +3,8 @@
 python evaluation/wiki_ui/serve_mock.py CACHE_DIR [SAVED_DIR]
 
 With SAVED_DIR (payload.json and results.json of an earlier approved run) a chat question that was
-sent then is answered with the saved reply, so the UI can be checked without a new call.
+sent then is answered with the saved reply, so the UI can be checked without a new call. Feature
+pages saved by the sibling ``pages`` run are replayed the same way.
 """
 
 from __future__ import annotations
@@ -34,9 +35,24 @@ def relabel(reply: str, then: list, now: list) -> str:
     return re.sub(r"E\d+", lambda m: ids.get(m.group(), m.group()), reply)
 
 
+def saved_pages(folder: str) -> dict:
+    """page title -> (reply, evidence it was written from), from the earlier approved page run."""
+    pages = Path(folder).parent / "pages"
+    if not (pages / "results.json").is_file():
+        return {}
+    results = {row["id"]: row for row in json.loads((pages / "results.json").read_text(encoding="utf-8"))}
+    found = {}
+    for item in json.loads((pages / "payload.json").read_text(encoding="utf-8"))["requests"]:
+        sent = json.loads(item["messages"][-1]["content"])
+        if "answer" in results.get(item["id"], {}):
+            found[sent["page"]["title"]] = (results[item["id"]]["answer"], sent["evidence"])
+    return found
+
+
 class MockModel:
     name, model, is_remote = "gemini", "mock-model", True
     saved: dict = {}
+    pages: dict = {}
 
     def generate(self, messages) -> str:
         data = json.loads(messages[-1].content)
@@ -50,6 +66,9 @@ class MockModel:
                                           "summary": "Mocked summary used to check the layout."}
                                          for p in data["pages"]]})
         cites = data["evidence"]
+        saved = self.pages.get(data.get("page", {}).get("title"))
+        if saved:
+            return relabel(saved[0], saved[1], cites)
         line = lambda n: f"Mocked text for layout checking: see {cites[n % len(cites)]['path']} [{cites[n % len(cites)]['id']}]."
         return json.dumps({"summary": line(0), "sections": [
             {"heading": "What this part does", "body": line(1) + "\n\n" + line(2)},
@@ -69,6 +88,7 @@ def main() -> None:
 
     if len(sys.argv) > 2:
         MockModel.saved = saved_answers(sys.argv[2])
+        MockModel.pages = saved_pages(sys.argv[2])
     wiki_api.make_provider = lambda _model: MockModel()
     app_api.chat_provider = lambda *_args, **_kwargs: MockModel()
     app = app_api.app

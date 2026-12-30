@@ -1,9 +1,13 @@
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
+import { buildCitationLookup, parseInlineSegments } from './chat/chatFormatting';
+import { joinCitations } from './chat/Markdown';
+import { layoutFlow } from './wiki/diagram';
+import { fileExcerpt } from './wiki/source';
 import { WikiPanel } from './WikiPanel';
 
-vi.mock('@xyflow/react', () => ({ ReactFlow: () => null, Background: () => null, Controls: () => null }));
+vi.mock('@xyflow/react', () => ({ Position: { Top: 'top', Bottom: 'bottom', Left: 'left', Right: 'right' }, ReactFlow: () => null, Background: () => null, Controls: () => null }));
 
 const citation = { id: 'E1', path: 'src/user.js', start_line: 3, end_line: 4, excerpt_ranges: [[3, 4]], code: 'function save() {\n}' };
 const page = {
@@ -53,7 +57,10 @@ it('sends nothing to the model until consent, then opens a cited source line', a
   await user.click(screen.getByRole('checkbox'));
   await user.click(generate);
   await user.click((await screen.findAllByRole('button', { name: 'user.js:3-4' }))[0]);
-  expect(screen.getByRole('complementary', { name: 'Cited source' })).toHaveTextContent('3function save() {4}');
+  const shown = screen.getByRole('complementary', { name: 'Cited source' });
+  expect(shown).toHaveTextContent('Highlighted: cited lines 3-4');
+  expect([...shown.querySelectorAll('.code-line-match')].map((line) => line.getAttribute('data-line'))).toEqual(['3', '4']);
+  expect(shown.querySelector('.tok-keyword')).toHaveTextContent('function');
   expect(calls.find((call) => call.url === '/api/wiki/generate')?.body).toMatchObject(
     { consent_digest: 'digest', consent_remote_source: true, consent_share: true });
 });
@@ -104,7 +111,36 @@ it('asks a follow-up only after the excerpts are reviewed and confirmed', async 
   expect(bodies).toHaveLength(0);
   await user.click(screen.getByRole('checkbox'));
   await user.click(send);
-  await user.click(await screen.findByRole('button', { name: 'user.js:3-4' }));
+  // The answer marks the sentence and lists the file once underneath.
+  const sources = await screen.findAllByRole('button', { name: 'user.js:3-4' });
+  expect(sources.map((button) => button.textContent)).toEqual(['1', '1 user.js:3-4']);
+  await user.click(sources[0]);
   expect(screen.getByRole('complementary', { name: 'Cited source' })).toHaveTextContent('function save()');
   expect(bodies[0]).toMatchObject({ consent_remote_source: true, expected_consent_digest: 'c' });
+});
+
+it('joins neighbouring citations of one file and stitches its excerpts for the source view', () => {
+  const excerpt = (id: string, from: number, code: string) =>
+    ({ id, path: 'src/a.ts', start_line: from, end_line: from, excerpt_ranges: [[from, from]] as [number, number][], code });
+  const lookup = buildCitationLookup([excerpt('E1', 2, 'two'), excerpt('E2', 9, 'nine')]
+    .map((item) => ({ ...item, chunk_id: item.id, reason: '', graph_evidence: [] })));
+  const joined = joinCitations(parseInlineSegments('Done [E2] [E1].', lookup)).filter((part) => part.kind === 'citation');
+  expect(joined).toHaveLength(1);
+  expect(joined[0].kind === 'citation' && joined[0].citation.excerpt_ranges).toEqual([[2, 2], [9, 9]]);
+  expect(fileExcerpt('src/a.ts', [excerpt('E2', 9, 'nine'), excerpt('E1', 2, 'two')])).toEqual(
+    { code: 'two\n... (L3-L8 omitted) ...\nnine', ranges: [[2, 2], [9, 9]] });
+});
+
+it('lays out a dense diagram in folder groups and keeps every connection readable as text', () => {
+  const paths = Array.from({ length: 12 }, (_, i) => `src/${i < 6 ? 'article' : 'user'}/f${i}.ts`);
+  const dense = { ...page, id: 'f', content: null, diagram: {
+    nodes: paths.map((path) => ({ id: path, label: path.split('/').pop()!, path })),
+    edges: paths.slice(1).map((path, i) => [paths[i], path] as [string, string]),
+  } };
+  const grouped = layoutFlow(dense, { group: true })!;
+  expect(grouped.grouped).toBe(true);
+  expect(grouped.nodes.map((node) => node.id)).toEqual(['group:article', 'group:user']);
+  expect(grouped.edges.map((edge) => edge.id)).toEqual(['group:article>group:user']);
+  expect(grouped.links).toHaveLength(11);
+  expect(layoutFlow(dense)!.nodes).toHaveLength(12);
 });

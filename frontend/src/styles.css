@@ -912,3 +912,47 @@ ol.chat-md-list { list-style: decimal; }
   .wiki-source { position: fixed; inset: auto 0 0 0; max-height: 65vh; overflow: auto; z-index: 40; background: var(--surface); box-shadow: 0 -8px 30px #00000030; }
   .wiki-source pre { max-height: 40vh; }
 }
+
+/* Wiki reading aids */
+.wiki-crumb { margin: 0 0 .15rem !important; font-size: .7rem; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+.wiki-columns article .cite-marker { font-size: .62rem; min-width: 1.35rem; justify-content: center; vertical-align: super; line-height: 1.3; padding: 0 .25rem; margin: 0 .06rem; }
+.wiki-sources .chat-cite-pill b { margin-right: .3rem; }
+.wiki-summary { background: var(--surface-2); padding-top: .6rem; padding-bottom: .1rem; }
+.wiki-words { margin: .5rem 0 1rem; font-size: .85rem; }
+.wiki-words summary { cursor: pointer; color: var(--interactive); }
+.wiki-words dl { margin: .4rem 0 0; display: grid; gap: .3rem; }
+.wiki-words div { display: grid; grid-template-columns: 7rem minmax(0, 1fr); gap: .5rem; }
+.wiki-words dt { font-weight: 700; }
+.wiki-words dd { margin: 0; }
+.wiki-cards { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(13rem, 1fr)); gap: .6rem; }
+.wiki-cards button { display: grid; gap: .15rem; width: 100%; height: 100%; align-content: start; text-align: left; padding: .7rem .8rem; border: 1px solid var(--line); border-radius: 6px; background: var(--surface-2); color: var(--text); cursor: pointer; }
+.wiki-cards button:hover { border-color: var(--accent); }
+.wiki-cards small, .wiki-cards span { font-size: .72rem; color: var(--muted); }
+.wiki-pager { display: flex; justify-content: space-between; gap: .75rem; margin-top: 2rem; flex-wrap: wrap; }
+.wiki-pager button { max-width: 100%; white-space: normal; text-align: left; }
+.wiki-diagram-tools { display: flex; justify-content: flex-end; align-items: center; gap: 1rem; margin-bottom: .4rem; font-size: .82rem; }
+.wiki-diagram .react-flow__edge-path { stroke: var(--muted); stroke-width: 1.4; }
+.wiki-diagram .react-flow__arrowhead polyline { stroke: var(--muted); fill: var(--muted); }
+/* The Studio graph sizes its nodes globally; wiki nodes keep the size the layout planned for. */
+.wiki-diagram .react-flow__node { display: block; min-height: 0; font-size: .8rem; border-color: var(--line); box-shadow: none !important; }
+.wiki-diagram .wiki-node { display: grid; grid-template-columns: minmax(0, 1fr); width: 100%; text-align: center; }
+.wiki-diagram .react-flow__handle { opacity: 0; }
+.wiki-diagram .react-flow__controls { display: flex; }
+.wiki-diagram .react-flow__node.group-node { background: var(--surface-2); }
+.wiki-diagram .react-flow__controls-button { background: var(--surface); color: var(--text); fill: currentColor; border-bottom-color: var(--line); }
+.wiki-node-file { display: block; width: 100%; border: 1px solid var(--line-subtle); border-radius: 3px; background: var(--surface); color: var(--text); font-size: .72rem; line-height: 1.5; padding: 0 .3rem; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; pointer-events: all; }
+.wiki-node-file:hover { border-color: var(--accent); }
+.wiki-diagram-full { width: 96vw; height: 92vh; max-width: none; max-height: none; padding: .75rem; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--text); }
+.wiki-diagram-full[open] { display: flex; flex-direction: column; }
+.wiki-diagram-full::backdrop { background: #000a; }
+.wiki-diagram-full .wiki-diagram { flex: 1; min-height: 0; }
+.wiki-source .code-snippet-wrap .code-snippet-lines { max-height: 65vh; }
+.wiki-source header strong { font-size: .8rem; }
+.chat-md-body ol.chat-md-list { gap: .45rem; }
+@media (max-width: 860px) {
+  .wiki-columns nav { position: sticky; top: 0; z-index: 5; background: var(--surface); padding-block: .4rem; }
+  .wiki-columns article { scroll-margin-top: 4rem; }
+  .wiki-source .code-snippet-wrap .code-snippet-lines { max-height: 38vh; }
+  .wiki-words div { grid-template-columns: minmax(0, 1fr); gap: 0; }
+  .wiki-ask-bar .input, .wiki-ask-bar button { flex: 1 1 100%; }
+}

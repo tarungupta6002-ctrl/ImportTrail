@@ -482,6 +482,42 @@ def _outline_payload(plan: Plan) -> tuple[tuple[LLMMessage, ...], str]:
 # --- reading, preview and generation -----------------------------------------------------------
 
 
+def _spoken(text: str) -> str:
+    return " ".join(re.sub(r"[._-]+", " ", text).split())
+
+
+def _listed(items: list[str]) -> str:
+    return " and ".join(items[:2])
+
+
+def display_title(plan: Plan, page: Page, urls: Iterable[str] = ()) -> str:
+    """A title that says what this repository's page holds. Built from code; payloads do not use it."""
+    if page.id == "overview":
+        name = plan.key.name
+        if not name:
+            try:
+                name = json.loads((plan.root / "package.json").read_text(encoding="utf-8")).get("name")
+            except (OSError, ValueError, AttributeError):
+                name = None
+        name = name if isinstance(name, str) and name.strip() else plan.root.name
+        return f"Overview of {_clean_for_llm(name.strip())[:60]}"
+    head = page.title
+    own = {head.lower(), head.lower() + "s", head.lower().rstrip("s")}
+    if page.routes:
+        found: dict[str, int] = {}
+        for url in urls:
+            for part in url.split("/"):
+                plain = part.lower()
+                if (re.fullmatch(r"[a-z][a-z0-9_-]*", plain) and plain not in own
+                        and plain != "api" and not re.fullmatch(r"v\d+", plain)):
+                    found[_spoken(plain)] = found.get(_spoken(plain), 0) + 1
+        parts = sorted(found, key=lambda word: (-found[word], word))
+        return f"{head} API: {_listed(parts)}" if parts else f"{head} API"
+    stems = [_spoken(PurePosixPath(path).name.rsplit(".", 1)[0]) for path in page.files]
+    stems = list(dict.fromkeys(s for s in stems if s.lower() not in own | {"index"}))
+    return f"{head}: {_listed(stems)}" if stems else head
+
+
 def read_wiki(plan: Plan) -> dict[str, Any]:
     """Structure, diagrams and whatever cited pages are already cached. Never calls a model."""
     outline = _cached(plan.key, "outline", _outline_payload(plan)[1]) or {}
@@ -501,13 +537,14 @@ def read_wiki(plan: Plan) -> dict[str, Any]:
     for page in plan.pages:
         named = outline.get(page.id, {})
         body = _cached(plan.key, page.id, page_payload(plan, page).digest)
-        pages.append({"id": page.id, "title": named.get("title") or page.title,
+        endpoints = sorted(({"method": r.method, "url": r.url, "file": r.handler}
+                            for r in routes if r.label in page.routes), key=lambda e: (e["url"], e["method"]))
+        given = named.get("title")
+        title = given if given and given != page.title else display_title(plan, page, [e["url"] for e in endpoints])
+        pages.append({"id": page.id, "title": title,
                       "description": None, "section": page.section,
                       "routes": list(page.routes), "files": outline_of(page, plan),
-                      "diagram": diagram(plan, page), "content": completed(body),
-                      "endpoints": sorted(({"method": r.method, "url": r.url, "file": r.handler}
-                                           for r in routes if r.label in page.routes),
-                                          key=lambda e: (e["url"], e["method"]))})
+                      "diagram": diagram(plan, page), "content": completed(body), "endpoints": endpoints})
     return {"commit": plan.key.commit, "shared": plan.key.shared, "pages": pages}
 
 

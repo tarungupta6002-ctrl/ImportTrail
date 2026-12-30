@@ -82,8 +82,9 @@ def test_structure_and_diagrams_need_no_model(env) -> None:
     root, model, client = env
     shown = client.post("/api/wiki", json={"path": str(root)}).json()
     titles = {(p["section"], p["title"]) for p in shown["pages"]}
-    assert {("Start here", "Overview"), ("Features", "User"), ("Code areas", "Utils")} <= titles
-    feature = next(p for p in shown["pages"] if p["title"] == "User")
+    short = {(section, title.split(":")[0]) for section, title in titles}
+    assert {("Start here", "Overview of shop"), ("Features", "User API"), ("Code areas", "Utils")} <= short
+    feature = next(p for p in shown["pages"] if p["title"].split(":")[0] == "User API")
     assert {f["path"] for f in feature["files"]} == {"models/user.js", "controllers/user.js", "routes/user.js"}
     assert ["controllers/user.js", "models/user.js"] in feature["diagram"]["edges"]
     assert "tests/" not in json.dumps(shown) and model.calls == [] and shown["shared"] is False
@@ -337,3 +338,16 @@ def test_overview_follows_imports_when_there_are_few_entry_points() -> None:
     overview = wiki.topics(files, imports)[0]
 
     assert overview.files == ("main.ts", "unused.ts", "app.module.ts", "user.module.ts")
+
+
+def test_display_titles_say_what_the_page_holds(tmp_path: Path) -> None:
+    (tmp_path / "package.json").write_text('{"name": "demo-shop"}', encoding="utf-8")
+    plan = wiki.Plan(wiki.RepositoryKey("local:demo", "c1"), (), (), {}, (), tmp_path)
+    overview = wiki.Page("overview", "Overview", "Start here", ())
+    feature = wiki.Page("f", "Article", "Features", (), routes=("GET /api/articles",))
+    area = wiki.Page("a", "Shared", "Code areas", ("src/shared/base.controller.ts", "src/shared/index.ts"))
+
+    assert wiki.display_title(plan, overview) == "Overview of demo-shop"
+    urls = ["/api/articles", "/api/articles/:slug/comments", "/api/articles/:slug/comments/:id"]
+    assert wiki.display_title(plan, feature, urls) == "Article API: comments"
+    assert wiki.display_title(plan, area) == "Shared: base controller"

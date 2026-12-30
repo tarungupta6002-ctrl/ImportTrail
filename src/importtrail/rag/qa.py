@@ -116,7 +116,8 @@ _SYSTEM = (
 
 # Optional like the other notes: a tight token budget keeps the code and drops the advice.
 _DEPTH_NOTE = (
-    " Answer completely but only from the evidence. For a question about how something works or what happens, "
+    " Answer completely but only from the evidence. Write for a beginner: open with a short direct answer "
+    "in everyday words, then give the details, explaining a technical term when it first appears. For a question about how something works or what happens, "
     "cover each of these that the excerpts show and leave out those they do not: the entry point (request "
     "method and full address, or the function called), the steps in order, input validation, what can fail "
     "and with which status or error, and what is saved or returned. "

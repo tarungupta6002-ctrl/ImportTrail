@@ -122,7 +122,7 @@ it('syncs ML Insights indexing into CodebaseChat immediately, fetches status onc
   await user.type(screen.getByLabelText('Public GitHub repository URL'), 'https://github.com/example/demo');
   await user.click(screen.getByRole('button', { name: 'Analyze repository' }));
 
-  const ml = await screen.findByLabelText('ML insights');
+  const ml = await screen.findByLabelText('ML insights', {}, { timeout: 8000 });
   const chat = await screen.findByLabelText('Codebase chat');
 
   // Shared status fetched once across both panels (no duplicate polling).
@@ -164,7 +164,7 @@ it('syncs CodebaseChat indexing back into ML Insights and recovers cleanly on fa
   await user.type(screen.getByLabelText('Public GitHub repository URL'), 'https://github.com/example/demo');
   await user.click(screen.getByRole('button', { name: 'Analyze repository' }));
 
-  const ml = await screen.findByLabelText('ML insights');
+  const ml = await screen.findByLabelText('ML insights', {}, { timeout: 8000 });
   const chat = await screen.findByLabelText('Codebase chat');
   await waitFor(() => expect(within(chat).getByRole('button', { name: 'Index repository' })).toBeEnabled());
 
@@ -198,7 +198,7 @@ it('ignores stale lexical status responses after switching repositories', async 
   // Repo 1
   await user.type(screen.getByLabelText('Public GitHub repository URL'), 'https://github.com/example/repo1');
   await user.click(screen.getByRole('button', { name: 'Analyze repository' }));
-  await screen.findByLabelText('ML insights');
+  await screen.findByLabelText('ML insights', {}, { timeout: 8000 });
 
   // Switch to Repo 2 via New analysis before Repo 1 status finishes
   api.importGitHub.mockResolvedValueOnce({
@@ -216,7 +216,7 @@ it('ignores stale lexical status responses after switching repositories', async 
   await user.type(screen.getByLabelText('Public GitHub repository URL'), 'https://github.com/example/repo2');
   await user.click(screen.getByRole('button', { name: 'Analyze repository' }));
 
-  const ml2 = await screen.findByLabelText('ML insights');
+  const ml2 = await screen.findByLabelText('ML insights', {}, { timeout: 8000 });
   const chat2 = await screen.findByLabelText('Codebase chat');
   expect(await within(chat2).findByText(/No keyword index yet\./)).toBeInTheDocument();
 

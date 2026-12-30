@@ -1,8 +1,10 @@
 /** Assistant and wiki prose as React elements only: no HTML from a model is ever injected. */
 import { useMemo, useState } from 'react';
 import type { AnswerCitation } from '../../api/types';
+import { mergeRanges } from '../wiki/source';
 import {
   buildCitationLookup, compactCitationLabel, formatLineRanges, parseInlineSegments, parseMarkdownBlocks,
+  type InlineSegment,
 } from './chatFormatting';
 
 export async function copyText(text: string): Promise<boolean> {
@@ -30,18 +32,47 @@ export async function copyText(text: string): Promise<boolean> {
   }
 }
 
+/** Markers that sit together become one per file, carrying every line range they cited. */
+export function joinCitations(segments: InlineSegment[]): InlineSegment[] {
+  const out: InlineSegment[] = [];
+  let run = new Map<string, number>();
+  for (const [position, seg] of segments.entries()) {
+    if (seg.kind === 'citation') {
+      const at = run.get(seg.citation.path);
+      if (at === undefined) {
+        run.set(seg.citation.path, out.length);
+        out.push(seg);
+        continue;
+      }
+      const kept = (out[at] as Extract<InlineSegment, { kind: 'citation' }>).citation;
+      const ranges = mergeRanges([...(kept.excerpt_ranges ?? [[kept.start_line, kept.end_line]]),
+        ...(seg.citation.excerpt_ranges ?? [[seg.citation.start_line, seg.citation.end_line]])] as [number, number][]);
+      out[at] = { kind: 'citation', raw: seg.raw, citation: {
+        ...kept, start_line: ranges[0][0], end_line: ranges.at(-1)![1], excerpt_ranges: ranges } };
+    } else if (seg.kind === 'text' && /^[\s,;]*$/.test(seg.value) && segments[position + 1]?.kind === 'citation') {
+      continue;
+    } else {
+      run = new Map();
+      out.push(seg);
+    }
+  }
+  return out;
+}
+
 function SafeInlineText({
   text,
   lookup,
   onCitationClick,
   label = compactCitationLabel,
+  marker,
 }: {
+  marker?: (citation: AnswerCitation) => string;
   text: string;
   lookup: Map<string, AnswerCitation>;
   onCitationClick: (citation: AnswerCitation) => void;
   label?: (citation: AnswerCitation) => string;
 }) {
-  const segments = parseInlineSegments(text, lookup);
+  const segments = joinCitations(parseInlineSegments(text, lookup));
   return (
     <>
       {segments.map((seg, idx) => {
@@ -53,11 +84,12 @@ function SafeInlineText({
             <button
               key={idx}
               type="button"
-              className="chat-cite-pill"
+              className={marker ? 'chat-cite-pill cite-marker' : 'chat-cite-pill'}
               title={`${seg.citation.path}:${fullRange}`}
+              aria-label={marker ? label(seg.citation) : undefined}
               onClick={() => onCitationClick(seg.citation)}
             >
-              {label(seg.citation)}
+              {(marker ?? label)(seg.citation)}
             </button>
           );
         }
@@ -96,7 +128,10 @@ export function SafeMarkdownBody({
   citations,
   onCitationClick,
   label,
+  marker,
 }: {
+  /** Short visible text for a citation; the full label stays its accessible name. */
+  marker?: (citation: AnswerCitation) => string;
   text: string;
   citations: AnswerCitation[];
   onCitationClick: (citation: AnswerCitation) => void;
@@ -113,7 +148,7 @@ export function SafeMarkdownBody({
         if (block.kind === 'heading') {
           return (
             <h4 key={idx} className="chat-md-heading">
-              <SafeInlineText text={block.text} lookup={lookup} onCitationClick={onCitationClick} label={label} />
+              <SafeInlineText text={block.text} lookup={lookup} onCitationClick={onCitationClick} label={label} marker={marker} />
             </h4>
           );
         }
@@ -123,7 +158,7 @@ export function SafeMarkdownBody({
             <List key={idx} className="chat-md-list" start={block.ordered ? block.start : undefined}>
               {block.items.map((item, liIdx) => (
                 <li key={liIdx}>
-                  <SafeInlineText text={item} lookup={lookup} onCitationClick={onCitationClick} label={label} />
+                  <SafeInlineText text={item} lookup={lookup} onCitationClick={onCitationClick} label={label} marker={marker} />
                 </li>
               ))}
             </List>
@@ -134,7 +169,7 @@ export function SafeMarkdownBody({
             {block.lines.map((line, lIdx) => (
               <span key={lIdx}>
                 {lIdx > 0 && <br />}
-                <SafeInlineText text={line} lookup={lookup} onCitationClick={onCitationClick} label={label} />
+                <SafeInlineText text={line} lookup={lookup} onCitationClick={onCitationClick} label={label} marker={marker} />
               </span>
             ))}
           </p>

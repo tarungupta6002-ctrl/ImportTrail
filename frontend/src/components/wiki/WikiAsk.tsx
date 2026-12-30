@@ -5,12 +5,36 @@ import type {
   AnswerCitation, AnswerResponse, ChatConfig, ChatProvider, ChatTurn, EvidencePreviewResponse,
 } from '../../api/types';
 import type { WikiCitation } from '../../api/wiki';
+import { buildCitationLookup, parseInlineSegments } from '../chat/chatFormatting';
 import { SafeMarkdownBody } from '../chat/Markdown';
-import { shortLabel } from './source';
+import { fileNumbers, sectionSources, shortLabel } from './source';
 
 interface Exchange { answer: AnswerResponse; evidence: WikiCitation[] }
 
-export function WikiAsk({ root, page, onOpen }: { root: string; page: string; onOpen: (citation: WikiCitation) => void }) {
+function Answer({ exchange, open }: { exchange: Exchange; open: (citation: AnswerCitation) => void }) {
+  const text = exchange.answer.answer;
+  const cited = exchange.answer.citations.map((item) => ({
+    ...item, excerpt_ranges: item.excerpt_ranges ?? [[item.start_line, item.end_line] as [number, number]],
+  }));
+  const lookup = buildCitationLookup(cited);
+  const ids = parseInlineSegments(text.replace(/\n/g, ' '), lookup)
+    .flatMap((segment) => (segment.kind === 'citation' ? [segment.citation.id] : []));
+  const numbers = fileNumbers(ids, cited);
+  return <>
+    <SafeMarkdownBody text={text} citations={cited} onCitationClick={open} label={shortLabel}
+      marker={(item) => String(numbers.get(item.path) ?? '•')} />
+    {numbers.size > 0 && <p className="wiki-sources">Sources:{' '}
+      {sectionSources(ids, cited).map((item) => <button key={item.path} type="button" className="chat-cite-pill"
+        title={item.path} aria-label={shortLabel(item)} onClick={() => open(item)}>
+        <b>{numbers.get(item.path)}</b> {shortLabel(item)}</button>)}
+    </p>}
+  </>;
+}
+
+export function WikiAsk({ root, page, fallbackModel, onOpen }: {
+  root: string; page: string; fallbackModel?: string | null;
+  onOpen: (citation: WikiCitation, excerpts: WikiCitation[]) => void;
+}) {
   const [config, setConfig] = useState<ChatConfig | null>(null);
   const [provider, setProvider] = useState<ChatProvider | ''>('');
   const [model, setModel] = useState('');
@@ -27,11 +51,14 @@ export function WikiAsk({ root, page, onOpen }: { root: string; page: string; on
       if (!live) return;
       const usable = value.providers.filter((item) => item.state === 'available' || item.state === 'configured');
       setConfig({ ...value, providers: usable });
-      setProvider(usable[0]?.id ?? '');
-      setModel(usable[0]?.models[0] ?? '');
+      // Prefer a provider the server has a model for, so the reader does not have to type one.
+      const first = usable.find((item) => item.models.length > 0)
+        ?? usable.find((item) => item.id === 'gemini') ?? usable[0];
+      setProvider(first?.id ?? '');
+      setModel(first?.models[0] ?? (first?.id === 'gemini' ? fallbackModel ?? '' : ''));
     }).catch(() => undefined);
     return () => { live = false; };
-  }, []);
+  }, [fallbackModel]);
 
   if (!config?.enabled || !provider) return null;
   const chosen = config.providers.find((item) => item.id === provider);
@@ -73,8 +100,11 @@ export function WikiAsk({ root, page, onOpen }: { root: string; page: string; on
   });
 
   function open(exchange: Exchange, citation: AnswerCitation) {
-    const found = exchange.evidence.find((item) => item.id === citation.id);
-    if (found) onOpen(found);
+    const found = exchange.evidence.find((item) => item.id === citation.id)
+      ?? exchange.evidence.find((item) => item.path === citation.path);
+    // A joined marker carries several ranges of one file: keep them all highlighted.
+    if (found) onOpen({ ...found, start_line: citation.start_line, end_line: citation.end_line,
+      excerpt_ranges: citation.excerpt_ranges ?? found.excerpt_ranges }, exchange.evidence);
   }
 
   return (
@@ -82,8 +112,7 @@ export function WikiAsk({ root, page, onOpen }: { root: string; page: string; on
       {thread.map((exchange, position) => <div key={position} className="wiki-exchange">
         <p className="wiki-question">{exchange.answer.question}</p>
         {exchange.answer.status === 'answered'
-          ? <SafeMarkdownBody text={exchange.answer.answer} citations={exchange.answer.citations}
-            onCitationClick={(citation) => open(exchange, citation)} label={shortLabel} />
+          ? <Answer exchange={exchange} open={(citation) => open(exchange, citation)} />
           : <p>{exchange.answer.message || exchange.answer.answer || 'No answer was returned.'}</p>}
       </div>)}
       {preview && (preview.status !== 'ready'

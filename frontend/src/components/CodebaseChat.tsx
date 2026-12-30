@@ -230,13 +230,15 @@ export function CodebaseChat({
       void lexicalChatConfig().then((cfg) => {
         if (!active) return;
         setChatConfig(cfg);
-        const firstUsable = cfg.providers.find(
-          (item) => item.state === 'available' || item.state === 'configured',
-        );
+        const usable = (item: (typeof cfg.providers)[number]) =>
+          item.state === 'available' || item.state === 'configured';
+        // Start on the configured default: the first usable provider the server names a model for.
+        const withModel = cfg.providers.find((item) => usable(item) && item.models.length > 0);
+        const firstUsable = withModel ?? cfg.providers.find(usable);
         if (firstUsable) {
           setProvider((current) => {
             const match = cfg.providers.find((item) => item.id === current);
-            return match && (match.state === 'available' || match.state === 'configured')
+            return match && usable(match) && (match.models.length > 0 || !withModel)
               ? current : firstUsable.id;
           });
           if (firstUsable.models.length > 0) {

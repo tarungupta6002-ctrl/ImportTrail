@@ -977,3 +977,25 @@ it('prevents duplicate requests during active streaming, cancels cleanly, revoke
   expect(screen.getByRole('checkbox', { name: /I confirm sending/i })).not.toBeChecked();
   expect(api.lexicalAsk).toHaveBeenCalledTimes(1);
 });
+
+it('starts on the provider and model the server has configured', async () => {
+  api.lexicalChatConfig.mockResolvedValue({
+    hosted: false, enabled: true,
+    providers: [
+      { id: 'ollama', state: 'available', models: [], remote: false, requires_allowlist: false },
+      { id: 'openai', state: 'configured', models: ['configured-model'], remote: true, requires_allowlist: false },
+    ],
+    limits: { max_question_chars: 4096, max_context_chars: 12000, max_history_turns: 20, max_output_chars: 16000 },
+  });
+  const user = userEvent.setup();
+  render(<CodebaseChat root={ROOT} sourceFiles={['a.ts']} onSelectFile={vi.fn()} />);
+  await screen.findByText(/1 indexed files/);
+  await user.type(screen.getByLabelText('Codebase question'), 'main');
+  await user.click(screen.getByRole('button', { name: 'Ask' }));
+  // Choosing the default does not consent for the reader.
+  expect(screen.getByRole('alert')).toHaveTextContent('Confirm source sharing');
+  expect(api.ragAsk).not.toHaveBeenCalled();
+  await user.click(screen.getByRole('checkbox'));
+  await user.click(screen.getByRole('button', { name: 'Ask' }));
+  expect(api.ragAsk).toHaveBeenCalledWith(ROOT, 'main', 'openai', 'configured-model', [], true);
+});
