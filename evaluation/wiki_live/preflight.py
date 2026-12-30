@@ -118,7 +118,7 @@ def run(out: Path, approve: str, transport=None, sleep=time.sleep) -> list[dict]
 
     data = json.loads(body)
     load_local_env()
-    inner, usage = transport or UrllibTransport(), {}
+    inner, usage = transport or UrllibTransport(max_retries=0), {}
 
     class Metered:
         def post_json(self, *args):

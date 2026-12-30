@@ -1,6 +1,7 @@
 // Drive the real Studio in a browser at three sizes and capture the wiki.
 // PLAYWRIGHT_DIR=<folder with node_modules/playwright> node evaluation/wiki_ui/screenshots.mjs REPO_PATH [URL]
 // Needs serve_mock.py and `npm run dev` running. Uses the installed Chrome.
+// REAL=1 only views pages already in the server cache (screenshots prefixed real-); nothing is generated.
 import { mkdirSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
@@ -11,6 +12,7 @@ const [repo, url = 'http://127.0.0.1:5173'] = process.argv.slice(2);
 const out = path.join(path.dirname(fileURLToPath(import.meta.url)), 'screenshots');
 mkdirSync(out, { recursive: true });
 
+const prefix = process.env.REAL ? 'real-' : '';
 const sizes = { desktop: [1440, 900], tablet: [834, 1112], mobile: [390, 844] };
 const browser = await chromium.launch({ channel: 'chrome' });
 const report = {};
@@ -23,7 +25,7 @@ for (const [name, [width, height]] of Object.entries(sizes)) {
   const panel = page.locator('.wiki-panel');
   const shot = async (label) => {
     await panel.scrollIntoViewIfNeeded();
-    await panel.screenshot({ path: path.join(out, `${name}-${label}.png`) });
+    await panel.screenshot({ path: path.join(out, `${prefix}${name}-${label}.png`) });
   };
   const overflow = () => page.evaluate(() => {
     const limit = document.documentElement.clientWidth;
@@ -38,7 +40,7 @@ for (const [name, [width, height]] of Object.entries(sizes)) {
   await page.locator('#repository-path').press('Enter');
   await page.getByRole('button', { name: 'Build wiki' }).click({ timeout: 60_000 });
   await page.locator('.wiki-columns').waitFor({ timeout: 60_000 });
-  const explained = await page.getByText('In short:').count();
+  const explained = process.env.REAL || await page.getByText('In short:').count();
   if (!explained) {
     await shot('1-structure');
     await page.getByRole('button', { name: 'Explain with AI' }).click();
@@ -58,7 +60,7 @@ for (const [name, [width, height]] of Object.entries(sizes)) {
   const before = await overflow();
   await page.locator('.wiki-cite').first().click();
   await page.locator('.wiki-source').waitFor();
-  await page.screenshot({ path: path.join(out, `${name}-4-source.png`) });
+  await page.screenshot({ path: path.join(out, `${prefix}${name}-4-source.png`) });
   const source = await page.locator('.wiki-source').boundingBox();
   const close = await page.locator('.wiki-source header button').boundingBox();
   report[name] = {

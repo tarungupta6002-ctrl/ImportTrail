@@ -7,6 +7,7 @@ Status: the three milestones are implemented behind `IMPORTTRAIL_WIKI=1` (off by
 | Variable | Meaning | Default |
 | --- | --- | --- |
 | `IMPORTTRAIL_WIKI` | `1` turns the wiki on | off |
+| `IMPORTTRAIL_WIKI_GUIDANCE` | `1` lets wiki matches reorder chat retrieval candidates; off because it measured slightly worse | off |
 | `GEMINI_API_KEY` | server-side key, needed for AI explanations (hosted chat must be enabled) | none |
 | `IMPORTTRAIL_WIKI_MODEL` | model for wiki pages | first allowlisted Gemini model |
 | `IMPORTTRAIL_WIKI_RPM` | paced model requests per minute (never above 12) | 6 |

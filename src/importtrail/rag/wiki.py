@@ -54,6 +54,7 @@ _MAX_FEATURES = 10
 _MAX_PLANS = 32
 _HARD_RPM = 12
 _CITATION = re.compile(r"\[(E[1-9][0-9]*)\]")
+_CITATION_GROUP = re.compile(r"\[(E[1-9][0-9]*(?:\s*[,;]\s*E[1-9][0-9]*)+)\]")
 
 _PAGE_SYSTEM = (
     "You explain one part of a software repository to a beginner. Use short sentences and everyday words, "
@@ -512,6 +513,8 @@ def validate_page(raw: str, ids: set[str]) -> dict[str, Any]:
     def cited(value: Any, limit: int) -> str:
         if not isinstance(value, str) or not value.strip() or len(value) > limit:
             raise ValueError("Missing or oversized text")
+        # Models often write [E1, E2]; keep one marker per excerpt so each can be checked and opened.
+        value = _CITATION_GROUP.sub(lambda m: "".join(f"[{i}]" for i in re.findall(r"E[0-9]+", m[1])), value)
         for paragraph in re.split(r"\n\s*\n", value.strip()):
             found = set(_CITATION.findall(paragraph))
             if not found or not found <= ids:

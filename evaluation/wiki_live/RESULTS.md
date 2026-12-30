@@ -1,0 +1,99 @@
+# Live Gemini check, 4 requests
+
+Digest `6eeaf5a99bf0d358e07f4334e5ba073b`, model `gemini-3.1-flash-lite`, repository `lujakob/nestjs-realworld-example-app` at `c1c2cc4`. No retries. Input 29,070 tokens, output 1,092, $0.0089 at paid-tier prices.
+
+## Verdicts
+
+| Case | Result | Accuracy against source | Citations |
+|---|---|---|---|
+| Wiki page "Article" | **Failed**: the validator of the approved run rejected it | 7 of 10 sentences correct, 2 overstated, 1 false | All IDs exist, every sentence cited; 3 only partly support, 1 does not |
+| Q1 login and token | Answered | Correct; path lacks the `/api` prefix; 401 failure case missing | All valid and supporting |
+| Q2 create article | Answered | Correct; misses the route, the login requirement, the random slug suffix and that `body` is never saved | All valid and supporting |
+| Q3 follow a user | Answered | Correct; path lacks the `/api` prefix | All valid and supporting |
+| Q4 "How does the app know which user sent a request?" | **Failed**: refused by the evidence gate, not sent | `user/auth.middleware.ts` does answer it | none |
+
+Page errors: "This repository manages articles and comments" (the page covers one feature; the repository also has users, profiles and tags); "clear rules for what information is needed" (the DTOs have no validation rules); "help ensure that the incoming data follows the expected format" is false (no validators on the article DTOs and no `ValidationPipe` on the article controller).
+
+## Wiki context
+
+None of the three answers received a wiki summary: the payloads were frozen before any page existed. Pre-gate guidance changed nothing for Q2 and Q3 and only the order of excerpts for Q1, with the same excerpt set. So this run shows no benefit from wiki context.
+
+## Found and fixed afterwards (no new requests)
+
+- The validator did not accept grouped citations such as `[E4, E14]`. With the fix the same stored reply validates; that is what the `real-*` screenshots show.
+- The preflight runner and the product wiki provider would have retried once at transport level. Both now use zero retries.
+
+## Still open
+
+- Route lists and answers omit a global prefix set in code (`app.setGlobalPrefix("api")`).
+
+## Full replies, verbatim
+
+### page: Wiki page: Article
+
+```json
+{
+  "summary": "This repository manages articles and comments using a structured system for handling data requests and database storage [E4, E14]. It defines clear rules for what information is needed to create or update content [E1, E10].",
+  "sections": [
+    {
+      "heading": "Handling Web Requests",
+      "body": "The application uses a Controller to manage web requests like viewing, creating, or deleting articles [E4]. It handles routes to retrieve article feeds or add comments to specific posts [E7]."
+    },
+    {
+      "heading": "Defining Data Structure",
+      "body": "Entities are used to represent the database structure for articles and comments [E13, E12]. An entity acts as a blueprint that tells the database how to store information like titles, descriptions, and timestamps [E5, E9]."
+    },
+    {
+      "heading": "Data Transfer Objects",
+      "body": "The code uses DTOs (Data Transfer Objects), which are simple objects that define the data required for operations like creating an article [E10, E3]. These help ensure that the incoming data follows the expected format before being processed [E1]."
+    },
+    {
+      "heading": "Processing Data",
+      "body": "A Service layer contains the logic to interact with the database [E8]. It uses a Query Builder to search for articles based on specific criteria like tags or authors, making it easy to filter and sort results [E11]."
+    }
+  ]
+}
+```
+
+### q1: How does a user log in and get a token?
+
+```json
+{
+  "answer": "A user logs in by sending a `LoginUserDto` (containing an email and password) to the `POST /users/login` endpoint [E2, E5, E20]. The `UserController.login` method calls `UserService.findOne` to retrieve the user from the repository and verify the password using `argon2.verify` [E2, E21]. If the user is found and authenticated, the system calls `UserService.generateJWT` [E2, E21]. This method generates a JSON Web Token (JWT) using the `jsonwebtoken` library, which contains the user's `id`, `username`, `email`, and an expiration time set to 60 days from the current date, signed with a `SECRET` [E6, E21]. Finally, the `login` method returns an object containing the user's email, token, username, bio, and image [E2, E20].",
+  "citations": [
+    "E2",
+    "E5",
+    "E6",
+    "E20",
+    "E21"
+  ]
+}
+```
+
+### q2: What happens when someone creates a new article?
+
+```json
+{
+  "answer": "When a new article is created, the system performs the following operations in `ArticleService.create`:\n\n1. A new `ArticleEntity` is instantiated and populated with data provided in `CreateArticleDto` (title, description, tagList). The `slug` is generated by calling `this.slugify` on the article title [E1, E9].\n2. The `comments` array is initialized to an empty list [E1].\n3. The article is saved to the `articleRepository` [E1].\n4. The system fetches the current user (the author) by their `userId` using the `userRepository`, including the user's `articles` relation [E1].\n5. The new article is added to the author's `articles` array, and the updated author entity is saved back to the `userRepository` [E1].\n6. The `newArticle` entity is returned to the caller [E1].",
+  "citations": [
+    "E1",
+    "E9"
+  ]
+}
+```
+
+### q3: How can a user follow another user?
+
+```json
+{
+  "answer": "A user can follow another user by sending a POST request to the `/profiles/:username/follow` endpoint [E5, E14]. This request is handled by the `follow` method in `ProfileController`, which requires the authenticated user's email address and the `username` of the profile to be followed [E1, E14]. The operation is implemented in `ProfileService.follow`, which performs the following steps: \n\n1. It validates that both the follower's email and the target username are provided [E2].\n2. It retrieves the user objects for both the follower and the user to be followed from the repository [E2].\n3. It ensures that a user is not attempting to follow themselves by comparing their emails [E2].\n4. It checks the `followsRepository` to see if a follow relationship already exists between the two users [E2].\n5. If the relationship does not exist, it creates a new `FollowsEntity` instance, sets the `followerId` and `followingId`, and saves it to the database [E2, E7].\n\nAccess to the follow route is secured via `AuthMiddleware` [E6].",
+  "citations": [
+    "E1",
+    "E2",
+    "E5",
+    "E6",
+    "E7",
+    "E14"
+  ]
+}
+```

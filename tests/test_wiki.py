@@ -120,8 +120,14 @@ def test_guidance_reorders_only_and_keeps_the_gate(env, monkeypatch: pytest.Monk
         assert wiki.build_plan(index).pages == plan.pages
         assert "controllers/user.js" in wiki.guide(plan, "How does user register work?")
         verdicts = {}
+        monkeypatch.delenv("IMPORTTRAIL_WIKI_GUIDANCE", raising=False)
+        with monkeypatch.context() as patch:
+            patch.setenv("IMPORTTRAIL_WIKI", "1")
+            patch.setattr(wiki, "guide", lambda *_: pytest.fail("guidance ran while its flag was off"))
+            preview_codebase_evidence(index, "How does register save the user name?", provider="mock", model="mock-1")
         for flag in ("0", "1"):
             monkeypatch.setenv("IMPORTTRAIL_WIKI", flag)
+            monkeypatch.setenv("IMPORTTRAIL_WIKI_GUIDANCE", flag)
             verdicts[flag] = [preview_codebase_evidence(index, q, provider="mock", model="mock-1").status
                               for q in ("How does register save the user name?",
                                         "Which colour theme does the user screen use?")]
@@ -137,6 +143,14 @@ def test_budget_survives_restart_and_minute_ceiling(env, monkeypatch: pytest.Mon
     with pytest.raises(wiki.WikiError) as refused:  # a new connection still sees all twelve
         wiki.consume_budget("v", 10, pace=False)
     assert refused.value.status_code == 429 and refused.value.retry_after
+
+
+def test_grouped_citations_are_split_and_unknown_ids_still_fail() -> None:
+    reply = {"summary": "Two files [E1, E2].", "sections": [{"heading": "h", "body": "Both [E2; E1]."}]}
+    page = wiki.validate_page(json.dumps(reply), {"E1", "E2"})
+    assert page["summary"] == "Two files [E1][E2]." and page["sections"][0]["body"] == "Both [E2][E1]."
+    with pytest.raises(ValueError):
+        wiki.validate_page(json.dumps(reply), {"E1"})
 
 
 def test_consent_preview_generation_cache_and_refresh(env) -> None:

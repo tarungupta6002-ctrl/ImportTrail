@@ -852,8 +852,11 @@ _WIKI_PLACES = 3  # how many ranks a chunk moves up when the wiki points at its 
 
 
 def _wiki_guidance(index: SQLiteIndex, question: str) -> set[str]:
-    """Files the wiki associates with a question; empty when the wiki is off or unavailable."""
-    if os.environ.get("IMPORTTRAIL_WIKI", "").strip() != "1":
+    """Files the wiki associates with a question; empty unless guidance is switched on as well.
+
+    Off by default: on the development questions it completed slightly less evidence.
+    """
+    if any(os.environ.get(name, "").strip() != "1" for name in ("IMPORTTRAIL_WIKI", "IMPORTTRAIL_WIKI_GUIDANCE")):
         return set()
     from importtrail.rag import wiki
     try:

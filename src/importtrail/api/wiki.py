@@ -13,7 +13,7 @@ from starlette.concurrency import run_in_threadpool
 from importtrail.rag import wiki
 from importtrail.rag.config import KEY_VARIABLES, load_local_env
 from importtrail.rag.hosted_chat import (client_ip_key, hosted_chat_enabled, parse_model_allowlist)
-from importtrail.rag.llm import GeminiProvider, LLMProvider, LLMProviderError
+from importtrail.rag.llm import GeminiProvider, LLMProvider, LLMProviderError, UrllibTransport
 from importtrail.rag.service import lexical_index_status, open_lexical_index
 
 
@@ -41,7 +41,9 @@ def wiki_model() -> tuple[str | None, str | None]:
 
 
 def make_provider(model: str) -> LLMProvider:
-    return GeminiProvider(model, max_output_tokens=wiki.MAX_OUTPUT_TOKENS, timeout=45)
+    # No transport retry: every request has to pass through the wiki's own budget and pacing.
+    return GeminiProvider(model, max_output_tokens=wiki.MAX_OUTPUT_TOKENS, timeout=45,
+                          transport=UrllibTransport(max_retries=0))
 
 
 def create_wiki_router(hold_root: Callable[[str, Request], AbstractContextManager[Path]],
