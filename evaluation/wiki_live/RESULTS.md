@@ -112,4 +112,23 @@ None of the three answers received a wiki summary: the payloads were frozen befo
 - Missing from the pages: favourites, the follow feed and slug suffix (Article); the unprotected
   user delete route and token expiry (User); self-follow prevention (Profile).
 
-Stage 2 (8 question requests, digest `e827bf7fdcb6a138e96eae10110e3476`) is prepared, not sent.
+Stage 2 was approved separately and is recorded below.
+
+## Stage 2: four questions with and without Wiki summaries
+
+- Digest `e827bf7fdcb6a138e96eae10110e3476`; exactly 8 requests, no retries, $0.0194 at paid-tier prices.
+- Identical code evidence in each pair. All 8 answers pass the app's citation check.
+- Graded blind by one grader (the assistant that built the test), against the cited source.
+
+| Question | Without | With | Difference |
+|---|---|---|---|
+| Log in and get a token | 7/10 | 7/10 | none |
+| Create an article | 6/9 | 7/9 | adds the empty comment list |
+| Follow a user | 4.5/9 | 7.5/9 | adds auth requirement, user lookup, both ids, controller arguments |
+| Which user sent a request | 6.5/8 | 6/8 | loses the list of protected routes |
+
+- Total 24/36 without, 27.5/36 with. Most of the gain is one question, one run per arm, so this
+  does not show that summaries help. Guidance stays off by default.
+- No invented facts and no unsupported citation in either arm.
+- Both arms leave out the `/api` prefix in every endpoint path they quote, although the
+  `setGlobalPrefix` excerpt is in the evidence. This is the next thing to fix.
