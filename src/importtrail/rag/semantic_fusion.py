@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 from importtrail.ml.models import Chunk
+from importtrail.rag.config import experimental_retrieval_enabled
 from importtrail.rag.retrieval import (
     _QUERY_TERMS,
     _concept_groups,
@@ -35,6 +36,11 @@ _SUPPORT_WEIGHT = 0.40
 _STRONG = 0.50
 _WEAK = 0.45
 _MIN_WEAK_SUPPORT = 0.20
+# Experimental multi-signal grade, fitted on holdout4 and holdout5; see evaluation/retrieval_v2.
+_SIGNAL_STRONG = 0.27
+_SIGNAL_WEAK = 0.21
+_ABSENT_WEIGHT = 0.20
+_MAX_ABSENT = 0.50
 
 
 @dataclass(frozen=True, slots=True)
@@ -105,34 +111,67 @@ def grade(lexical_ok: bool, top_cosine: float, support: float) -> Confidence:
     return "none"
 
 
-def _supports(query: str, chunks: Collection[Chunk], wanted: Collection[str]) -> dict[str, float]:
-    """Return each wanted chunk's IDF-weighted share of the question's informative concepts."""
-    groups, _labels = _concept_groups(query)
-    masks: dict[str, int] = {}  # source token -> bitmask of the concepts it expresses
-    frequency = [0] * len(groups)
-    matched: dict[str, int] = {}
-    for chunk in chunks:
+class ConceptTable:
+    """Which informative question concepts each chunk expresses, weighted by rarity."""
+
+    def __init__(self, query: str, chunks: Collection[Chunk]) -> None:
+        self.groups, _labels = _concept_groups(query)
+        self._forms: dict[str, int] = {}  # source token -> bitmask of the concepts it expresses
+        self.masks = {chunk.id: self.mask(chunk) for chunk in chunks}
+        self.frequency = [sum(mask >> position & 1 for mask in self.masks.values())
+                          for position in range(len(self.groups))]
+        total = len(self.masks)
+        self.idf = [math.log((1 + total) / (1 + count)) + 1 for count in self.frequency]
+        self._whole = sum(self.idf) or 1.0
+        self._informative = sum(1 << position for position, count in enumerate(self.frequency)
+                                if 2 * count < total)
+
+    def mask(self, chunk: Chunk) -> int:
+        """Return a bitmask of the question concepts this chunk expresses."""
         found = 0
         for token in set(_QUERY_TERMS.findall(f"{chunk.path} {chunk.name or ''} {chunk.text[:4500]}")):
-            mask = masks.get(token)
+            mask = self._forms.get(token)
             if mask is None:
                 forms = _token_forms(token)
-                mask = masks[token] = sum(
-                    1 << position for position, group in enumerate(groups) if group & forms)
+                mask = self._forms[token] = sum(
+                    1 << position for position, group in enumerate(self.groups) if group & forms)
             found |= mask
-        for position in range(len(groups)):
-            frequency[position] += found >> position & 1
-        if chunk.id in wanted:
-            matched[chunk.id] = found
-    total = len(chunks)
-    idf = [math.log((1 + total) / (1 + count)) + 1 for count in frequency]
-    whole = sum(idf) or 1.0
-    return {
-        chunk_id: sum(
-            weight for position, weight in enumerate(idf)
-            if found >> position & 1 and 2 * frequency[position] < total) / whole
-        for chunk_id, found in matched.items()
-    }
+        return found
+
+    def weight(self, mask: int) -> float:
+        """IDF-weighted share of the question's informative concepts in a bitmask."""
+        mask &= self._informative
+        return sum(value for position, value in enumerate(self.idf) if mask >> position & 1) / self._whole
+
+    def support(self, chunk_id: str) -> float:
+        """Share of the question that one chunk covers."""
+        return self.weight(self.masks[chunk_id])
+
+    def absent(self) -> float:
+        """Share of the question that no chunk in the repository mentions."""
+        return sum(value for value, count in zip(self.idf, self.frequency) if not count) / self._whole
+
+
+def concept_table(query: str, chunks: Collection[Chunk]) -> ConceptTable:
+    """Tokenize the chunks once for every concept measure a question needs."""
+    return ConceptTable(query, chunks)
+
+
+def grade_signals(lexical_ok: bool, keyword_cosine: float, support: float, absent: float) -> Confidence:
+    """Experimental grade that combines independent signals instead of requiring each one.
+
+    ``keyword_cosine`` is the best browser score among the server's own leading keyword hits, so
+    both searches must point at the same code. ``absent`` lowers the grade when the question uses
+    words found nowhere in the repository. As in ``grade``, a browser score is capped and cannot
+    authorize an answer without the server-side floor.
+    """
+    floor = lexical_ok or (absent <= _MAX_ABSENT and support >= _MIN_WEAK_SUPPORT)
+    evidence = min(_COSINE_CAP, keyword_cosine) - _ABSENT_WEIGHT * absent
+    if floor and evidence >= _SIGNAL_STRONG:
+        return "strong"
+    if evidence >= _SIGNAL_WEAK and support >= _MIN_WEAK_SUPPORT:
+        return "weak"
+    return "none"
 
 
 def _leading_symbols(order: list[str], chunks: dict[str, Chunk]) -> list[str]:
@@ -191,8 +230,16 @@ def fuse_semantic_candidates(
     order = sorted((chunk_id for chunk_id in fused if chunk_id in chunks),
                    key=lambda chunk_id: (-fused[chunk_id], chunk_id))
 
-    support = max(_supports(query, chunks.values(), _leading_symbols(order, chunks)).values())
-    confidence = grade(lexical_ok, scores[0][1], support)
+    table = concept_table(query, chunks.values())
+    support = max(table.support(chunk_id) for chunk_id in _leading_symbols(order, chunks))
+    if experimental_retrieval_enabled():
+        leading = [hit.chunk.id for hit in lexical.hits[:_GRADED_SYMBOLS]]
+        support = max([support, *(table.support(chunk_id) for chunk_id in leading if chunk_id in chunks)])
+        similarity = dict(scores)
+        keyword_cosine = max((similarity.get(chunk_id, 0.0) for chunk_id in leading), default=0.0)
+        confidence = grade_signals(lexical_ok, keyword_cosine, support, table.absent())
+    else:
+        confidence = grade(lexical_ok, scores[0][1], support)
     return FusionResult(
         () if confidence == "none" else tuple(chunks[chunk_id] for chunk_id in order[:limit]),
         stale_files, False, SemanticAssessment(confidence, len(scores), rejected))

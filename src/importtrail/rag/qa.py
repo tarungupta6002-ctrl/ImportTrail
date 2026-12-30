@@ -13,6 +13,7 @@ from hashlib import sha256
 import json
 import math
 import os
+from pathlib import Path
 import re
 from typing import Any, Literal
 
@@ -1045,7 +1046,17 @@ def _build_evidence_bundle(
             [], {}, None, result.stale_files, hints_accepted, hints_rejected, 0,
             "no_evidence", "Index configuration is stale", assessment,
         )
-    if not candidates:
+    # Tight budgets keep the established path even when the experimental flag is on.
+    widened = (experimental_retrieval_enabled() and retrieval in ("lexical", "lexical_graph")
+               and max_context_chars >= experimental.MAX_CONTEXT_CHARS)
+    overview: list[_Candidate] = []
+    if widened and experimental.is_project_question(effective_query):
+        # A question about the project as a whole is answered by its README, manifest and schema.
+        overview = [(chunk, "lexical_match", (), (chunk.path,), (), ())
+                    for chunk in experimental.project_overview(Path(index.metadata.repository_root))]
+        if overview and assessment is not None and assessment.fallback_reason is None:
+            assessment = replace(assessment, confidence="strong")
+    if not candidates and not overview:
         return _EvidenceBundle(
             "insufficient_evidence", effective_retrieval, out_dir, effective_query, snapshot_id,
             [], {}, None, result.stale_files, hints_accepted, hints_rejected, 0,
@@ -1059,17 +1070,22 @@ def _build_evidence_bundle(
         hints_accepted = max(0, hints_accepted - hints_stale)
         hints_rejected += hints_stale
 
-    # Experimental: append wider hybrid context after what the established path selected. It runs
-    # only once that path has produced evidence, so abstention and grading stay exactly as above.
-    widened = (experimental_retrieval_enabled() and retrieval in ("lexical", "lexical_graph")
-               and max_context_chars >= experimental.MAX_CONTEXT_CHARS)  # tight budgets keep the old path
-    if widened:
+    # Experimental: multi-hop search, filtering and re-ranking for a question the gate accepted.
+    if widened and not overview:
         try:
-            extras = experimental.extra_chunks(
-                index, _retrieval_query_for_graph(effective_query), semantic, snapshot_id=snapshot_id)
-            candidates = experimental.merge(candidates, extras)
+            found = experimental.search(
+                index, _retrieval_query_for_graph(effective_query), semantic, snapshot_id=snapshot_id,
+                established=[item[0] for item in candidates])
+            known = {item[0].id: item for item in candidates}
+            reordered: list[_Candidate] = [
+                known.get(chunk.id, (chunk, "lexical_match", (), (chunk.path,), (), ())) for chunk in found]
+            # An explicit "who calls" question keeps its graph answer first.
+            if resolved_direction == "dependents":
+                reordered = candidates + [item for item in reordered if item[0].id not in known]
+            candidates = reordered or candidates
         except (RuntimeError, OSError, ValueError):
             widened = False
+    candidates = overview + candidates
 
     citations: dict[str, AnswerCitation] = {}
     safe_question = _clean_for_llm(question)

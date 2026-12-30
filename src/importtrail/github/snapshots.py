@@ -29,6 +29,9 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urlsplit
 from urllib.request import ProxyHandler, Request, build_opener
 
+from importtrail.rag.config import experimental_retrieval_enabled
+from importtrail.rag.project_docs import (MAX_DOCUMENT_BYTES, MAX_HOSTED_DOCUMENTS, MAX_TOTAL_BYTES,
+                                           document_order, is_document_path)
 from importtrail.rag.storage import cleanup_orphaned_snapshot_indexes, remove_index_dirs_for_root
 from importtrail.resolver import ASSET_EXTENSIONS
 from importtrail.scanner import DEFAULT_EXCLUDED_DIRS, SOURCE_EXTENSIONS
@@ -445,7 +448,11 @@ class SnapshotStore:
         tree_sha = tree_body.get("sha") if isinstance(tree_body, dict) else None
         if not isinstance(tree_sha, str) or not _SHA.fullmatch(tree_sha):
             raise GitHubError("GitHub returned an invalid commit tree", 502)
-        identity = sha256(f"{session}\0{owner.lower()}\0{repo.lower()}\0{commit}\0{requested}".encode()).hexdigest()
+        with_documents = experimental_retrieval_enabled()
+        # A snapshot fetched without documents must not be reused once they are wanted.
+        variant = "\0documents" if with_documents else ""
+        identity = sha256(
+            f"{session}\0{owner.lower()}\0{repo.lower()}\0{commit}\0{requested}{variant}".encode()).hexdigest()
         destination = self.base / identity
         if destination.exists():
             manifest = destination / "manifest.json"
@@ -461,6 +468,7 @@ class SnapshotStore:
             raise GitHubError("Repository has too many entries", 413)
         selected: list[tuple[str, str, int]] = []
         configs: list[tuple[str, str, int]] = []
+        documents: list[tuple[str, str, int]] = []
         skipped_files: list[dict[str, object]] = []
         assets: list[str] = []
         seen: set[str] = set()
@@ -490,7 +498,8 @@ class SnapshotStore:
             suffix = PurePosixPath(path).suffix.lower()
             is_source = suffix in SOURCE_EXTENSIONS
             is_config = is_config_filename(filename)
-            if not is_source and not is_config and suffix not in ASSET_EXTENSIONS:
+            is_document = (with_documents and not is_source and not is_config and is_document_path(path))
+            if not is_source and not is_config and not is_document and suffix not in ASSET_EXTENSIONS:
                 continue
             size, blob_sha = entry.get("size"), entry.get("sha")
             if not isinstance(size, int) or size < 0:
@@ -512,14 +521,26 @@ class SnapshotStore:
             elif is_config:
                 if size <= _MAX_FILE_BYTES and len(configs) < _MAX_CONFIG_FILES:
                     configs.append((path, blob_sha.lower(), size))
-            else:
+            elif is_document and size <= MAX_DOCUMENT_BYTES:
+                documents.append((path, blob_sha.lower(), size))
+            elif suffix in ASSET_EXTENSIONS:
                 if len(assets) >= _MAX_ASSET_FILES:
                     raise GitHubError("Repository exceeds the asset metadata budget", 413)
                 assets.append(path)
         if skipped_files and not selected:
             raise GitHubError("Repository file exceeds the size limit", 413)
 
-        to_fetch = selected + configs
+        # Documents have their own small budget; those beyond it are left out, never an error.
+        fetched_documents: list[tuple[str, str, int]] = []
+        document_bytes = 0
+        for document in sorted(documents, key=lambda item: document_order(item[0])):
+            if len(fetched_documents) < MAX_HOSTED_DOCUMENTS and document_bytes + document[2] <= MAX_TOTAL_BYTES:
+                fetched_documents.append(document)
+                document_bytes += document[2]
+            elif PurePosixPath(document[0]).suffix.lower() in ASSET_EXTENSIONS and len(assets) < _MAX_ASSET_FILES:
+                assets.append(document[0])
+
+        to_fetch = selected + configs + fetched_documents
         staging = Path(tempfile.mkdtemp(prefix=".incoming-", dir=self.base))
         try:
             root = staging / "source"

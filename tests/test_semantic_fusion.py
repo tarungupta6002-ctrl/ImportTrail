@@ -203,9 +203,11 @@ def test_consent_is_bound_to_confidence_and_mode(repo, monkeypatch) -> None:
     with pytest.raises(qa.ConsentMismatchError):
         _ask(index, DIRECT, llm, strong)
     with pytest.raises(qa.ConsentMismatchError):
-        _ask(index, DIRECT, llm, strong, _scores(index, ("connect", 0.9), ("unit2", 0.8), ("unit4", 0.1)))
+        _ask(index, DIRECT, llm, strong,
+             _scores(index, ("connect", 0.9), ("unit2", 0.8), ("throttle", 0.5), ("unit4", 0.1)))
     # Evidence that is no longer strong cannot be sent with an earlier consent.
     monkeypatch.setattr(fusion, "grade", lambda *_: "weak")
+    monkeypatch.setattr(fusion, "grade_signals", lambda *_: "weak")
     assert _ask(index, DIRECT, llm, strong, semantic).abstention_reason == "weak_evidence"
     assert llm.calls == []
 
