@@ -46,8 +46,55 @@ the planner put first); p-queue Core. The choice can favour Wiki context in Stag
 Screenshots: `out/verify2/screenshots` (11 images; desktop pages and mobile overviews), replayed from
 the saved replies with a mock model.
 
-## Stage 2: preview only, not sent
+## Stage 2: the 15 frozen questions
 
-Digest 44cfac76f1a7aeaae54669e30f29b01c, 12 requests (3 questions stop at the evidence gate),
-about 106,421 input tokens, at most 12,288 output, worst case $0.045, cap $0.05. 10 of the 12 carry
-a real Wiki summary. 21 of 28 expected files are in the evidence.
+Digest 44cfac76f1a7aeaae54669e30f29b01c. 12 requests sent once each, 12 answered, no failures, $0.0285.
+Three questions stopped at the evidence gate. Same grading method as Stage 1.
+
+| Repository | Question | Grade | Notes | Wiki summaries |
+|---|---|---|---|---|
+| fastify | What does it do, where does it start? | Good | | 1 |
+| fastify | How are passwords stored safely? | **Wrong refusal** | Gate found no evidence; `password-manager.ts` answers it. | - |
+| fastify | Login to saved session | Good | | 0 |
+| fastify | Checked on later requests? | Partial | Says the hook runs on every request; it covers only `/api` routes. | 0 |
+| fastify | Email on assignment? | Correct | Passed the gate; the model said the code has no such logic. | 1 |
+| ai-chatbot | What does it do, first page? | **Wrong on the page** | Says visitors see the login page. They are signed in as a guest and see the chat. `proxy.ts` was not in the evidence. | 2 |
+| ai-chatbot | Create an account | Good | A true step was removed, leaving the numbering 1, 2, 4. | 2 |
+| ai-chatbot | Message sent until saved | Partial | Admits the server half is missing: `api/chat/route.ts` was not in the evidence. | 1 |
+| ai-chatbot | What limits messages? | Partial | Only the IP limit. Misses the hourly limit per user in `entitlements.ts`. | 1 |
+| ai-chatbot | Stripe? | Correct | Refused by the gate. | - |
+| p-queue | What is it for, main features? | Good | True "zero dependencies" item removed. | 0 |
+| p-queue | Limit concurrent tasks | Good | | 2 |
+| p-queue | From add to finished | Good | | 2 |
+| p-queue | How does the rate limit delay? | **Wrong mechanism** | Credits `#scheduleRateLimitUpdate`, which only updates state and emits events. The delay comes from the interval timer and timeout, whose code was not in the evidence. | 2 |
+| p-queue | Encrypt task data? | Correct | Refused by the gate. | - |
+
+Of 12 answerable questions: 6 good, 3 partial, 2 wrong on a main point, 1 wrongly refused. Unsupported: 3
+of 3 correct. Every cited source exists, but the three false statements also carry citations.
+
+**Did wrong Wiki claims affect answers? No.** Chat receives only page summaries, and both false claims
+were in page bodies. The assignment answer correctly names POST. Nine of 12 requests carried a
+summary (the preview had 10; the fastify follow-up lost its two once the real earlier answer was
+added). Whether summaries helped was not tested. Seven requests carried a cut summary starting "It includes".
+
+**Claim checks across both stages:** 6 sentences removed, all 6 true; 5 false statements found, none
+caught. Three of the 6 removals come from the absence rule added in d9fd811.
+
+## Release blockers
+
+1. False statements pass with citations (5). In 4 of the 5 the deciding code was missing from the
+   evidence; the p-queue timeout claim contradicts its own cited text. Fix: keep a handler's
+   declaration with its body, check HTTP method and path claims against known routes, and flag
+   "every/all/global" and "stops" claims the cited text contradicts.
+2. Main execution paths are missing from the evidence (`POST /api/chat`, `proxy.ts`, the p-queue timers).
+   Fix: follow a client call to its route handler, include middleware for "first page" questions, and
+   include the functions a chosen function calls.
+3. The claim filter removes true sentences (6 of 6). Fix: withdraw or narrow the absence rule, do not cut
+   a cited summary for its opening words, and never leave a dangling "It" or "These".
+4. A plain question is refused although the answer is in the code. Fix: let word forms and file names
+   (password, password-manager) count as evidence, keeping the unsupported-question tests as a guard.
+5. Wiki pages miss core functions (1 of 10 task routes; no `add()` in p-queue; type tests as a topic).
+   Fix: name topics by route file rather than last URL word, include `/` and `/:id` routes, drop
+   type-test and benchmark files.
+
+Not blocking: tangled or clipped desktop diagrams, odd reading order, and provider timeouts (1 of 23 requests).
