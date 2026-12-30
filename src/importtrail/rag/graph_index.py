@@ -21,6 +21,7 @@ import re
 
 from tree_sitter import Node, Tree
 
+from importtrail.rag.config import experimental_retrieval_enabled
 from importtrail.ml.models import Chunk
 from importtrail.models import ExportRecord, ImportRecord
 from importtrail.parser import parse_source_tree
@@ -81,6 +82,7 @@ class RawCallSite:
     callee_name: str
     line: int
     class_span: tuple[int, int] | None = None
+    reference: bool = False  # passed as a value (route handler, callback), not called
 
 
 @dataclass(frozen=True, slots=True)
@@ -94,6 +96,7 @@ class FileGraphFacts:
     default_obj: tuple[tuple[str, str], ...]
     static_members: tuple[tuple[str, str], ...]  # ("obj.prop" or "exports.prop", target_name)
     local_aliases: tuple[tuple[str, str], ...]  # (local_alias, original_ident)
+    export_lines: tuple[tuple[str, int], ...] = ()  # (exported name, line), experimental only
 
 
 @dataclass(frozen=True, slots=True)
@@ -357,13 +360,58 @@ def _extract_module_exports_and_aliases(
     return default_export, default_obj, static_members, local_aliases
 
 
+def _member_types(class_body: Node) -> dict[str, str]:
+    """Declared types of constructor-injected and ``new``-initialised class members."""
+    found: dict[str, str] = {}
+
+    def text(node: Node | None) -> str:
+        return node.text.decode("utf-8", errors="replace") if node is not None and node.text else ""
+
+    for member in class_body.named_children:
+        if member.type in ("public_field_definition", "field_definition"):
+            value = member.child_by_field_name("value")
+            if value is not None and value.type == "new_expression":
+                name = member.child_by_field_name("name") or member.child_by_field_name("property")
+                found[text(name)] = text(value.child_by_field_name("constructor"))
+        if member.type != "method_definition" or text(member.child_by_field_name("name")) != "constructor":
+            continue
+        params = member.child_by_field_name("parameters")
+        for param in params.named_children if params is not None else ():
+            annotation = param.child_by_field_name("type")
+            pattern = param.child_by_field_name("pattern")
+            if annotation is None or pattern is None or not annotation.named_children:
+                continue
+            if any(child.type == "accessibility_modifier" for child in param.children):
+                found[text(pattern)] = text(annotation.named_children[0])
+    return {name: kind for name, kind in found.items() if name and kind.isidentifier()}
+
+
+def _export_lines(root: Node) -> tuple[tuple[str, int], ...]:
+    """Lines of ``exports.name = ...`` so array and wrapped handlers stay reachable."""
+    found: list[tuple[str, int]] = []
+    for stmt in root.named_children:
+        if stmt.type != "expression_statement" or not stmt.named_children:
+            continue
+        node = stmt.named_children[0]
+        left = node.child_by_field_name("left") if node.type == "assignment_expression" else None
+        if left is None or left.type != "member_expression":
+            continue
+        obj, prop = left.child_by_field_name("object"), left.child_by_field_name("property")
+        if obj is not None and prop is not None and obj.text in (b"exports", b"module.exports") and prop.text:
+            found.append((prop.text.decode("utf-8", errors="replace"), stmt.start_point.row + 1))
+    return tuple(found)
+
+
 def extract_file_graph_facts(
     path: str,
     source: bytes,
     tree: Tree,
     file_chunks: list[Chunk] | tuple[Chunk, ...],
+    *,
+    experimental: bool | None = None,
 ) -> FileGraphFacts:
     """Extract all graph facts for one file from its single file-level Tree-sitter AST."""
+    experimental = experimental_retrieval_enabled() if experimental is None else experimental
     if _is_dts_file(path):
         return FileGraphFacts(
             path=path,
@@ -380,7 +428,10 @@ def extract_file_graph_facts(
     )
     fn_chunks = [c for c in file_chunks if c.kind in ("function", "method")]
     calls: list[RawCallSite] = []
-    if not fn_chunks:
+    module_chunks = [c for c in file_chunks if c.kind == "module"] if experimental else []
+    member_types: dict[tuple[int, int], dict[str, str]] = {}
+    export_lines = _export_lines(tree.root_node) if experimental else ()
+    if not fn_chunks and not module_chunks:
         return FileGraphFacts(
             path=path,
             calls=(),
@@ -389,6 +440,7 @@ def extract_file_graph_facts(
             default_obj=tuple(default_obj),
             static_members=tuple(static_members),
             local_aliases=tuple(local_aliases),
+            export_lines=export_lines,
         )
 
     calls_per_chunk: dict[str, int] = defaultdict(int)
@@ -396,7 +448,8 @@ def extract_file_graph_facts(
 
     def _chunk_for_line(line: int) -> Chunk | None:
         if line not in chunk_cache:
-            chunk_cache[line] = _tightest_enclosing_chunk(line, fn_chunks)
+            chunk_cache[line] = (_tightest_enclosing_chunk(line, fn_chunks)
+                                 or _tightest_enclosing_chunk(line, module_chunks))
         return chunk_cache[line]
 
     def _fn_params(fn_node: Node) -> set[str]:
@@ -409,6 +462,27 @@ def extract_file_graph_facts(
             _collect_pattern_bindings(single, bound)
         return bound
 
+    def _references(args: Node, scopes: list[set[str]]) -> None:
+        """Handlers passed by name, such as ``router.post(path, Controller.register)``."""
+        shadowed = set().union(*scopes) if scopes else set()
+        for arg in args.named_children:
+            line = arg.start_point.row + 1
+            caller = _chunk_for_line(line)
+            if caller is None or calls_per_chunk[caller.id] >= MAX_CALLS_PER_CHUNK * 2:
+                continue
+            obj = arg.child_by_field_name("object") if arg.type == "member_expression" else None
+            prop = arg.child_by_field_name("property") if obj is not None else arg
+            if prop is None or not prop.text or (obj is None and arg.type != "identifier"):
+                continue
+            if obj is not None and (obj.type != "identifier" or not obj.text):
+                continue
+            owner = obj.text.decode("utf-8", errors="replace") if obj is not None else None
+            name = prop.text.decode("utf-8", errors="replace")
+            if (owner or name) in shadowed or (owner or name) in _NOISE_GLOBALS:
+                continue
+            calls.append(RawCallSite(caller.id, owner, name, line, reference=True))
+            calls_per_chunk[caller.id] += 1
+
     def _visit(
         node: Node,
         scopes: list[set[str]],
@@ -419,6 +493,8 @@ def extract_file_graph_facts(
             span = (node.start_point.row + 1, node.end_point.row + 1)
             body = node.child_by_field_name("body")
             if body is not None:
+                if experimental:
+                    member_types[span] = _member_types(body)
                 _visit(body, scopes, [*class_stack, span])
             return
 
@@ -525,6 +601,15 @@ def extract_file_graph_facts(
                                 ):
                                     calls.append(RawCallSite(caller.id, obj_name, prop_name, line))
                                     calls_per_chunk[caller.id] += 1
+                            elif experimental and class_stack and obj.type == "member_expression":
+                                owner = obj.child_by_field_name("object")
+                                member = obj.child_by_field_name("property")
+                                if owner is not None and owner.type == "this" and member is not None and member.text:
+                                    kind = member_types.get(class_stack[-1], {}).get(
+                                        member.text.decode("utf-8", errors="replace"))
+                                    if kind:
+                                        calls.append(RawCallSite(caller.id, f"type:{kind}", prop_name, line))
+                                        calls_per_chunk[caller.id] += 1
                 # Recurse into curried call `f(a)(b)` and chained receiver `a().b()`.
                 if fn.type == "call_expression":
                     _visit(fn, scopes, class_stack)
@@ -534,6 +619,8 @@ def extract_file_graph_facts(
                         _visit(obj, scopes, class_stack)
             args = node.child_by_field_name("arguments")
             if args is not None:
+                if experimental:
+                    _references(args, scopes)
                 _visit(args, scopes, class_stack)
             return
 
@@ -544,6 +631,7 @@ def extract_file_graph_facts(
     # (e.g. `const picomatch = ...`) remain resolvable from sibling functions.
     _visit(tree.root_node, [], [])
     return FileGraphFacts(
+        export_lines=export_lines,
         path=path,
         calls=tuple(calls),
         dts_docs=(),
@@ -835,6 +923,7 @@ def materialize_graph_index(
     # Lazy, memoized single-pass AST facts loader (reuses caller-supplied facts first).
     facts_cache: dict[str, FileGraphFacts] = dict(file_facts) if file_facts else {}
     files_parsed = 0
+    experimental = experimental_retrieval_enabled()
 
     def _facts(fp: str) -> FileGraphFacts:
         nonlocal files_parsed
@@ -1012,6 +1101,14 @@ def materialize_graph_index(
                 cur = local_alias_dict[cur]
             return cur
 
+        def _exported_block(target_file: str, name: str) -> Chunk | None:
+            """The module chunk holding ``exports.name`` when no declaration chunk exists."""
+            line = dict(_facts(target_file).export_lines).get(name) if experimental else None
+            if line is None:
+                return None
+            return _tightest_enclosing_chunk(
+                line, [c for c in chunks_by_file.get(target_file, ()) if c.kind == "module"])
+
         def _resolve_local_fn(name: str, exclude_id: str) -> Chunk | None:
             matches = [
                 c for c in chunks_by_file_and_name.get((fp, name), ())
@@ -1053,6 +1150,14 @@ def materialize_graph_index(
                     picked = min(matches, key=lambda c: (c.start_line, c.end_line, c.id))
                     if picked.id != site.caller_chunk_id:
                         callee_chunk, resolution, via = picked, "local", callee_name
+            elif obj_name is not None and obj_name.startswith("type:"):
+                type_name = obj_name[5:]
+                target_file = amap[type_name][0] if type_name in amap else fp
+                matches = [m for m in chunks_by_file_and_name.get((target_file, callee_name), ())
+                           if m.kind == "method" and m.id != site.caller_chunk_id]
+                if len(matches) == 1:
+                    callee_chunk, via = matches[0], f"{type_name}.{callee_name}"
+                    resolution = "local" if target_file == fp else "imported"
             elif obj_name is not None:
                 resolved_obj = _follow_local_alias(obj_name)
                 if resolved_obj in nmap:
@@ -1078,6 +1183,8 @@ def materialize_graph_index(
                                 resolved, hops = _resolve_cached(imp_file, mapped)
                                 if resolved is not None:
                                     break
+                    if resolved is None:
+                        resolved, hops = _exported_block(imp_file, callee_name), 0
                     if resolved is not None and resolved.id != site.caller_chunk_id:
                         callee_chunk = resolved
                         resolution = "barrel" if hops > 0 else "imported"

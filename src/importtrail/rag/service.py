@@ -6,6 +6,8 @@ import sqlite3
 from typing import Literal
 import os
 
+from importtrail.rag.config import experimental_retrieval_enabled
+from importtrail.rag.experimental import MAX_CONTEXT_CHARS
 from importtrail.ml.embeddings import (EmbeddingProvider, MLConfig, SentenceTransformerProvider,
                                        is_model_cached, ml_extra_installed)
 from importtrail.rag.config import KEY_VARIABLES, load_local_env
@@ -239,6 +241,11 @@ def search_codebase_lexical(root: Path | str, query: str, *,
         return retrieve(index, query, mode="lexical", provider=None, limit=limit)
 
 
+def _lexical_context_chars() -> int:
+    """The same default on every surface, so preview and consent digests stay comparable."""
+    return MAX_CONTEXT_CHARS if experimental_retrieval_enabled() else 8_000
+
+
 def preview_codebase_lexical(root: Path | str, question: str, *,
                              retrieval: Literal["lexical", "lexical_graph"] = "lexical_graph",
                              direction: TraversalDirection | None = None,
@@ -251,7 +258,7 @@ def preview_codebase_lexical(root: Path | str, question: str, *,
                              provider: str | None = None,
                              model: str | None = None,
                              limit: int = 6,
-                             max_context_chars: int = 8_000,
+                             max_context_chars: int | None = None,
                              max_input_tokens: int | None = None,
                              repo_scope: str | None = None,
                              semantic: SemanticCandidates | None = None,
@@ -276,7 +283,7 @@ def preview_codebase_lexical(root: Path | str, question: str, *,
             provider=provider,
             model=model,
             limit=limit,
-            max_context_chars=max_context_chars,
+            max_context_chars=max_context_chars or _lexical_context_chars(),
             max_input_tokens=max_input_tokens,
             repo_scope=repo_scope,
             semantic=semantic,
@@ -293,7 +300,7 @@ def answer_codebase_lexical(root: Path | str, question: str, llm: LLMProvider, *
                             hint_chunk_ids: Iterable[str] = (),
                             history: tuple[ConversationTurn, ...] = (),
                             consent_remote_source: bool = False,
-                            limit: int = 6, max_context_chars: int = 8_000,
+                            limit: int = 6, max_context_chars: int | None = None,
                             max_input_tokens: int | None = None,
                             max_output_chars: int | None = 4_000,
                             before_generate: Callable[[], None] | None = None,
@@ -327,7 +334,7 @@ def answer_codebase_lexical(root: Path | str, question: str, llm: LLMProvider, *
             history=history,
             consent_remote_source=consent_remote_source,
             limit=limit,
-            max_context_chars=max_context_chars,
+            max_context_chars=max_context_chars or _lexical_context_chars(),
             max_input_tokens=max_input_tokens,
             max_output_chars=max_output_chars,
             before_generate=before_generate,

@@ -17,7 +17,8 @@ import re
 from typing import Any, Literal
 
 from importtrail.ml.embeddings import EmbeddingProvider
-from importtrail.rag.config import KEY_VARIABLES
+from importtrail.rag import experimental
+from importtrail.rag.config import KEY_VARIABLES, experimental_retrieval_enabled
 from importtrail.rag.graph_retrieval import GraphStep, TraversalDirection, retrieve_graph
 from importtrail.rag.llm import LLMMessage, LLMProvider, LLMProviderError
 from importtrail.rag.retrieval import extract_query_terms, retrieve
@@ -1058,6 +1059,18 @@ def _build_evidence_bundle(
         hints_accepted = max(0, hints_accepted - hints_stale)
         hints_rejected += hints_stale
 
+    # Experimental: append wider hybrid context after what the established path selected. It runs
+    # only once that path has produced evidence, so abstention and grading stay exactly as above.
+    widened = (experimental_retrieval_enabled() and retrieval in ("lexical", "lexical_graph")
+               and max_context_chars >= experimental.MAX_CONTEXT_CHARS)  # tight budgets keep the old path
+    if widened:
+        try:
+            extras = experimental.extra_chunks(
+                index, _retrieval_query_for_graph(effective_query), semantic, snapshot_id=snapshot_id)
+            candidates = experimental.merge(candidates, extras)
+        except (RuntimeError, OSError, ValueError):
+            widened = False
+
     citations: dict[str, AnswerCitation] = {}
     safe_question = _clean_for_llm(question)
     base_tokens = (
@@ -1118,15 +1131,22 @@ def _build_evidence_bundle(
 
     # Preserve core declaration chunks ahead of secondary module wrappers/helpers
     # when packing under a tight context budget, while keeping slot 0 (#1 hit) intact.
-    if len(candidates) >= 3:
+    if not widened and len(candidates) >= 3:
         primary = candidates[0]
         rest = candidates[1:]
         core_rest = [item for item in rest if getattr(item[0], "kind", None) in ("function", "method", "class")]
         wrapper_rest = [item for item in rest if getattr(item[0], "kind", None) not in ("function", "method", "class")]
         candidates = [primary, *core_rest, *wrapper_rest]
 
-    packed = _pack_candidates(
-        candidates, focus, qterms, max_context_chars, max_input_tokens, _build_item, _calc_total_tokens)
+    if widened:
+        packed = experimental.pack(
+            candidates, qterms, max_context_chars,
+            min(max_input_tokens or experimental.MAX_INPUT_TOKENS, experimental.MAX_INPUT_TOKENS),
+            _build_item, _calc_total_tokens, _pack_chunk_excerpts, _clean_for_llm, _budgeted_tokens)
+    else:
+        packed = _pack_candidates(
+            candidates, focus, qterms, max_context_chars, max_input_tokens, _build_item,
+            _calc_total_tokens)
     evidence = [item for item, _ in packed]
     for item, (chunk, reason, steps, *_rest) in packed:
         citations[item["id"]] = AnswerCitation(

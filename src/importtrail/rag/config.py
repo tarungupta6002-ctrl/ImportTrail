@@ -37,3 +37,8 @@ def load_local_env(path: Path | str | None = None) -> None:
             value = value[1:-1]
         if value and not os.environ.get(name):
             os.environ[name] = value
+
+
+def experimental_retrieval_enabled() -> bool:
+    """Opt-in flag for wider retrieval and the extra call-graph relationships."""
+    return os.environ.get("IMPORTTRAIL_EXPERIMENTAL_RETRIEVAL", "").strip() == "1"

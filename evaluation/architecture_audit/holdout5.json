@@ -1,0 +1,1913 @@
+{
+ "description": "Unseen holdout written by Claude from source before any indexing of these repositories.",
+ "frozen_at": "2026-12-30",
+ "repos": {
+  "rest-api": {
+   "root": "rest-api-nodejs-mongodb",
+   "url": "https://github.com/maitraysuthar/rest-api-nodejs-mongodb",
+   "commit": "6a1ba2da70a26b010d5aa1791a778a69b8ce7396"
+  },
+  "saas": {
+   "root": "saas-starter",
+   "url": "https://github.com/nextjs/saas-starter",
+   "commit": "6e33e58b1e553a41fe22e6b941a7229a002de361"
+  },
+  "hackathon": {
+   "root": "hackathon-starter",
+   "url": "https://github.com/sahat/hackathon-starter",
+   "commit": "4b299e1f38a9a948bd8ac8f1747fddca72a9d2c2"
+  },
+  "nest": {
+   "root": "nestjs-realworld-example-app",
+   "url": "https://github.com/lujakob/nestjs-realworld-example-app",
+   "commit": "c1c2cc4e448b279ff083272df1ac50d20c3304fa"
+  },
+  "serve": {
+   "root": "serve-handler",
+   "url": "https://github.com/vercel/serve-handler",
+   "commit": "d81f135fe20209f15b7fbdb06734b2afe4f2d1ae"
+  },
+  "zustand": {
+   "root": "zustand",
+   "url": "https://github.com/pmndrs/zustand",
+   "commit": "6fd8b3920fcfeab8d3b977db40e548ff66e5264b"
+  },
+  "commander": {
+   "root": "commander.js",
+   "url": "https://github.com/tj/commander.js",
+   "commit": "6d7d1143f1a681dae2116f216cf255212a6208f8"
+  },
+  "umami": {
+   "root": "umami",
+   "url": "https://github.com/umami-software/umami",
+   "commit": "71b7be542490e6b7b342e4cf6873af592fbc1833"
+  }
+ },
+ "cases": [
+  {
+   "id": "rest-api-1",
+   "repo": "rest-api",
+   "category": "beginner",
+   "style": "beginner",
+   "q": "What stops two people from signing up with the same email address?",
+   "expected_paths": [
+    "controllers/AuthController.js"
+   ],
+   "essential": [
+    {
+     "path": "controllers/AuthController.js",
+     "start": 28,
+     "end": 35
+    }
+   ],
+   "fact": "A validator looks the email up and rejects it if a user already has it.",
+   "tokens": [
+    "E-mail already in use"
+   ]
+  },
+  {
+   "id": "rest-api-2",
+   "repo": "rest-api",
+   "category": "beginner",
+   "style": "beginner",
+   "q": "How short is too short for a password when creating an account?",
+   "expected_paths": [
+    "controllers/AuthController.js"
+   ],
+   "essential": [
+    {
+     "path": "controllers/AuthController.js",
+     "start": 36,
+     "end": 36
+    }
+   ],
+   "fact": "Passwords need at least 6 characters.",
+   "tokens": [
+    "min: 6"
+   ]
+  },
+  {
+   "id": "rest-api-3",
+   "repo": "rest-api",
+   "category": "beginner",
+   "style": "beginner",
+   "q": "Why can't someone log in right after registering?",
+   "expected_paths": [
+    "controllers/AuthController.js"
+   ],
+   "essential": [
+    {
+     "path": "controllers/AuthController.js",
+     "start": 120,
+     "end": 141
+    }
+   ],
+   "fact": "Login checks the account is confirmed and active before issuing a token.",
+   "tokens": [
+    "isConfirmed",
+    "user.status"
+   ]
+  },
+  {
+   "id": "rest-api-4",
+   "repo": "rest-api",
+   "category": "beginner",
+   "style": "beginner",
+   "q": "Can I delete a book that another user added?",
+   "expected_paths": [
+    "controllers/BookController.js"
+   ],
+   "essential": [
+    {
+     "path": "controllers/BookController.js",
+     "start": 205,
+     "end": 207
+    }
+   ],
+   "fact": "No, delete checks the book's owner equals the logged-in user.",
+   "tokens": [
+    "req.user._id"
+   ]
+  },
+  {
+   "id": "rest-api-5",
+   "repo": "rest-api",
+   "category": "flow",
+   "style": "flow",
+   "q": "Walk me through everything that happens from submitting the sign-up form until the confirmation code is emailed.",
+   "expected_paths": [
+    "routes/auth.js",
+    "controllers/AuthController.js",
+    "helpers/utility.js",
+    "helpers/mailer.js"
+   ],
+   "essential": [
+    {
+     "path": "routes/auth.js",
+     "start": 6,
+     "end": 6
+    },
+    {
+     "path": "controllers/AuthController.js",
+     "start": 49,
+     "end": 90
+    },
+    {
+     "path": "helpers/utility.js",
+     "start": 1,
+     "end": 9
+    },
+    {
+     "path": "helpers/mailer.js",
+     "start": 14,
+     "end": 25
+    }
+   ],
+   "fact": "The register route hashes the password, makes an OTP, emails it and then saves the user.",
+   "tokens": [
+    "randomNumber",
+    "mailer.send"
+   ],
+   "flow": [
+    [
+     0,
+     1
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     3
+    ]
+   ]
+  },
+  {
+   "id": "rest-api-6",
+   "repo": "rest-api",
+   "category": "flow",
+   "style": "flow",
+   "q": "When I add a book, how does the server know who I am and which checks run before it is saved?",
+   "expected_paths": [
+    "routes/book.js",
+    "middlewares/jwt.js",
+    "controllers/BookController.js"
+   ],
+   "essential": [
+    {
+     "path": "routes/book.js",
+     "start": 8,
+     "end": 8
+    },
+    {
+     "path": "middlewares/jwt.js",
+     "start": 1,
+     "end": 8
+    },
+    {
+     "path": "controllers/BookController.js",
+     "start": 79,
+     "end": 115
+    }
+   ],
+   "fact": "The route runs the JWT middleware, then validation including a per-user duplicate ISBN check, then saves.",
+   "tokens": [
+    "authenticate",
+    "ISBN"
+   ],
+   "flow": [
+    [
+     0,
+     1
+    ],
+    [
+     0,
+     2
+    ]
+   ]
+  },
+  {
+   "id": "rest-api-7",
+   "repo": "rest-api",
+   "category": "symbol",
+   "style": "symbol",
+   "q": "What does resendConfirmOtp do?",
+   "expected_paths": [
+    "controllers/AuthController.js"
+   ],
+   "essential": [
+    {
+     "path": "controllers/AuthController.js",
+     "start": 232,
+     "end": 262
+    }
+   ],
+   "fact": "For an unconfirmed account it generates a new OTP, emails it and stores it.",
+   "tokens": [
+    "randomNumber",
+    "Confirm your Account"
+   ]
+  },
+  {
+   "id": "saas-1",
+   "repo": "saas",
+   "category": "beginner",
+   "style": "beginner",
+   "q": "How long do I stay signed in before I have to log in again?",
+   "expected_paths": [
+    "lib/auth/session.ts"
+   ],
+   "essential": [
+    {
+     "path": "lib/auth/session.ts",
+     "start": 25,
+     "end": 31
+    },
+    {
+     "path": "lib/auth/session.ts",
+     "start": 46,
+     "end": 59
+    }
+   ],
+   "fact": "The session token and cookie expire after one day.",
+   "tokens": [
+    "1 day",
+    "setSession"
+   ]
+  },
+  {
+   "id": "saas-2",
+   "repo": "saas",
+   "category": "beginner",
+   "style": "beginner",
+   "q": "Is there a free trial, and how long does it last?",
+   "expected_paths": [
+    "lib/payments/stripe.ts"
+   ],
+   "essential": [
+    {
+     "path": "lib/payments/stripe.ts",
+     "start": 41,
+     "end": 43
+    }
+   ],
+   "fact": "Checkout creates the subscription with a 14 day trial.",
+   "tokens": [
+    "trial_period_days: 14"
+   ]
+  },
+  {
+   "id": "saas-3",
+   "repo": "saas",
+   "category": "beginner",
+   "style": "beginner",
+   "q": "What happens to my data when I delete my account?",
+   "expected_paths": [
+    "app/(login)/actions.ts"
+   ],
+   "essential": [
+    {
+     "path": "app/(login)/actions.ts",
+     "start": 308,
+     "end": 337
+    }
+   ],
+   "fact": "The user is soft deleted, the email is suffixed, membership removed and the session cookie cleared.",
+   "tokens": [
+    "deletedAt",
+    "-deleted"
+   ]
+  },
+  {
+   "id": "saas-4",
+   "repo": "saas",
+   "category": "beginner",
+   "style": "beginner",
+   "q": "If I visit the dashboard without being logged in, where do I end up?",
+   "expected_paths": [
+    "middleware.ts"
+   ],
+   "essential": [
+    {
+     "path": "middleware.ts",
+     "start": 7,
+     "end": 15
+    }
+   ],
+   "fact": "Middleware redirects protected routes to the sign-in page.",
+   "tokens": [
+    "/sign-in"
+   ]
+  },
+  {
+   "id": "saas-5",
+   "repo": "saas",
+   "category": "flow",
+   "style": "flow",
+   "q": "After someone pays on the checkout page, how does their team end up with the new plan?",
+   "expected_paths": [
+    "app/api/stripe/checkout/route.ts",
+    "lib/auth/session.ts"
+   ],
+   "essential": [
+    {
+     "path": "app/api/stripe/checkout/route.ts",
+     "start": 17,
+     "end": 91
+    },
+    {
+     "path": "lib/auth/session.ts",
+     "start": 46,
+     "end": 59
+    }
+   ],
+   "fact": "The checkout success route reads the session and subscription, updates the team and signs the user in.",
+   "tokens": [
+    "stripeSubscriptionId",
+    "setSession"
+   ],
+   "flow": [
+    [
+     0,
+     1
+    ]
+   ]
+  },
+  {
+   "id": "saas-6",
+   "repo": "saas",
+   "category": "flow",
+   "style": "flow",
+   "q": "How does a cancellation made on Stripe's side get reflected in the app?",
+   "expected_paths": [
+    "app/api/stripe/webhook/route.ts",
+    "lib/payments/stripe.ts",
+    "lib/db/queries.ts"
+   ],
+   "essential": [
+    {
+     "path": "app/api/stripe/webhook/route.ts",
+     "start": 13,
+     "end": 28
+    },
+    {
+     "path": "lib/payments/stripe.ts",
+     "start": 117,
+     "end": 147
+    },
+    {
+     "path": "lib/db/queries.ts",
+     "start": 39,
+     "end": 65
+    }
+   ],
+   "fact": "The webhook verifies the signature, then finds the team by customer id and updates its subscription.",
+   "tokens": [
+    "constructEvent",
+    "handleSubscriptionChange",
+    "updateTeamSubscription"
+   ],
+   "flow": [
+    [
+     0,
+     1
+    ],
+    [
+     1,
+     2
+    ]
+   ]
+  },
+  {
+   "id": "saas-7",
+   "repo": "saas",
+   "category": "symbol",
+   "style": "symbol",
+   "q": "What does validatedActionWithUser do?",
+   "expected_paths": [
+    "lib/auth/middleware.ts"
+   ],
+   "essential": [
+    {
+     "path": "lib/auth/middleware.ts",
+     "start": 37,
+     "end": 54
+    }
+   ],
+   "fact": "It requires a signed-in user and validates form data with the schema before running the action.",
+   "tokens": [
+    "validatedActionWithUser",
+    "User is not authenticated"
+   ]
+  },
+  {
+   "id": "hackathon-1",
+   "repo": "hackathon",
+   "category": "beginner",
+   "style": "beginner",
+   "q": "How long is a password reset link valid?",
+   "expected_paths": [
+    "controllers/user.js"
+   ],
+   "essential": [
+    {
+     "path": "controllers/user.js",
+     "start": 721,
+     "end": 725
+    }
+   ],
+   "fact": "The reset token expires after 15 minutes.",
+   "tokens": [
+    "900000",
+    "passwordResetExpires"
+   ]
+  },
+  {
+   "id": "hackathon-2",
+   "repo": "hackathon",
+   "category": "beginner",
+   "style": "beginner",
+   "q": "Does the forgot password page reveal whether an email is registered?",
+   "expected_paths": [
+    "controllers/user.js"
+   ],
+   "essential": [
+    {
+     "path": "controllers/user.js",
+     "start": 713,
+     "end": 719
+    }
+   ],
+   "fact": "No, it shows the same generic message when the user is not found.",
+   "tokens": [
+    "If an account with that email exists"
+   ]
+  },
+  {
+   "id": "hackathon-3",
+   "repo": "hackathon",
+   "category": "beginner",
+   "style": "beginner",
+   "q": "Are passwords stored as plain text?",
+   "expected_paths": [
+    "models/User.js"
+   ],
+   "essential": [
+    {
+     "path": "models/User.js",
+     "start": 105,
+     "end": 112
+    }
+   ],
+   "fact": "No, a pre-save hook hashes them with bcrypt.",
+   "tokens": [
+    "bcrypt.hash"
+   ]
+  },
+  {
+   "id": "hackathon-4",
+   "repo": "hackathon",
+   "category": "beginner",
+   "style": "beginner",
+   "q": "What happens to my information when I delete my account?",
+   "expected_paths": [
+    "controllers/user.js"
+   ],
+   "essential": [
+    {
+     "path": "controllers/user.js",
+     "start": 398,
+     "end": 412
+    }
+   ],
+   "fact": "OAuth tokens are revoked, AI agent data and the user are deleted and the session destroyed.",
+   "tokens": [
+    "revokeAllProviderTokens",
+    "User.deleteOne"
+   ]
+  },
+  {
+   "id": "hackathon-5",
+   "repo": "hackathon",
+   "category": "flow",
+   "style": "flow",
+   "q": "If two-factor is on, what happens between typing my password and actually being logged in?",
+   "expected_paths": [
+    "controllers/user.js",
+    "models/User.js"
+   ],
+   "essential": [
+    {
+     "path": "controllers/user.js",
+     "start": 101,
+     "end": 121
+    },
+    {
+     "path": "controllers/user.js",
+     "start": 894,
+     "end": 914
+    },
+    {
+     "path": "models/User.js",
+     "start": 218,
+     "end": 235
+    }
+   ],
+   "fact": "Login parks the user id in the session and redirects; the code is verified with the IP before logging in.",
+   "tokens": [
+    "twoFactorPendingUserId",
+    "verifyCodeAndIp"
+   ],
+   "flow": [
+    [
+     1,
+     2
+    ]
+   ]
+  },
+  {
+   "id": "hackathon-6",
+   "repo": "hackathon",
+   "category": "flow",
+   "style": "flow",
+   "q": "How is the contact form protected against bots and then delivered?",
+   "expected_paths": [
+    "app.js",
+    "controllers/contact.js"
+   ],
+   "essential": [
+    {
+     "path": "app.js",
+     "start": 273,
+     "end": 273
+    },
+    {
+     "path": "controllers/contact.js",
+     "start": 61,
+     "end": 75
+    },
+    {
+     "path": "controllers/contact.js",
+     "start": 4,
+     "end": 26
+    },
+    {
+     "path": "controllers/contact.js",
+     "start": 90,
+     "end": 112
+    }
+   ],
+   "fact": "A strict rate limit, then reCAPTCHA validation, then the mail is sent to the site address.",
+   "tokens": [
+    "strictLimiter",
+    "validateReCAPTCHA",
+    "sendMail"
+   ],
+   "flow": [
+    [
+     0,
+     1
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     3
+    ]
+   ]
+  },
+  {
+   "id": "hackathon-7",
+   "repo": "hackathon",
+   "category": "symbol",
+   "style": "symbol",
+   "q": "What does isAuthenticated do?",
+   "expected_paths": [
+    "config/passport.js"
+   ],
+   "essential": [
+    {
+     "path": "config/passport.js",
+     "start": 937,
+     "end": 943
+    }
+   ],
+   "fact": "It lets signed-in requests through and otherwise flashes an error and redirects to login.",
+   "tokens": [
+    "isAuthenticated",
+    "/login"
+   ]
+  },
+  {
+   "id": "nest-1",
+   "repo": "nest",
+   "category": "beginner",
+   "style": "beginner",
+   "q": "How long does a login token stay valid?",
+   "expected_paths": [
+    "src/user/user.service.ts"
+   ],
+   "essential": [
+    {
+     "path": "src/user/user.service.ts",
+     "start": 103,
+     "end": 113
+    }
+   ],
+   "fact": "The JWT expires 60 days after it is issued.",
+   "tokens": [
+    "exp.setDate",
+    "+ 60"
+   ]
+  },
+  {
+   "id": "nest-2",
+   "repo": "nest",
+   "category": "beginner",
+   "style": "beginner",
+   "q": "How are passwords protected before they go into the database?",
+   "expected_paths": [
+    "src/user/user.entity.ts"
+   ],
+   "essential": [
+    {
+     "path": "src/user/user.entity.ts",
+     "start": 28,
+     "end": 31
+    }
+   ],
+   "fact": "A before-insert hook hashes them with argon2.",
+   "tokens": [
+    "argon2.hash"
+   ]
+  },
+  {
+   "id": "nest-3",
+   "repo": "nest",
+   "category": "beginner",
+   "style": "beginner",
+   "q": "Why do two articles with the same title get different web addresses?",
+   "expected_paths": [
+    "src/article/article.service.ts"
+   ],
+   "essential": [
+    {
+     "path": "src/article/article.service.ts",
+     "start": 201,
+     "end": 203
+    }
+   ],
+   "fact": "The slug gets a random suffix.",
+   "tokens": [
+    "Math.random",
+    "slugify"
+   ]
+  },
+  {
+   "id": "nest-4",
+   "repo": "nest",
+   "category": "beginner",
+   "style": "beginner",
+   "q": "What does my personal feed show if I don't follow anyone yet?",
+   "expected_paths": [
+    "src/article/article.service.ts"
+   ],
+   "essential": [
+    {
+     "path": "src/article/article.service.ts",
+     "start": 66,
+     "end": 71
+    }
+   ],
+   "fact": "It returns an empty list.",
+   "tokens": [
+    "articlesCount: 0"
+   ]
+  },
+  {
+   "id": "nest-5",
+   "repo": "nest",
+   "category": "flow",
+   "style": "flow",
+   "q": "When a logged in user publishes an article, what happens to the request from the token check to the database?",
+   "expected_paths": [
+    "src/article/article.module.ts",
+    "src/user/auth.middleware.ts",
+    "src/article/article.controller.ts",
+    "src/article/article.service.ts"
+   ],
+   "essential": [
+    {
+     "path": "src/article/article.module.ts",
+     "start": 20,
+     "end": 25
+    },
+    {
+     "path": "src/user/auth.middleware.ts",
+     "start": 13,
+     "end": 25
+    },
+    {
+     "path": "src/article/article.controller.ts",
+     "start": 51,
+     "end": 54
+    },
+    {
+     "path": "src/article/article.service.ts",
+     "start": 170,
+     "end": 187
+    }
+   ],
+   "fact": "Auth middleware verifies the JWT for POST articles, then the controller calls the service which saves it and links the author.",
+   "tokens": [
+    "AuthMiddleware",
+    "articleService.create"
+   ],
+   "flow": [
+    [
+     0,
+     1
+    ],
+    [
+     2,
+     3
+    ]
+   ]
+  },
+  {
+   "id": "nest-6",
+   "repo": "nest",
+   "category": "flow",
+   "style": "flow",
+   "q": "How is a new account checked and created when someone signs up?",
+   "expected_paths": [
+    "src/user/user.controller.ts",
+    "src/shared/pipes/validation.pipe.ts",
+    "src/user/user.service.ts"
+   ],
+   "essential": [
+    {
+     "path": "src/user/user.controller.ts",
+     "start": 31,
+     "end": 35
+    },
+    {
+     "path": "src/shared/pipes/validation.pipe.ts",
+     "start": 8,
+     "end": 24
+    },
+    {
+     "path": "src/user/user.service.ts",
+     "start": 38,
+     "end": 71
+    }
+   ],
+   "fact": "The validation pipe checks the body, then the service rejects duplicate username or email and saves.",
+   "tokens": [
+    "ValidationPipe",
+    "must be unique"
+   ],
+   "flow": [
+    [
+     0,
+     1
+    ],
+    [
+     0,
+     2
+    ]
+   ]
+  },
+  {
+   "id": "nest-7",
+   "repo": "nest",
+   "category": "symbol",
+   "style": "symbol",
+   "q": "What does findProfile return?",
+   "expected_paths": [
+    "src/profile/profile.service.ts"
+   ],
+   "essential": [
+    {
+     "path": "src/profile/profile.service.ts",
+     "start": 30,
+     "end": 48
+    }
+   ],
+   "fact": "Username, bio, image and whether the viewer follows that user.",
+   "tokens": [
+    "findProfile",
+    "following"
+   ]
+  },
+  {
+   "id": "serve-1",
+   "repo": "serve",
+   "category": "beginner",
+   "style": "beginner",
+   "q": "Can someone use ../ in the address to read files outside the served folder?",
+   "expected_paths": [
+    "src/index.js"
+   ],
+   "essential": [
+    {
+     "path": "src/index.js",
+     "start": 572,
+     "end": 580
+    }
+   ],
+   "fact": "No, paths outside the folder get a 400 Bad Request.",
+   "tokens": [
+    "isPathInside"
+   ]
+  },
+  {
+   "id": "serve-2",
+   "repo": "serve",
+   "category": "beginner",
+   "style": "beginner",
+   "q": "Are shortcut files (symlinks) served?",
+   "expected_paths": [
+    "src/index.js"
+   ],
+   "essential": [
+    {
+     "path": "src/index.js",
+     "start": 688,
+     "end": 699
+    }
+   ],
+   "fact": "Not by default; they return 404 unless the symlinks option is on.",
+   "tokens": [
+    "config.symlinks"
+   ]
+  },
+  {
+   "id": "serve-3",
+   "repo": "serve",
+   "category": "beginner",
+   "style": "beginner",
+   "q": "How can I show my own page when a file is not found?",
+   "expected_paths": [
+    "src/index.js"
+   ],
+   "essential": [
+    {
+     "path": "src/index.js",
+     "start": 492,
+     "end": 512
+    }
+   ],
+   "fact": "If a file named after the status code, such as 404.html, exists it is streamed.",
+   "tokens": [
+    "errorPage"
+   ]
+  },
+  {
+   "id": "serve-4",
+   "repo": "serve",
+   "category": "beginner",
+   "style": "beginner",
+   "q": "How does the browser avoid downloading a file again when it has not changed?",
+   "expected_paths": [
+    "src/index.js"
+   ],
+   "essential": [
+    {
+     "path": "src/index.js",
+     "start": 227,
+     "end": 236
+    },
+    {
+     "path": "src/index.js",
+     "start": 760,
+     "end": 771
+    }
+   ],
+   "fact": "With etag on, a matching if-none-match gets a 304.",
+   "tokens": [
+    "if-none-match",
+    "304"
+   ]
+  },
+  {
+   "id": "serve-5",
+   "repo": "serve",
+   "category": "beginner",
+   "style": "beginner",
+   "q": "Does it support resuming or streaming only part of a video?",
+   "expected_paths": [
+    "src/index.js"
+   ],
+   "essential": [
+    {
+     "path": "src/index.js",
+     "start": 726,
+     "end": 740
+    },
+    {
+     "path": "src/index.js",
+     "start": 755,
+     "end": 758
+    }
+   ],
+   "fact": "Yes, range requests return 206 with Content-Range, or 416 if invalid.",
+   "tokens": [
+    "Content-Range",
+    "206"
+   ]
+  },
+  {
+   "id": "serve-6",
+   "repo": "serve",
+   "category": "flow",
+   "style": "flow",
+   "q": "When a request comes in for a folder, how does it decide between a page, a file listing or a 404?",
+   "expected_paths": [
+    "src/index.js"
+   ],
+   "essential": [
+    {
+     "path": "src/index.js",
+     "start": 624,
+     "end": 638
+    },
+    {
+     "path": "src/index.js",
+     "start": 650,
+     "end": 686
+    },
+    {
+     "path": "src/index.js",
+     "start": 336,
+     "end": 338
+    }
+   ],
+   "fact": "It first tries a related html file, then renders the listing if enabled, else 404.",
+   "tokens": [
+    "findRelated",
+    "renderDirectory",
+    "directoryListing"
+   ],
+   "flow": [
+    [
+     1,
+     2
+    ]
+   ]
+  },
+  {
+   "id": "serve-7",
+   "repo": "serve",
+   "category": "symbol",
+   "style": "symbol",
+   "q": "What does applyRewrites do?",
+   "expected_paths": [
+    "src/index.js"
+   ],
+   "essential": [
+    {
+     "path": "src/index.js",
+     "start": 91,
+     "end": 117
+    }
+   ],
+   "fact": "It repeatedly applies matching rewrite rules, each at most once, and returns the final path.",
+   "tokens": [
+    "applyRewrites"
+   ]
+  },
+  {
+   "id": "zustand-1",
+   "repo": "zustand",
+   "category": "beginner",
+   "style": "beginner",
+   "q": "If I update one field, do the other fields in my state get wiped?",
+   "expected_paths": [
+    "src/vanilla.ts"
+   ],
+   "essential": [
+    {
+     "path": "src/vanilla.ts",
+     "start": 73,
+     "end": 79
+    }
+   ],
+   "fact": "No, object updates are merged with the old state unless replace is true.",
+   "tokens": [
+    "Object.assign"
+   ]
+  },
+  {
+   "id": "zustand-2",
+   "repo": "zustand",
+   "category": "beginner",
+   "style": "beginner",
+   "q": "Where is my saved state kept if I don't configure anything?",
+   "expected_paths": [
+    "src/middleware/persist.ts"
+   ],
+   "essential": [
+    {
+     "path": "src/middleware/persist.ts",
+     "start": 178,
+     "end": 180
+    }
+   ],
+   "fact": "In the browser's localStorage, serialized as JSON.",
+   "tokens": [
+    "window.localStorage"
+   ]
+  },
+  {
+   "id": "zustand-3",
+   "repo": "zustand",
+   "category": "beginner",
+   "style": "beginner",
+   "q": "I changed the shape of my state; how are old saved values upgraded?",
+   "expected_paths": [
+    "src/middleware/persist.ts"
+   ],
+   "essential": [
+    {
+     "path": "src/middleware/persist.ts",
+     "start": 261,
+     "end": 281
+    }
+   ],
+   "fact": "When the stored version differs, migrate is called; without it an error is logged.",
+   "tokens": [
+    "options.migrate"
+   ]
+  },
+  {
+   "id": "zustand-4",
+   "repo": "zustand",
+   "category": "beginner",
+   "style": "beginner",
+   "q": "How do I stop a component from re-rendering when a selector builds a new array with the same items?",
+   "expected_paths": [
+    "src/react/shallow.ts"
+   ],
+   "essential": [
+    {
+     "path": "src/react/shallow.ts",
+     "start": 4,
+     "end": 12
+    }
+   ],
+   "fact": "Wrap the selector in useShallow, which keeps the previous value when shallow equal.",
+   "tokens": [
+    "useShallow",
+    "shallow(prev.current"
+   ]
+  },
+  {
+   "id": "zustand-5",
+   "repo": "zustand",
+   "category": "flow",
+   "style": "flow",
+   "q": "What happens from calling a set function until the React component shows the new value?",
+   "expected_paths": [
+    "src/vanilla.ts",
+    "src/react.ts"
+   ],
+   "essential": [
+    {
+     "path": "src/vanilla.ts",
+     "start": 66,
+     "end": 81
+    },
+    {
+     "path": "src/vanilla.ts",
+     "start": 88,
+     "end": 92
+    },
+    {
+     "path": "src/react.ts",
+     "start": 30,
+     "end": 36
+    }
+   ],
+   "fact": "setState merges and notifies listeners; useSyncExternalStore subscribed one and re-reads the selected slice.",
+   "tokens": [
+    "listeners.forEach",
+    "useSyncExternalStore"
+   ],
+   "flow": [
+    [
+     2,
+     1
+    ],
+    [
+     0,
+     1
+    ]
+   ]
+  },
+  {
+   "id": "zustand-6",
+   "repo": "zustand",
+   "category": "flow",
+   "style": "flow",
+   "q": "When the app starts, how is previously saved state read back and put into the store?",
+   "expected_paths": [
+    "src/middleware/persist.ts"
+   ],
+   "essential": [
+    {
+     "path": "src/middleware/persist.ts",
+     "start": 43,
+     "end": 54
+    },
+    {
+     "path": "src/middleware/persist.ts",
+     "start": 259,
+     "end": 300
+    },
+    {
+     "path": "src/middleware/persist.ts",
+     "start": 376,
+     "end": 380
+    }
+   ],
+   "fact": "hydrate reads through the JSON storage, merges it into current state and sets it.",
+   "tokens": [
+    "getItem",
+    "options.merge"
+   ],
+   "flow": [
+    [
+     2,
+     1
+    ],
+    [
+     1,
+     0
+    ]
+   ]
+  },
+  {
+   "id": "zustand-7",
+   "repo": "zustand",
+   "category": "symbol",
+   "style": "symbol",
+   "q": "What does subscribeWithSelector do?",
+   "expected_paths": [
+    "src/middleware/subscribeWithSelector.ts"
+   ],
+   "essential": [
+    {
+     "path": "src/middleware/subscribeWithSelector.ts",
+     "start": 46,
+     "end": 71
+    }
+   ],
+   "fact": "It lets subscribers listen to a selected slice and fire only when it changes.",
+   "tokens": [
+    "subscribeWithSelector",
+    "fireImmediately"
+   ]
+  },
+  {
+   "id": "commander-1",
+   "repo": "commander",
+   "category": "beginner",
+   "style": "beginner",
+   "q": "What does the user see if they mistype a command name?",
+   "expected_paths": [
+    "lib/command.js",
+    "lib/suggestSimilar.js"
+   ],
+   "essential": [
+    {
+     "path": "lib/command.js",
+     "start": 2176,
+     "end": 2194
+    },
+    {
+     "path": "lib/suggestSimilar.js",
+     "start": 56,
+     "end": 99
+    }
+   ],
+   "fact": "An unknown command error with a 'Did you mean' suggestion based on edit distance.",
+   "tokens": [
+    "unknown command",
+    "Did you mean"
+   ]
+  },
+  {
+   "id": "commander-2",
+   "repo": "commander",
+   "category": "beginner",
+   "style": "beginner",
+   "q": "Can an option take its value from an environment variable, and which one wins?",
+   "expected_paths": [
+    "lib/command.js"
+   ],
+   "essential": [
+    {
+     "path": "lib/command.js",
+     "start": 1978,
+     "end": 2001
+    }
+   ],
+   "fact": "Yes; command line or code values win over env, env overrides defaults.",
+   "tokens": [
+    "process.env",
+    "'default', 'config', 'env'"
+   ]
+  },
+  {
+   "id": "commander-3",
+   "repo": "commander",
+   "category": "beginner",
+   "style": "beginner",
+   "q": "What happens when a required option is left out?",
+   "expected_paths": [
+    "lib/command.js"
+   ],
+   "essential": [
+    {
+     "path": "lib/command.js",
+     "start": 1687,
+     "end": 1699
+    }
+   ],
+   "fact": "Parsing reports a missing mandatory option value, checking parent commands too.",
+   "tokens": [
+    "missingMandatoryOptionValue"
+   ]
+  },
+  {
+   "id": "commander-4",
+   "repo": "commander",
+   "category": "beginner",
+   "style": "beginner",
+   "q": "How do I make two settings that cannot be used together?",
+   "expected_paths": [
+    "lib/command.js",
+    "lib/option.js"
+   ],
+   "essential": [
+    {
+     "path": "lib/command.js",
+     "start": 1706,
+     "end": 1727
+    },
+    {
+     "path": "lib/option.js",
+     "start": 82,
+     "end": 85
+    }
+   ],
+   "fact": "Declare conflicts on the option; parsing errors if both were set by the user.",
+   "tokens": [
+    "conflictsWith"
+   ]
+  },
+  {
+   "id": "commander-5",
+   "repo": "commander",
+   "category": "flow",
+   "style": "flow",
+   "q": "Trace what happens from calling parse until my action function runs.",
+   "expected_paths": [
+    "lib/command.js"
+   ],
+   "essential": [
+    {
+     "path": "lib/command.js",
+     "start": 1081,
+     "end": 1086
+    },
+    {
+     "path": "lib/command.js",
+     "start": 1562,
+     "end": 1572
+    },
+    {
+     "path": "lib/command.js",
+     "start": 1609,
+     "end": 1624
+    }
+   ],
+   "fact": "parse prepares arguments, _parseCommand parses options and dispatches, then hooks and the action run.",
+   "tokens": [
+    "_parseCommand",
+    "_actionHandler"
+   ],
+   "flow": [
+    [
+     0,
+     1
+    ],
+    [
+     1,
+     2
+    ]
+   ]
+  },
+  {
+   "id": "commander-6",
+   "repo": "commander",
+   "category": "flow",
+   "style": "flow",
+   "q": "How does a subcommand that lives in a separate file get launched?",
+   "expected_paths": [
+    "lib/command.js"
+   ],
+   "essential": [
+    {
+     "path": "lib/command.js",
+     "start": 1364,
+     "end": 1383
+    },
+    {
+     "path": "lib/command.js",
+     "start": 1215,
+     "end": 1340
+    }
+   ],
+   "fact": "Dispatch calls _executeSubCommand, which locates the file and spawns it as a child process.",
+   "tokens": [
+    "_executeSubCommand",
+    "spawn"
+   ],
+   "flow": [
+    [
+     0,
+     1
+    ]
+   ]
+  },
+  {
+   "id": "commander-7",
+   "repo": "commander",
+   "category": "symbol",
+   "style": "symbol",
+   "q": "What does _checkNumberOfArguments check?",
+   "expected_paths": [
+    "lib/command.js"
+   ],
+   "essential": [
+    {
+     "path": "lib/command.js",
+     "start": 1415,
+     "end": 1433
+    }
+   ],
+   "fact": "That required arguments were supplied and there are not too many.",
+   "tokens": [
+    "_checkNumberOfArguments",
+    "missingArgument"
+   ]
+  },
+  {
+   "id": "umami-1",
+   "repo": "umami",
+   "category": "beginner",
+   "style": "beginner",
+   "q": "What happens when someone enters the wrong password on the login page?",
+   "expected_paths": [
+    "src/app/api/auth/login/route.ts"
+   ],
+   "essential": [
+    {
+     "path": "src/app/api/auth/login/route.ts",
+     "start": 25,
+     "end": 29
+    }
+   ],
+   "fact": "Login returns unauthorized with code incorrect-username-password.",
+   "tokens": [
+    "incorrect-username-password"
+   ]
+  },
+  {
+   "id": "umami-2",
+   "repo": "umami",
+   "category": "beginner",
+   "style": "beginner",
+   "q": "Are visits from crawlers and bots counted?",
+   "expected_paths": [
+    "src/app/api/send/route.ts"
+   ],
+   "essential": [
+    {
+     "path": "src/app/api/send/route.ts",
+     "start": 97,
+     "end": 99
+    }
+   ],
+   "fact": "No, bot user agents are ignored unless the bot check is disabled.",
+   "tokens": [
+    "isbot",
+    "DISABLE_BOT_CHECK"
+   ]
+  },
+  {
+   "id": "umami-3",
+   "repo": "umami",
+   "category": "beginner",
+   "style": "beginner",
+   "q": "If I change my password, do my other logged in sessions keep working?",
+   "expected_paths": [
+    "src/app/api/me/password/route.ts",
+    "src/lib/auth.ts"
+   ],
+   "essential": [
+    {
+     "path": "src/app/api/me/password/route.ts",
+     "start": 34,
+     "end": 43
+    },
+    {
+     "path": "src/lib/auth.ts",
+     "start": 104,
+     "end": 120
+    }
+   ],
+   "fact": "No, tokens are bound to a hash of the password, so old ones are rejected.",
+   "tokens": [
+    "payload.pwd"
+   ]
+  },
+  {
+   "id": "umami-4",
+   "repo": "umami",
+   "category": "beginner",
+   "style": "beginner",
+   "q": "Is there a limit on how many websites I can add?",
+   "expected_paths": [
+    "src/app/api/websites/route.ts"
+   ],
+   "essential": [
+    {
+     "path": "src/app/api/websites/route.ts",
+     "start": 40,
+     "end": 53
+    }
+   ],
+   "fact": "Only in cloud mode, based on the account or team.",
+   "tokens": [
+    "getCloudWebsiteLimit",
+    "Website limit reached"
+   ]
+  },
+  {
+   "id": "umami-5",
+   "repo": "umami",
+   "category": "flow",
+   "style": "flow",
+   "q": "When a page view arrives from the tracked site, what checks does it pass before it is stored?",
+   "expected_paths": [
+    "src/app/api/send/route.ts",
+    "src/lib/detect.ts"
+   ],
+   "essential": [
+    {
+     "path": "src/app/api/send/route.ts",
+     "start": 78,
+     "end": 104
+    },
+    {
+     "path": "src/lib/detect.ts",
+     "start": 151,
+     "end": 157
+    },
+    {
+     "path": "src/app/api/send/route.ts",
+     "start": 207,
+     "end": 253
+    }
+   ],
+   "fact": "Website lookup, bot check, blocked IP check, session resolution and then saveEvent.",
+   "tokens": [
+    "hasBlockedIp",
+    "saveEvent"
+   ],
+   "flow": [
+    [
+     0,
+     1
+    ]
+   ]
+  },
+  {
+   "id": "umami-6",
+   "repo": "umami",
+   "category": "flow",
+   "style": "flow",
+   "q": "How does a public share link let someone without an account see a site's statistics?",
+   "expected_paths": [
+    "src/app/api/share/[slug]/route.ts",
+    "src/lib/auth.ts",
+    "src/permissions/website.ts"
+   ],
+   "essential": [
+    {
+     "path": "src/app/api/share/[slug]/route.ts",
+     "start": 119,
+     "end": 178
+    },
+    {
+     "path": "src/lib/auth.ts",
+     "start": 288,
+     "end": 326
+    },
+    {
+     "path": "src/permissions/website.ts",
+     "start": 19,
+     "end": 28
+    }
+   ],
+   "fact": "The share route issues a share token, which auth parses and the website permission accepts.",
+   "tokens": [
+    "SHARE_TOKEN_TYPE",
+    "shareToken"
+   ],
+   "flow": [
+    [
+     1,
+     2
+    ]
+   ]
+  },
+  {
+   "id": "umami-7",
+   "repo": "umami",
+   "category": "symbol",
+   "style": "symbol",
+   "q": "What does canViewWebsite check?",
+   "expected_paths": [
+    "src/permissions/website.ts"
+   ],
+   "essential": [
+    {
+     "path": "src/permissions/website.ts",
+     "start": 14,
+     "end": 47
+    }
+   ],
+   "fact": "Admin, share token, owner or team membership, plus billing access.",
+   "tokens": [
+    "canViewWebsite",
+    "getTeamUser"
+   ]
+  }
+ ],
+ "unsupported": [
+  {
+   "id": "rest-api-u1",
+   "repo": "rest-api",
+   "kind": "near",
+   "q": "How does someone reset a forgotten password?"
+  },
+  {
+   "id": "rest-api-u2",
+   "repo": "rest-api",
+   "kind": "near",
+   "q": "How many failed login attempts are allowed before the account is temporarily blocked?"
+  },
+  {
+   "id": "rest-api-u3",
+   "repo": "rest-api",
+   "kind": "near",
+   "q": "How is the book list split into pages?"
+  },
+  {
+   "id": "saas-u1",
+   "repo": "saas",
+   "kind": "near",
+   "q": "How can a user recover their account if they forgot their password?"
+  },
+  {
+   "id": "saas-u2",
+   "repo": "saas",
+   "kind": "near",
+   "q": "How do people sign in with their Google account?"
+  },
+  {
+   "id": "saas-u3",
+   "repo": "saas",
+   "kind": "near",
+   "q": "How is two-factor authentication turned on for an account?"
+  },
+  {
+   "id": "hackathon-u1",
+   "repo": "hackathon",
+   "kind": "near",
+   "q": "Where can I see a list of the devices I am signed in on and remove just one of them?"
+  },
+  {
+   "id": "hackathon-u2",
+   "repo": "hackathon",
+   "kind": "near",
+   "q": "How does the app stop someone from reusing one of their old passwords?"
+  },
+  {
+   "id": "hackathon-u3",
+   "repo": "hackathon",
+   "kind": "near",
+   "q": "How are live chat messages pushed to other users over a websocket?"
+  },
+  {
+   "id": "nest-u1",
+   "repo": "nest",
+   "kind": "near",
+   "q": "How does a user reset a forgotten password?"
+  },
+  {
+   "id": "nest-u2",
+   "repo": "nest",
+   "kind": "near",
+   "q": "How does someone upload a profile picture file?"
+  },
+  {
+   "id": "nest-u3",
+   "repo": "nest",
+   "kind": "near",
+   "q": "Which checks make sure only administrators can remove other people's comments?"
+  },
+  {
+   "id": "serve-u1",
+   "repo": "serve",
+   "kind": "near",
+   "q": "How are responses compressed before they are sent?"
+  },
+  {
+   "id": "serve-u2",
+   "repo": "serve",
+   "kind": "near",
+   "q": "How do I protect the site with a username and password?"
+  },
+  {
+   "id": "serve-u3",
+   "repo": "serve",
+   "kind": "near",
+   "q": "Where is each incoming request written to an access log?"
+  },
+  {
+   "id": "zustand-u1",
+   "repo": "zustand",
+   "kind": "near",
+   "q": "How are changes kept in sync between two open browser tabs?"
+  },
+  {
+   "id": "zustand-u2",
+   "repo": "zustand",
+   "kind": "near",
+   "q": "How do I undo the last state change?"
+  },
+  {
+   "id": "zustand-u3",
+   "repo": "zustand",
+   "kind": "near",
+   "q": "How is the saved data encrypted before being written to storage?"
+  },
+  {
+   "id": "commander-u1",
+   "repo": "commander",
+   "kind": "near",
+   "q": "How does the library ask the user a question and wait for typed input?"
+  },
+  {
+   "id": "commander-u2",
+   "repo": "commander",
+   "kind": "near",
+   "q": "How do I generate tab completion for my shell?"
+  },
+  {
+   "id": "commander-u3",
+   "repo": "commander",
+   "kind": "near",
+   "q": "How are default settings loaded from a config file on disk?"
+  },
+  {
+   "id": "umami-u1",
+   "repo": "umami",
+   "kind": "near",
+   "q": "How does a user get a password reset email if they are locked out?"
+  },
+  {
+   "id": "umami-u2",
+   "repo": "umami",
+   "kind": "near",
+   "q": "How do I sign in to the dashboard using my Google account?"
+  },
+  {
+   "id": "umami-u3",
+   "repo": "umami",
+   "kind": "near",
+   "q": "How are traffic spike alerts sent to a Slack channel?"
+  }
+ ],
+ "followups": [],
+ "cross": [
+  {
+   "repo": "rest-api",
+   "case": "zustand-1"
+  },
+  {
+   "repo": "rest-api",
+   "case": "commander-3"
+  },
+  {
+   "repo": "rest-api",
+   "case": "nest-3"
+  },
+  {
+   "repo": "rest-api",
+   "case": "nest-4"
+  },
+  {
+   "repo": "rest-api",
+   "case": "hackathon-1"
+  },
+  {
+   "repo": "saas",
+   "case": "umami-1"
+  },
+  {
+   "repo": "saas",
+   "case": "serve-3"
+  },
+  {
+   "repo": "saas",
+   "case": "nest-1"
+  },
+  {
+   "repo": "saas",
+   "case": "umami-2"
+  },
+  {
+   "repo": "saas",
+   "case": "nest-4"
+  },
+  {
+   "repo": "hackathon",
+   "case": "rest-api-4"
+  },
+  {
+   "repo": "hackathon",
+   "case": "commander-3"
+  },
+  {
+   "repo": "hackathon",
+   "case": "zustand-4"
+  },
+  {
+   "repo": "hackathon",
+   "case": "umami-1"
+  },
+  {
+   "repo": "hackathon",
+   "case": "serve-1"
+  },
+  {
+   "repo": "nest",
+   "case": "saas-2"
+  },
+  {
+   "repo": "nest",
+   "case": "umami-3"
+  },
+  {
+   "repo": "nest",
+   "case": "serve-3"
+  },
+  {
+   "repo": "nest",
+   "case": "hackathon-4"
+  },
+  {
+   "repo": "nest",
+   "case": "saas-3"
+  },
+  {
+   "repo": "serve",
+   "case": "saas-3"
+  },
+  {
+   "repo": "serve",
+   "case": "nest-2"
+  },
+  {
+   "repo": "serve",
+   "case": "hackathon-3"
+  },
+  {
+   "repo": "serve",
+   "case": "commander-1"
+  },
+  {
+   "repo": "serve",
+   "case": "zustand-2"
+  },
+  {
+   "repo": "zustand",
+   "case": "nest-2"
+  },
+  {
+   "repo": "zustand",
+   "case": "serve-1"
+  },
+  {
+   "repo": "zustand",
+   "case": "umami-3"
+  },
+  {
+   "repo": "zustand",
+   "case": "commander-4"
+  },
+  {
+   "repo": "zustand",
+   "case": "hackathon-1"
+  },
+  {
+   "repo": "commander",
+   "case": "rest-api-3"
+  },
+  {
+   "repo": "commander",
+   "case": "serve-3"
+  },
+  {
+   "repo": "commander",
+   "case": "saas-1"
+  },
+  {
+   "repo": "commander",
+   "case": "umami-3"
+  },
+  {
+   "repo": "commander",
+   "case": "serve-5"
+  },
+  {
+   "repo": "umami",
+   "case": "zustand-1"
+  },
+  {
+   "repo": "umami",
+   "case": "rest-api-1"
+  },
+  {
+   "repo": "umami",
+   "case": "saas-4"
+  },
+  {
+   "repo": "umami",
+   "case": "serve-1"
+  },
+  {
+   "repo": "umami",
+   "case": "commander-3"
+  }
+ ]
+}

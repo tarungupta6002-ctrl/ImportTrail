@@ -15,6 +15,8 @@ import sqlite3
 import threading
 import time
 
+from importtrail.rag.config import experimental_retrieval_enabled
+from importtrail.rag.experimental import MAX_CONTEXT_CHARS
 from importtrail.rag.config import KEY_VARIABLES, load_local_env
 from importtrail.rag.storage import _cache_root
 
@@ -93,7 +95,8 @@ def chat_limits(*, hosted: bool) -> ChatLimits:
             max_concurrent=_env_int("IMPORTTRAIL_CHAT_MAX_CONCURRENT", 4),
             timeout_seconds=_env_float("IMPORTTRAIL_CHAT_TIMEOUT_SECONDS", 25.0),
             max_question_chars=_env_int("IMPORTTRAIL_CHAT_MAX_QUESTION_CHARS", 1000),
-            max_context_chars=_env_int("IMPORTTRAIL_CHAT_MAX_CONTEXT_CHARS", 8000),
+            max_context_chars=_env_int("IMPORTTRAIL_CHAT_MAX_CONTEXT_CHARS",
+                                       MAX_CONTEXT_CHARS if experimental_retrieval_enabled() else 8000),
             max_history_turns=_env_int("IMPORTTRAIL_CHAT_MAX_HISTORY_TURNS", 6, minimum=0),
             max_output_chars=max_output_chars,
             max_output_tokens=_env_int("IMPORTTRAIL_CHAT_MAX_OUTPUT_TOKENS", 1024),
@@ -105,7 +108,7 @@ def chat_limits(*, hosted: bool) -> ChatLimits:
         max_concurrent=16,
         timeout_seconds=_env_float("IMPORTTRAIL_CHAT_TIMEOUT_SECONDS", 60.0),
         max_question_chars=4096,
-        max_context_chars=12_000,
+        max_context_chars=MAX_CONTEXT_CHARS if experimental_retrieval_enabled() else 12_000,
         max_history_turns=20,
         max_output_chars=16_000,
         max_output_tokens=_env_int("IMPORTTRAIL_CHAT_MAX_OUTPUT_TOKENS", 2048),
