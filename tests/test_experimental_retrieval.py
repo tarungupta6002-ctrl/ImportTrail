@@ -194,7 +194,7 @@ def test_browser_scores_alone_never_authorize_an_answer() -> None:
     assert grade_signals(False, 1.0, 0.9, 0.8) != "strong"    # mostly unknown vocabulary
     assert grade_signals(True, 0.0, 0.9, 0.0) == "none"       # keywords and meaning disagree
     assert grade_signals(True, 0.4, 0.5, 0.0) == "strong"
-    assert grade_signals(False, 0.4, 0.5, 0.2) == "strong"
+    assert grade_signals(False, 0.4, 0.5, 0.2) == "weak"
     assert grade_signals(True, 0.25, 0.5, 0.0) == "weak"
 
 

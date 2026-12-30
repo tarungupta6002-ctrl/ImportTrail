@@ -40,7 +40,6 @@ _MIN_WEAK_SUPPORT = 0.20
 _SIGNAL_STRONG = 0.27
 _SIGNAL_WEAK = 0.21
 _ABSENT_WEIGHT = 0.20
-_MAX_ABSENT = 0.50
 
 
 @dataclass(frozen=True, slots=True)
@@ -161,13 +160,12 @@ def grade_signals(lexical_ok: bool, keyword_cosine: float, support: float, absen
     """Experimental grade that combines independent signals instead of requiring each one.
 
     ``keyword_cosine`` is the best browser score among the server's own leading keyword hits, so
-    both searches must point at the same code. ``absent`` lowers the grade when the question uses
+    both searches must point at the same code. Strong still needs the server's keyword check. ``absent`` lowers the grade when the question uses
     words found nowhere in the repository. As in ``grade``, a browser score is capped and cannot
     authorize an answer without the server-side floor.
     """
-    floor = lexical_ok or (absent <= _MAX_ABSENT and support >= _MIN_WEAK_SUPPORT)
     evidence = min(_COSINE_CAP, keyword_cosine) - _ABSENT_WEIGHT * absent
-    if floor and evidence >= _SIGNAL_STRONG:
+    if lexical_ok and evidence >= _SIGNAL_STRONG:
         return "strong"
     if evidence >= _SIGNAL_WEAK and support >= _MIN_WEAK_SUPPORT:
         return "weak"
@@ -233,11 +231,16 @@ def fuse_semantic_candidates(
     table = concept_table(query, chunks.values())
     support = max(table.support(chunk_id) for chunk_id in _leading_symbols(order, chunks))
     if experimental_retrieval_enabled():
+        # Forged scores control the fused order and every similarity, so the combined signals may
+        # not authorize what the established rule could not authorize under any scores.
+        ceiling = grade(lexical_ok, _COSINE_CAP, support)
         leading = [hit.chunk.id for hit in lexical.hits[:_GRADED_SYMBOLS]]
         support = max([support, *(table.support(chunk_id) for chunk_id in leading if chunk_id in chunks)])
         similarity = dict(scores)
         keyword_cosine = max((similarity.get(chunk_id, 0.0) for chunk_id in leading), default=0.0)
         confidence = grade_signals(lexical_ok, keyword_cosine, support, table.absent())
+        if confidence == "strong" and ceiling != "strong":
+            confidence = "weak"
     else:
         confidence = grade(lexical_ok, scores[0][1], support)
     return FusionResult(
