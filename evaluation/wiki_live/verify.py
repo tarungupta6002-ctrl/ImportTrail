@@ -6,7 +6,7 @@ python evaluation/wiki_live/verify.py run REPOS_DIR OUT/STAGE --approve DIGEST
 
 The questions and pages are fixed before retrieval runs: a question the evidence gate refuses is
 recorded and costs no request; it is never replaced. ``run`` sends each frozen request once, with
-zero retries, at most 10 a minute (a follow-up is rebuilt with the real earlier answer and sent only
+zero retries, at most 10 a minute, stopping at the first error (`--resume` sends only what has no result yet) (a follow-up is rebuilt with the real earlier answer and sent only
 if it holds no repository text outside its preview), and then applies the product's own answer checks to the reply
 without another call. ``--mock`` stands in made-up page summaries, to show before stage 1 that wiki
 context reaches the model. Downloaded repositories are only read.
@@ -249,13 +249,13 @@ def _within(messages, item: dict) -> bool:
             and set(new.get("wiki_summaries", ())) <= set(old.get("wiki_summaries", ())))
 
 
-def run(repos: Path, folder: Path, approve: str, transport=None, sleep=time.sleep) -> list[dict]:
+def run(repos: Path, folder: Path, approve: str, transport=None, sleep=time.sleep, resume: bool = False) -> list[dict]:
     folder = folder.resolve()
     body = (folder / "payload.json").read_text(encoding="utf-8")
     if sha256(body.encode()).hexdigest()[:32] != approve:
         raise SystemExit("The payload does not match the approved digest. Nothing was sent.")
     results_path = folder / "results.json"
-    if results_path.exists():
+    if results_path.exists() and not resume:
         raise SystemExit("This payload was already run. Nothing was sent.")
     if folder.name not in CAPS:
         raise SystemExit("Only a real stage folder can be run. Nothing was sent.")
@@ -275,8 +275,14 @@ def run(repos: Path, folder: Path, approve: str, transport=None, sleep=time.slee
             usage.update(result.get("usageMetadata") or {})
             return result
 
-    results, spent, answers, sent_count = [], 0.0, {}, 0
+    # Resuming after a stop sends only requests with no row yet: a failed one is never sent again.
+    results = json.loads(results_path.read_text(encoding="utf-8")) if resume and results_path.exists() else []
+    done = {row["id"] for row in results}
+    spent, sent_count = sum(row.get("usd", 0) for row in results), sum("sent" in row for row in results)
+    answers = {row["id"]: (row["label"], row["shown"]) for row in results if row.get("status") == "answered"}
     for item in data["requests"]:
+        if item["id"] in done:
+            continue
         messages = tuple(LLMMessage(m["role"], m["content"]) for m in item["messages"])
         history = ()
         if item.get("follows"):
@@ -361,6 +367,7 @@ def main() -> None:
             make.add_argument("--mock", action="store_true")
         if command == "run":
             make.add_argument("--approve", required=True)
+            make.add_argument("--resume", action="store_true")
     args = parser.parse_args()
     print(f"prices per 1M tokens: ${INPUT_USD_PER_1M} in, ${OUTPUT_USD_PER_1M} out")
     if args.command == "pages":
@@ -368,7 +375,7 @@ def main() -> None:
     elif args.command == "questions":
         questions(args.repos.resolve(), args.out, args.mock)
     else:
-        run(args.repos.resolve(), args.out, args.approve)
+        run(args.repos.resolve(), args.out, args.approve, resume=args.resume)
 
 
 if __name__ == "__main__":
