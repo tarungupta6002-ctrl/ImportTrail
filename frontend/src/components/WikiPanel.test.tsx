@@ -160,3 +160,31 @@ it('shows a diagram as a readable list on a phone-width screen', async () => {
   expect(onFile).toHaveBeenCalledWith('src/b.ts');
   vi.unstubAllGlobals();
 });
+
+it('after a provider failure keeps the reviewed excerpts and resends only on a new consent', async () => {
+  let asked = 0;
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+    const reply = (data: object) => new Response(JSON.stringify(data), { status: 200 });
+    if (url === '/api/wiki/config') return reply({ enabled: true, model: null, reason: 'off' });
+    if (url === '/api/wiki') return reply({ commit: 'c', shared: false, pages: [page] });
+    if (url === '/api/lexical/chat/config') return reply({ enabled: true, limits: { max_history_turns: 6, max_question_chars: 500 },
+      providers: [{ id: 'gemini', state: 'configured', models: ['m'], remote: true, requires_allowlist: false }] });
+    if (url === '/api/lexical/chat/preview') return reply({ status: 'ready', question: 'How?',
+      evidence: [{ ...citation, reason: 'lexical_match' }], evidence_count: 1, input_tokens_estimate: 10,
+      snapshot_id: 's', evidence_digest: 'e', consent_digest: 'c' });
+    asked += 1;
+    return reply({ question: 'How?', status: 'provider_error', answer: '', message: 'Busy (HTTP 503).',
+      citations: [], stale_files: [] });
+  }));
+  const user = userEvent.setup();
+  render(<WikiPanel root="gh:x" onRunLexicalIndex={index} />);
+  await user.click(await screen.findByRole('button', { name: 'Build wiki' }));
+  await user.type(await screen.findByRole('textbox', { name: 'Ask a follow-up question' }), 'How?');
+  await user.click(screen.getByRole('button', { name: 'Review' }));
+  await user.click(await screen.findByRole('checkbox'));
+  await user.click(screen.getByRole('button', { name: 'Send question' }));
+  expect(await screen.findByText(/Busy \(HTTP 503\)/)).toBeInTheDocument();
+  expect(screen.getByRole('checkbox')).not.toBeChecked();
+  expect(screen.getByRole('button', { name: 'Send question' })).toBeDisabled();
+  expect(asked).toBe(1);
+});

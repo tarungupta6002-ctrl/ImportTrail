@@ -71,6 +71,8 @@ def create_wiki_router(hold_root: Callable[[str, Request], AbstractContextManage
             headers = {"Retry-After": str(error.retry_after)} if error.retry_after else None
             raise HTTPException(status_code=error.status_code, detail=str(error), headers=headers) from error
         except LLMProviderError as error:
+            if error.code in ("timeout", "provider_unavailable", "rate_limited"):
+                raise HTTPException(status_code=503, detail="The model service did not respond. Try again later.") from error
             raise HTTPException(status_code=502, detail="The model request failed. Try again later.") from error
         except HTTPException:
             raise

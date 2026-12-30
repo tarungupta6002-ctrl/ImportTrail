@@ -93,7 +93,7 @@ def chat_limits(*, hosted: bool) -> ChatLimits:
             ip_daily=_env_int("IMPORTTRAIL_CHAT_IP_DAILY_LIMIT", 20),
             global_daily=_env_int("IMPORTTRAIL_CHAT_GLOBAL_DAILY_LIMIT", 200),
             max_concurrent=_env_int("IMPORTTRAIL_CHAT_MAX_CONCURRENT", 4),
-            timeout_seconds=_env_float("IMPORTTRAIL_CHAT_TIMEOUT_SECONDS", 25.0),
+            timeout_seconds=_env_float("IMPORTTRAIL_CHAT_TIMEOUT_SECONDS", 45.0),
             max_question_chars=_env_int("IMPORTTRAIL_CHAT_MAX_QUESTION_CHARS", 1000),
             max_context_chars=_env_int("IMPORTTRAIL_CHAT_MAX_CONTEXT_CHARS",
                                        MAX_CONTEXT_CHARS if experimental_retrieval_enabled() else 8000),

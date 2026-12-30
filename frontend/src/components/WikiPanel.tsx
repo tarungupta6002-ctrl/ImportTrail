@@ -111,11 +111,14 @@ export function WikiPanel({ root, github, onRunLexicalIndex, onSelectFile }: Pro
     const jobs = [...(approved.outline ? ['outline'] : []), ...approved.pages.map((item) => item.page_id)];
     setPlan(null);
     const failed: string[] = [];
+    const unanswered: string[] = [];
+    let silent = 0; // consecutive pages the model service did not answer
     for (const [position, job] of jobs.entries()) {
       setBusy(`Writing page ${position + 1} of ${jobs.length}…`);
       for (let attempt = 0; ; attempt += 1) {
         try {
           await generateWikiPage(root, job, approved.consent_digest, approved.shared);
+          silent = 0;
           break;
         } catch (cause) {
           // Pacing answers carry a short delay; an exhausted daily budget does not.
@@ -124,13 +127,19 @@ export function WikiPanel({ root, github, onRunLexicalIndex, onSelectFile }: Pro
             continue;
           }
           if (cause instanceof WikiApiError && cause.status === 502) { failed.push(job); break; }
+          // One silent page does not end the run; two in a row means the service is down.
+          if (cause instanceof WikiApiError && cause.status === 503 && ++silent < 2) { unanswered.push(job); break; }
           setWiki(await readWiki(root));
           throw cause;
         }
       }
       setWiki(await readWiki(root));
     }
-    if (failed.length) throw new Error(`${failed.length} page(s) could not be written with valid citations.`);
+    const problems = [
+      ...(failed.length ? [`${failed.length} page(s) could not be written with valid citations.`] : []),
+      ...(unanswered.length ? [`${unanswered.length} page(s) got no reply from the model service. Explain with AI again to write only the missing pages.`] : []),
+    ];
+    if (problems.length) throw new Error(problems.join(' '));
   });
 
   const sections = [...new Set(wiki?.pages.map((item) => item.section))];

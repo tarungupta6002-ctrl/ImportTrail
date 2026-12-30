@@ -7,6 +7,7 @@ quality and factual answer correctness strictly separate.
 
 from __future__ import annotations
 
+from collections import deque
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, replace
 from hashlib import sha256
@@ -16,6 +17,8 @@ import os
 from pathlib import Path
 import re
 import sqlite3
+import threading
+import time
 from typing import Any, Literal
 
 from importtrail.ml.embeddings import EmbeddingProvider
@@ -23,12 +26,14 @@ from importtrail.rag import experimental
 from importtrail.rag.config import KEY_VARIABLES, experimental_retrieval_enabled
 from importtrail.rag.graph_retrieval import GraphStep, TraversalDirection, retrieve_graph
 from importtrail.rag.llm import LLMMessage, LLMProvider, LLMProviderError
+from importtrail.rag.priority import package_scripts
 from importtrail.rag.retrieval import extract_query_terms, retrieve
 from importtrail.rag.route_facts import complete_paths, repository_routes, route_facts
 from importtrail.rag.semantic_fusion import (SemanticAssessment, SemanticCandidates,
                                              fuse_semantic_candidates)
 from importtrail.rag.models import FileMetadata
 from importtrail.rag.storage import SQLiteIndex
+from importtrail.rag.wiki_verify import overreach, sentences, split_groups
 
 AnswerStatus = Literal["answered", "insufficient_evidence", "provider_error", "retrieval_error"]
 RetrievalKind = Literal["hybrid", "graph", "lexical", "lexical_graph", "browser_hybrid_graph",
@@ -593,6 +598,65 @@ def _parse_and_validate_answer(
     return "answered", rendered, ordered
 
 
+def _drop_overreach(raw: str, code: dict[str, str]) -> tuple[str, int]:
+    """Remove cited sentences that promise a guarantee or an absence their excerpts do not state.
+
+    Code blocks and anything that is not the expected JSON are left for the ordinary checks.
+    """
+    cleaned = raw.strip()
+    fenced = re.fullmatch(r"```(?:json)?\s*\n(.*?)\n```", cleaned, flags=re.IGNORECASE | re.DOTALL)
+    try:
+        payload = json.loads(fenced.group(1) if fenced else cleaned)
+        answer = payload["answer"]
+        ids = list(payload["citations"])
+        assert isinstance(answer, str) and all(isinstance(item, str) for item in ids)
+    except (ValueError, RecursionError, KeyError, TypeError, AssertionError):
+        return raw, 0
+    lines, removed, in_code = [], 0, False
+    for line in split_groups(answer).split("\n"):
+        if line.lstrip().startswith("```"):
+            in_code = not in_code
+        if in_code or not _CITATION.search(line):
+            lines.append(line)
+            continue
+        marker = re.match(r"\s*(?:[-*]|\d+\.|#+)?\s*", line).group()
+        kept = []
+        for sentence in sentences(line[len(marker):]):
+            cited = [found[1:-1] for found in _CITATION.findall(sentence)]
+            if cited and all(item in code for item in cited) and overreach(
+                    _CITATION.sub(" ", sentence), "\n".join(code[item] for item in cited).lower()):
+                removed += 1
+            else:
+                kept.append(sentence)
+        if kept:
+            lines.append(marker + " ".join(kept))
+    if not removed:
+        return raw, 0
+    answer = "\n".join(lines).strip()
+    left = {found[1:-1] for found in _CITATION.findall(answer)}
+    return json.dumps({"answer": answer, "citations": [item for item in ids if item in left]}), removed
+
+
+_RETRIES_PER_HOUR = 5
+# A 503 retry is off by default: the provider may have run, and billed, the first attempt.
+_RETRY_TIMES: deque[float] = deque()
+_RETRY_LOCK = threading.Lock()
+
+
+def _may_retry(error: LLMProviderError) -> bool:
+    """One more attempt for an HTTP 503, only when enabled and inside the hourly retry budget."""
+    if error.status_code != 503 or os.environ.get("IMPORTTRAIL_CHAT_503_RETRIES", "").strip() != "1":
+        return False
+    with _RETRY_LOCK:
+        now = time.monotonic()
+        while _RETRY_TIMES and now - _RETRY_TIMES[0] > 3600:
+            _RETRY_TIMES.popleft()
+        if len(_RETRY_TIMES) >= _RETRIES_PER_HOUR:
+            return False
+        _RETRY_TIMES.append(now)
+    return True
+
+
 def _validated_answer(
     raw: str, available: dict[str, AnswerCitation]
 ) -> tuple[str, tuple[AnswerCitation, ...]] | None:
@@ -871,6 +935,10 @@ _WIKI_NOTE = (" wiki_summaries are machine-written orientation, not evidence: ne
 _WIKI_PLACES = 3  # how many ranks a chunk moves up when the wiki points at its file
 
 
+# Room kept beside the summaries for the depth and route notes, which are added before them.
+_WIKI_RESERVE = 250
+
+
 def _wiki_guidance(index: SQLiteIndex, question: str) -> set[str]:
     """Files the wiki associates with a question; empty unless guidance is switched on as well.
 
@@ -1111,8 +1179,10 @@ def _build_evidence_bundle(
     overview: list[_Candidate] = []
     if widened and experimental.is_project_question(effective_query):
         # A question about the project as a whole is answered by its README, manifest and schema.
+        with index.snapshot():
+            code = index.list_chunks()
         overview = [(chunk, "lexical_match", (), (chunk.path,), (), ())
-                    for chunk in experimental.project_overview(Path(index.metadata.repository_root))]
+                    for chunk in experimental.project_overview(Path(index.metadata.repository_root), code)]
         if overview and assessment is not None and assessment.fallback_reason is None:
             assessment = replace(assessment, confidence="strong")
     if not candidates and not overview:
@@ -1152,7 +1222,8 @@ def _build_evidence_bundle(
     if os.environ.get("IMPORTTRAIL_WIKI", "").strip() == "1" and (assessment is None or assessment.confidence != "weak"):
         from importtrail.rag import wiki
         try:
-            pages = wiki.related(index, question, [item[0].path for item in candidates[:limit]])
+            # Any file likely to be sent can make a page relevant, not only the first few.
+            pages = wiki.related(index, question, [item[0].path for item in candidates[:2 * limit]])
             if widened and pages:
                 have = {item[0].id for item in candidates}
                 spans = [c for page in pages for c in page.get("citations", ())]
@@ -1173,6 +1244,8 @@ def _build_evidence_bundle(
     def _calc_total_tokens(items: list[dict[str, Any]]) -> int:
         user_payload = json.dumps({"question": safe_question, "evidence": items}, ensure_ascii=False)
         return base_tokens + _estimate_tokens(user_payload)
+
+    script_runs = package_scripts(Path(index.metadata.repository_root)) if widened else {}
 
     def _build_item(
         identifier: str,
@@ -1201,6 +1274,8 @@ def _build_evidence_bundle(
             "dependency_path": [_clean_for_llm(step_path) for step_path in path],
             "graph_evidence": [step.to_dict() for step in steps],
         }
+        if chunk.path in script_runs:
+            item_payload["run_by_package_scripts"] = script_runs[chunk.path]
         if sym_docs:
             item_payload["symbol_docs"] = [
                 {
@@ -1230,11 +1305,23 @@ def _build_evidence_bundle(
         wrapper_rest = [item for item in rest if getattr(item[0], "kind", None) not in ("function", "method", "class")]
         candidates = [primary, *core_rest, *wrapper_rest]
 
+    summaries = tuple(_clean_for_llm(str(page["summary"]))[:600] for page in pages)
+    summaries = tuple(re.sub(r"\s*\[E[0-9]+\]", "", text) for text in summaries)  # its IDs are not ours
+    summary_tokens = _estimate_tokens(_WIKI_NOTE + json.dumps(summaries, ensure_ascii=False)) if summaries else 0
     if widened:
-        packed = experimental.pack(
-            candidates, qterms, max_context_chars,
-            min(max_input_tokens or experimental.MAX_INPUT_TOKENS, experimental.MAX_INPUT_TOKENS),
-            _build_item, _calc_total_tokens, _pack_chunk_excerpts, _clean_for_llm, _budgeted_tokens)
+        ceiling_for_code = min(max_input_tokens or experimental.MAX_INPUT_TOKENS, experimental.MAX_INPUT_TOKENS)
+
+        def _pack(limit_tokens: int) -> list[tuple[dict[str, Any], Any]]:
+            return experimental.pack(candidates, qterms, max_context_chars, limit_tokens, _build_item,
+                                     _calc_total_tokens, _pack_chunk_excerpts, _clean_for_llm, _budgeted_tokens)
+
+        packed = _pack(ceiling_for_code)
+        if summaries:
+            # Make room for the summaries only at the expense of the lowest-ranked excerpts.
+            reserved = _pack(ceiling_for_code - _budgeted_tokens(summary_tokens + _WIKI_RESERVE))
+            essential = {chunk.id for _item, (chunk, *_rest) in packed[:limit]}
+            if essential <= {chunk.id for _item, (chunk, *_rest) in reserved}:
+                packed = reserved
     else:
         packed = _pack_candidates(
             candidates, focus, qterms, max_context_chars, max_input_tokens, _build_item,
@@ -1279,12 +1366,9 @@ def _build_evidence_bundle(
         else:
             facts = ()
     wiki_context: tuple[str, ...] = ()
-    if pages:
-        summaries = tuple(_clean_for_llm(str(page["summary"]))[:600] for page in pages)
-        summaries = tuple(re.sub(r"\s*\[E[0-9]+\]", "", text) for text in summaries)  # its IDs are not ours
-        extra = _estimate_tokens(_WIKI_NOTE + json.dumps(summaries, ensure_ascii=False))
-        if ceiling is None or _budgeted_tokens(input_tokens + extra) <= ceiling:
-            wiki_context, input_tokens = summaries, input_tokens + extra
+    if summaries:
+        if ceiling is None or _budgeted_tokens(input_tokens + summary_tokens) <= ceiling:
+            wiki_context, input_tokens = summaries, input_tokens + summary_tokens
             digest = sha256(json.dumps([digest, summaries]).encode("utf-8")).hexdigest()[:24]
     if assessment is not None and assessment.confidence == "weak":
         # Weak evidence is shown to the user but can never start a generation request.
@@ -1561,18 +1645,26 @@ def ask_codebase(
         before_generate()
     _emit_stage("calling_provider", evidence_count=len(bundle.evidence),
                 input_tokens_estimate=bundle.input_tokens_estimate)
-    try:
+    def _call() -> str:
         stream_fn = getattr(llm_provider, "stream_generate", None) if use_streaming else None
         if callable(stream_fn):
             stream_cap = max(4096, (max_output_chars or 8000) * 2)
-            raw = stream_fn(
-                messages,
-                on_progress=on_progress,
-                is_cancelled=is_cancelled,
-                max_chars=stream_cap,
-            )
-        else:
-            raw = llm_provider.generate(messages)
+            return stream_fn(messages, on_progress=on_progress, is_cancelled=is_cancelled, max_chars=stream_cap)
+        return llm_provider.generate(messages)
+
+    try:
+        try:
+            raw = _call()
+        except LLMProviderError as error:
+            if not _may_retry(error):
+                raise
+            time.sleep(min(error.retry_after or 1.0, 5.0))
+            if before_generate is not None:
+                try:
+                    before_generate()  # a second attempt counts against the quota like any request
+                except Exception:
+                    raise error from None
+            raw = _call()
     except LLMProviderError as error:
         return report("provider_error", "", evidence_count=len(bundle.evidence),
                       stale_files=bundle.stale_files, message=str(error),
@@ -1591,7 +1683,10 @@ def ask_codebase(
                       input_tokens_estimate=bundle.input_tokens_estimate)
 
     _emit_stage("validating_citations")
+    raw, overreached = _drop_overreach(raw, {item["id"]: f"{item['path']}\n{item['code']}" for item in bundle.evidence})
     verdict, rendered, used = _parse_and_validate_answer(raw, bundle.citations)
+    if overreached and verdict == "model_abstained":  # nothing supported is left
+        verdict = "invalid_citations"
     if verdict == "model_abstained":
         return report("insufficient_evidence", rendered, evidence_count=len(bundle.evidence),
                       stale_files=bundle.stale_files,
@@ -1611,6 +1706,9 @@ def ask_codebase(
                       evidence_digest=bundle.evidence_digest, error_code="invalid_response",
                       input_tokens_estimate=bundle.input_tokens_estimate)
     rendered = complete_paths(rendered, bundle.routes)
+    if overreached:
+        rendered += (f"\n\n_{overreached} statement(s) removed: the cited code does not state the guarantee "
+                     "or absence they claimed._")
     return report("answered", rendered, citations=used, evidence_count=len(bundle.evidence),
                   stale_files=bundle.stale_files, evidence_digest=bundle.evidence_digest,
                   input_tokens_estimate=bundle.input_tokens_estimate)

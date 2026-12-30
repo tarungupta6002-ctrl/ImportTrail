@@ -19,6 +19,7 @@ import re
 from typing import Any
 
 from importtrail.ml.models import Chunk
+from importtrail.rag.priority import Priority, core_chunks
 from importtrail.rag.project_docs import document_chunks, load_documents
 from importtrail.rag.retrieval import (
     _QUERY_TERMS,
@@ -59,14 +60,18 @@ _IDENTIFIER = re.compile(r"`([A-Za-z_$][\w$]*)`|\b([a-z]+[A-Z]\w*|[A-Za-z]+_\w+)
 _NAME = re.compile(r"[A-Za-z_$][\w$]{3,}")
 _BROAD = re.compile(
     r"\b(?:what (?:does|is|can)|overview|architecture|explain|describe|summar\w+|purpose"
-    r"|organi[sz]ed|structured?|tech(?:nology)? stack|where (?:do|should) i (?:start|begin))\b", re.I)
+    r"|organi[sz]ed|structured?|tech(?:nology)? stack|where (?:do|should) i (?:start|begin)"
+    r"|where does (?:the |this )?(?:app|application|project|program) (?:start|begin))\b", re.I)
 # Words a question about the project as a whole may use; any other word makes it specific.
 _PROJECT_WORDS = frozenset(
     "project app application repo repository codebase library package tool system overview architecture "
     "structure structured organized organised purpose summary summarize summarise main high level explain "
     "describe start begin reading understand built build tech stack technology technologies framework "
     "code folder folders directory layout whole entire overall about works work give short brief new "
-    "contributor beginner developer thing things does used use made kind".split())
+    "contributor beginner developer thing things does used use made kind "
+    # What a newcomer asks a whole project about: what is in it and what one meets first.
+    "page pages screen visitor visitors see sees first function functions feature features core key "
+    "important offer offers provide provides export exports public".split())
 
 
 def is_project_question(query: str) -> bool:
@@ -191,7 +196,10 @@ def search(index: SQLiteIndex, query: str, semantic: SemanticCandidates | None, 
         expanded = [hit.chunk.id for hit in hits if hit.chunk.id in chunks]
     chosen = [chunk.id for chunk in established if chunk.id in chunks]
     order = _rrf(chosen, keyword, list(cosine), expanded)
-    relevance = {chunk_id: 1 / (1 + rank / _RANK_SCALE) for rank, chunk_id in enumerate(order)}
+    priority = Priority((chunk.path for chunk in all_chunks), words)
+    weight = {chunk_id: priority.weight(chunk.path) for chunk_id, chunk in chunks.items()}
+    relevance = {chunk_id: weight[chunk_id] / (1 + rank / _RANK_SCALE) for rank, chunk_id in enumerate(order)}
+    order = sorted(relevance, key=lambda c: -relevance[c])
 
     if "hops" in COMPONENTS and order:
         links = _Links(index, chunks)
@@ -206,7 +214,7 @@ def search(index: SQLiteIndex, query: str, semantic: SemanticCandidates | None, 
                 for support, linked in scored[:_FANOUT]:
                     if support < _LINKED_FLOOR and parent != order[0]:
                         continue
-                    value = relevance[parent] * (_DECAY + (1 - _DECAY) * support)
+                    value = relevance[parent] * (_DECAY + (1 - _DECAY) * support) * weight[linked]
                     relevance[linked] = max(relevance.get(linked, 0.0), value)
 
     ranked = sorted(relevance, key=lambda c: (-relevance[c], c))[:2 * MAX_CANDIDATES]
@@ -224,9 +232,33 @@ def search(index: SQLiteIndex, query: str, semantic: SemanticCandidates | None, 
             result.append(chunks[best])
     else:
         result = [chunks[c] for c in ranked[:MAX_CANDIDATES]]
+    if "hops" in COMPONENTS and order:
+        result = _with_handlers(links, chunks, weight, result)
     if "macro" in COMPONENTS:
         result = _with_macro(query, table, documents, result)
         result = _with_prefix(chunks.values(), result)
+    return result
+
+
+def _with_handlers(links: _Links, chunks: dict[str, Chunk], weight: dict[str, float],
+                   code: list[Chunk]) -> list[Chunk]:
+    """Follow the execution path back: a chosen function brings the request handler that calls it."""
+    routed = {chunk.path for chunk in chunks.values() if declares_routes(chunk.text)}
+    result = list(code)
+    for picked in code[:8]:
+        if not picked.name or picked.kind == "module" or picked.path in routed:
+            continue
+        callers = [chunks[c] for c in links.of(picked.id)
+                   if chunks[c].path in routed and chunks[c].kind in ("function", "method")
+                   and f".{picked.name}(" in chunks[c].text]
+        if not callers:
+            continue
+        handler = max(callers, key=lambda chunk: (weight[chunk.id], chunk.id))
+        if handler in result[:result.index(picked) + 2]:
+            continue
+        if handler in result:
+            result.remove(handler)
+        result.insert(result.index(picked) + 1, handler)
     return result
 
 
@@ -239,13 +271,16 @@ def _with_prefix(chunks: Iterable[Chunk], code: list[Chunk]) -> list[Chunk]:
     return code[:4] + extra + [chunk for chunk in code[4:] if chunk not in extra]
 
 
-def project_overview(root: Path) -> list[Chunk]:
-    """README introduction, package.json and schema declarations for a project-level question."""
+def project_overview(root: Path, code: Iterable[Chunk] = ()) -> list[Chunk]:
+    """README introduction, package.json and schema declarations for a project-level question.
+
+    With the repository's ``code``, its entry points and public exports follow.
+    """
     sections = document_chunks(load_documents(root))
     readme = [c for c in sections if c.path.lower().startswith("readme")][:3]
     manifest = [c for c in sections if c.path == "package.json"]
     schema = [c for c in sections if c.path.lower().endswith((".prisma", ".graphql", ".gql", ".sql"))][:6]
-    return readme + manifest + schema
+    return readme + manifest + schema + core_chunks(root, code)
 
 
 def _with_macro(query: str, table: ConceptTable, documents: list[tuple[str, str]],

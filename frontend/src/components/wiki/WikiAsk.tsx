@@ -86,11 +86,21 @@ export function WikiAsk({ root, page, fallbackModel, onOpen }: {
   const send = (shown: EvidencePreviewResponse) => run(async () => {
     setAgreed(false);
     setPreview(null);
-    const answer = await lexicalAsk(root, shown.question, provider as ChatProvider, model.trim(), history, true, 6, {
-      expectedSnapshotId: shown.snapshot_id ?? undefined,
-      expectedEvidenceDigest: shown.evidence_digest ?? undefined,
-      expectedConsentDigest: shown.consent_digest ?? undefined,
-    });
+    let answer;
+    try {
+      answer = await lexicalAsk(root, shown.question, provider as ChatProvider, model.trim(), history, true, 6, {
+        expectedSnapshotId: shown.snapshot_id ?? undefined,
+        expectedEvidenceDigest: shown.evidence_digest ?? undefined,
+        expectedConsentDigest: shown.consent_digest ?? undefined,
+      });
+    } catch (cause) {
+      setPreview(shown); // nothing is resent until the reader agrees again
+      throw cause;
+    }
+    if (answer.status === 'provider_error') {
+      setPreview(shown);
+      throw new Error(`${answer.message || 'The model service did not respond.'} You can agree again to retry; a request that timed out may be billed twice.`);
+    }
     const evidence = shown.evidence.map((item) => ({
       id: item.id, path: item.path, start_line: item.start_line, end_line: item.end_line,
       excerpt_ranges: item.excerpt_ranges ?? [[item.start_line, item.end_line] as [number, number]], code: item.code,
