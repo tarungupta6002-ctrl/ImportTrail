@@ -956,3 +956,12 @@ ol.chat-md-list { list-style: decimal; }
   .wiki-words div { grid-template-columns: minmax(0, 1fr); gap: 0; }
   .wiki-ask-bar .input, .wiki-ask-bar button { flex: 1 1 100%; }
 }
+
+/* Phone-width diagrams are a list, so no box is cut off. */
+.wiki-stack { list-style: none; margin: 0; padding: .6rem; display: grid; gap: .5rem; }
+.wiki-stack li { display: grid; gap: .25rem; min-width: 0; padding: .55rem .7rem; border: 1px solid var(--line); border-radius: 4px; background: var(--surface); font-size: .85rem; overflow-wrap: anywhere; }
+.wiki-stack li.entry-node { border-color: var(--accent); background: var(--accent-soft); }
+.wiki-stack li.external-node { border-style: dashed; }
+.wiki-stack small, .wiki-stack p { margin: 0; color: var(--muted); font-size: .75rem; }
+.wiki-stack-title { justify-self: start; padding: 0; border: 0; background: none; color: var(--text); font: inherit; font-weight: 600; text-align: left; overflow-wrap: anywhere; cursor: pointer; }
+.wiki-stack .wiki-node-file { text-align: left; min-height: 2rem; white-space: normal; overflow-wrap: anywhere; font-size: .8rem; }

@@ -4,6 +4,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { buildCitationLookup, parseInlineSegments } from './chat/chatFormatting';
 import { joinCitations } from './chat/Markdown';
 import { layoutFlow } from './wiki/diagram';
+import { DiagramView } from './wiki/DiagramView';
 import { fileExcerpt } from './wiki/source';
 import { WikiPanel } from './WikiPanel';
 
@@ -143,4 +144,19 @@ it('lays out a dense diagram in folder groups and keeps every connection readabl
   expect(grouped.edges.map((edge) => edge.id)).toEqual(['group:article>group:user']);
   expect(grouped.links).toHaveLength(11);
   expect(layoutFlow(dense)!.nodes).toHaveLength(12);
+});
+
+it('shows a diagram as a readable list on a phone-width screen', async () => {
+  vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener: () => {}, removeEventListener: () => {} }));
+  const onFile = vi.fn();
+  const small = { ...page, id: 'f', content: null, diagram: {
+    nodes: [{ id: 'a', label: 'a.ts', path: 'src/a.ts' }, { id: 'b', label: 'b.ts', path: 'src/b.ts' }],
+    edges: [['a', 'b'] as [string, string]],
+  } };
+  render(<DiagramView page={small} onPage={() => {}} onFile={onFile} />);
+  expect(screen.getByRole('list', { name: 'Diagram as a list' })).toBeTruthy();
+  expect(screen.getByText('Uses: b.ts')).toBeTruthy();
+  await userEvent.click(screen.getByRole('button', { name: 'b.ts' }));
+  expect(onFile).toHaveBeenCalledWith('src/b.ts');
+  vi.unstubAllGlobals();
 });

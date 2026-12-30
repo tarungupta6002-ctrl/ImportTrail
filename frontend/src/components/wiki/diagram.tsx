@@ -18,7 +18,18 @@ export function roleOf(path: string): string {
   return ROLES.find(([pattern]) => pattern.test(name))?.[1] ?? '';
 }
 
+/** One box of the diagram as a list entry, for screens too narrow to draw it. */
+export interface Step {
+  id: string;
+  className: string;
+  title: string;
+  note: string;
+  files: { id: string; label: string; path: string | null }[];
+  uses: string[];
+}
+
 export interface Flow {
+  stack: Step[];
   nodes: Node[];
   edges: Edge[];
   height: number;
@@ -107,7 +118,18 @@ export function layoutFlow(page: WikiPage, options: { group?: boolean; onFile?: 
     </button>)}
   </span>;
 
+  const title = new Map(items.map((item) => [item.id, item.title]));
+  const place = (id: string) => down.graph.node(id);
+  const stack = [...items]
+    .sort((a, b) => place(a.id).y - place(b.id).y || place(a.id).x - place(b.id).x)
+    .map((item) => ({
+      id: item.id, className: item.className, title: item.title, note: item.note,
+      files: (item.files ?? []).map((file) => ({ id: file.id, label: file.label, path: file.path ?? null })),
+      uses: drawn.filter(([source]) => source === item.id).map(([, target]) => title.get(target) ?? target),
+    }));
+
   return {
+    stack,
     nodes: items.map((item) => ({
       id: item.id, className: item.className,
       sourcePosition: horizontal ? Position.Right : Position.Bottom,
