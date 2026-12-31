@@ -1001,6 +1001,12 @@ ol.chat-md-list { list-style: decimal; }
 .graph-container.graph-fullscreen .graph-toolbar { padding: .6rem .9rem; background: var(--surface); border-bottom: 1px solid var(--line); box-shadow: 0 2px 10px #00000014; }
 .graph-container.graph-fullscreen .graph-stage { background: var(--surface); }
 .react-flow__node { font-size: 13px; border-radius: 4px !important; }
+.graph-node-label { display: flex; align-items: center; gap: .42rem; min-width: 0; }
+.graph-node-label .node-text { min-width: 0; flex: 1; font-size: .82rem; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (max-width: 760px) {
+  .react-flow__node { font-size: 14px; }
+  .graph-node-label .node-text { font-size: .88rem; }
+}
 
 .wiki-panel { padding: 1.5rem; border-color: var(--line); }
 .wiki-header { padding-bottom: .9rem; border-bottom: 1px solid var(--line-subtle); }

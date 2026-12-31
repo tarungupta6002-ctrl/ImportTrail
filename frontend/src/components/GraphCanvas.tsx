@@ -201,7 +201,7 @@ function GraphCanvasInner({ report, onSelect, onClearSelection, selectedId, impa
       if (node.position.x < minX) minX = node.position.x;
       if (node.position.y < minY) minY = node.position.y;
     }
-    const zoom = compactViewport ? 0.78 : 0.88;
+    const zoom = compactViewport ? 0.84 : 0.88;
     return { x: (compactViewport ? 20 : 44) - minX * zoom, y: (compactViewport ? 22 : 38) - minY * zoom, zoom };
   }, [baseLayout, compactViewport]);
 
@@ -260,21 +260,26 @@ function GraphCanvasInner({ report, onSelect, onClearSelection, selectedId, impa
     if (!baseLayout.nodes.length) return;
     const frame = window.requestAnimationFrame(() => {
       if (selectedId && baseLayout.nodes.some((item) => item.raw.id === selectedId)) {
-        focusNode(selectedId, compactViewport ? 0.8 : 0.82);
+        focusNode(selectedId, compactViewport ? 0.88 : 0.86);
         return;
       }
       if (activeConnectedTo || onlyCycles || trimmedQuery) {
-        void fitView({ padding: 0.2, maxZoom: 0.96, minZoom: compactViewport ? 0.45 : 0.4, duration: 0 });
+        void fitView({ padding: 0.2, maxZoom: 0.96, minZoom: compactViewport ? 0.62 : 0.4, duration: 0 });
+        return;
+      }
+      // On narrow mobile screens, focus the central hub node at a readable zoom instead of shrinking everything tiny.
+      if (compactViewport && initialFocusId && baseLayout.nodes.length > 4) {
+        focusNode(initialFocusId, 0.84);
         return;
       }
       if (baseLayout.nodes.length <= 16) {
-        void fitView({ padding: 0.2, maxZoom: 0.96, minZoom: compactViewport ? 0.42 : 0.48, duration: 0 });
+        void fitView({ padding: 0.2, maxZoom: 0.96, minZoom: compactViewport ? 0.6 : 0.48, duration: 0 });
         return;
       }
       if (initialFocusId) {
-        focusNode(initialFocusId, compactViewport ? 0.72 : 0.82);
+        focusNode(initialFocusId, compactViewport ? 0.84 : 0.84);
       } else {
-        void fitView({ padding: 0.16, maxZoom: 0.96, minZoom: compactViewport ? 0.48 : 0.55, duration: 0 });
+        void fitView({ padding: 0.16, maxZoom: 0.96, minZoom: compactViewport ? 0.62 : 0.55, duration: 0 });
       }
     });
     return () => window.cancelAnimationFrame(frame);

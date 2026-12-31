@@ -43,6 +43,59 @@ export interface FlowLayout {
   neighbors: Map<string, Set<string>>;
 }
 
+/** Compute the shortest unique trailing relative path for each visible file node. */
+export function disambiguateLabels(nodes: GraphNode[]): Map<string, string> {
+  const labels = new Map<string, string>();
+  const fileParts = new Map<string, string[]>();
+  const depth = new Map<string, number>();
+
+  for (const node of nodes) {
+    if (node.kind === 'external') {
+      labels.set(node.id, node.label.split(/[\\/]/).pop() ?? node.label);
+      continue;
+    }
+    const parts = node.label.split(/[\\/]/).filter(Boolean);
+    fileParts.set(node.id, parts.length > 0 ? parts : [node.label]);
+    depth.set(node.id, 1);
+  }
+
+  for (let guard = 0; guard < 16; guard += 1) {
+    const groups = new Map<string, string[]>();
+    for (const [id, parts] of fileParts) {
+      const k = depth.get(id) ?? 1;
+      const candidate = parts.slice(-k).join('/');
+      let bucket = groups.get(candidate);
+      if (!bucket) { bucket = []; groups.set(candidate, bucket); }
+      bucket.push(id);
+    }
+    let expanded = false;
+    for (const [candidate, ids] of groups) {
+      if (ids.length <= 1) {
+        labels.set(ids[0], candidate);
+        continue;
+      }
+      for (const id of ids) {
+        const parts = fileParts.get(id)!;
+        const current = depth.get(id) ?? 1;
+        if (current < parts.length) {
+          depth.set(id, current + 1);
+          expanded = true;
+        } else {
+          labels.set(id, candidate);
+        }
+      }
+    }
+    if (!expanded) break;
+  }
+
+  for (const [id, parts] of fileParts) {
+    if (!labels.has(id)) {
+      labels.set(id, parts.slice(-(depth.get(id) ?? 1)).join('/'));
+    }
+  }
+  return labels;
+}
+
 /** Run Dagre once for the current graph structure and active filters. */
 export function computeFlowLayout(report: AnalysisResponse, options: FlowFilterOptions = {}): FlowLayout {
   const layout = new dagre.graphlib.Graph();
@@ -80,18 +133,19 @@ export function computeFlowLayout(report: AnalysisResponse, options: FlowFilterO
     if (!to) { to = new Set(); neighbors.set(edge.target, to); }
     to.add(edge.source);
   }
-  for (const node of nodes) layout.setNode(node.id, { width: 214, height: 60 });
+  for (const node of nodes) layout.setNode(node.id, { width: 242, height: 60 });
   for (const edge of edges) layout.setEdge(edge.source, edge.target);
   if (nodes.length > 0) dagre.layout(layout);
+  const labelMap = disambiguateLabels(nodes);
 
   return {
     nodes: nodes.map((raw) => {
       const position = layout.node(raw.id);
       return {
         raw,
-        label: raw.label.split(/[\\/]/).pop() ?? raw.label,
+        label: labelMap.get(raw.id) ?? (raw.label.split(/[\\/]/).pop() ?? raw.label),
         inCycle: cycleNodes.has(raw.id),
-        position: { x: position.x - 107, y: position.y - 30 },
+        position: { x: position.x - 121, y: position.y - 30 },
       };
     }),
     edges,

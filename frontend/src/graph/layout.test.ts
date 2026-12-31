@@ -42,6 +42,26 @@ describe('API graph mapping', () => {
     expect(flow.nodes[0].data.fullPath).toBe('src/nested/component.tsx');
   });
 
+  it('disambiguates duplicate filenames using the shortest unique relative path', () => {
+    const flow = toFlow({ ...report, nodes: [
+      { id: 'index.js', label: 'index.js', kind: 'file' },
+      { id: 'async/index.js', label: 'async/index.js', kind: 'file' },
+      { id: 'non-secure/index.js', label: 'non-secure/index.js', kind: 'file' },
+      { id: 'src/app/index.js', label: 'src/app/index.js', kind: 'file' },
+      { id: 'src/lib/index.js', label: 'src/lib/index.js', kind: 'file' },
+      { id: 'src/lib/url-alphabet.js', label: 'src/lib/url-alphabet.js', kind: 'file' },
+      { id: 'package:node:crypto', label: 'node:crypto', kind: 'external' },
+    ], edges: [], cycles: [] });
+    const byId = new Map(flow.nodes.map((node) => [node.id, node.data.label]));
+    expect(byId.get('index.js')).toBe('index.js');
+    expect(byId.get('async/index.js')).toBe('async/index.js');
+    expect(byId.get('non-secure/index.js')).toBe('non-secure/index.js');
+    expect(byId.get('src/app/index.js')).toBe('app/index.js');
+    expect(byId.get('src/lib/index.js')).toBe('lib/index.js');
+    expect(byId.get('src/lib/url-alphabet.js')).toBe('url-alphabet.js');
+    expect(byId.get('package:node:crypto')).toBe('node:crypto');
+  });
+
   it('dims nodes outside a selected file\'s immediate connections', () => {
     const selected = toFlow(report, { selectedId: 'a.ts' });
     expect(selected.nodes.find((node) => node.id === 'a.ts')?.className).toContain('selected');
