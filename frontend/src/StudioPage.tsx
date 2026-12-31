@@ -10,6 +10,14 @@ import { GraphCanvas } from './components/GraphCanvas';
 import { ChevronLeftIcon, ChevronRightIcon, GraphIcon } from './components/Icons';
 import { ImpactPanel } from './components/ImpactPanel';
 import { PanelSkeleton } from './components/Skeletons';
+import { SourceTree } from './components/SourceTree';
+
+const DEMO_REPOSITORY = 'https://github.com/ai/nanoid';
+const EXAMPLE_REPOSITORIES = [
+  { label: 'sindresorhus/js-types', url: 'https://github.com/sindresorhus/js-types' },
+  { label: 'pmndrs/zustand', url: 'https://github.com/pmndrs/zustand' },
+  { label: 'fastify/demo', url: 'https://github.com/fastify/demo' },
+];
 
 const CodebaseChat = lazy(() => import('./components/CodebaseChat').then((module) => ({ default: module.CodebaseChat })));
 const WikiPanel = lazy(() => import('./components/WikiPanel').then((module) => ({ default: module.WikiPanel })));
@@ -18,7 +26,7 @@ const MLDashboard = lazy(() => import('./components/ml/MLDashboard').then((modul
 export function StudioPage({ initialPath = '', initialReport = null, initialGitHub = null,
   initialSelectedId = null, initialImpact = null, onReportChange,
   onWorkspaceChange, onResetWorkspace, serverMode = 'local', onRetryHealth,
-  diagnosticsOpenSignal = 0 }: {
+  diagnosticsOpenSignal = 0, chatOpenSignal = 0 }: {
   initialPath?: string; initialReport?: AnalysisResponse | null;
   initialGitHub?: GitHubSnapshot | null;
   initialSelectedId?: string | null;
@@ -32,6 +40,7 @@ export function StudioPage({ initialPath = '', initialReport = null, initialGitH
   serverMode?: 'loading' | 'local' | 'hosted' | 'unavailable';
   onRetryHealth?: () => void;
   diagnosticsOpenSignal?: number;
+  chatOpenSignal?: number;
 }) {
   const hosted = serverMode === 'hosted';
   const [path, setPath] = useState(initialPath);
@@ -233,10 +242,9 @@ export function StudioPage({ initialPath = '', initialReport = null, initialGitH
     }
   }
 
-  async function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (!(mode === 'github' ? githubUrl.trim() : path.trim())) {
-      setError(mode === 'github' ? 'Enter a public GitHub repository URL.' : 'Enter an absolute repository path.');
+  async function runAnalysis(targetMode: 'local' | 'github', targetUrl: string, targetRef: string) {
+    if (!targetUrl.trim()) {
+      setError(targetMode === 'github' ? 'Enter a public GitHub repository URL.' : 'Enter an absolute repository path.');
       return;
     }
     const requestId = ++analysisRequestId.current;
@@ -246,16 +254,16 @@ export function StudioPage({ initialPath = '', initialReport = null, initialGitH
     setGithub(null);
     setInspectorOpen(false);
     onReportChange?.(false);
-    onWorkspaceChange?.({ path, report: null, github: null, selectedId: null, impact: null });
+    onWorkspaceChange?.({ path: targetMode === 'local' ? targetUrl : path, report: null, github: null, selectedId: null, impact: null });
     setSelectedId(null);
     impactRequestId.current += 1;
     setImpact(null);
     setImpactError(null);
     setImpactLoading(false);
     try {
-      const snapshot = mode === 'github' ? await importGitHub(githubUrl.trim(), githubRef.trim()) : null;
+      const snapshot = targetMode === 'github' ? await importGitHub(targetUrl.trim(), targetRef.trim()) : null;
       if (requestId !== analysisRequestId.current) return;
-      const target = snapshot?.repository_id ?? path.trim();
+      const target = snapshot?.repository_id ?? targetUrl.trim();
       const nextReport = await analyzeRepository(target);
       if (requestId !== analysisRequestId.current) return;
       setGithub(snapshot);
@@ -269,6 +277,19 @@ export function StudioPage({ initialPath = '', initialReport = null, initialGitH
     } finally {
       if (requestId === analysisRequestId.current) setLoading(false);
     }
+  }
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    await runAnalysis(mode, mode === 'github' ? githubUrl : path, githubRef);
+  }
+
+  function tryExampleRepo(url: string) {
+    if (loading) return;
+    setMode('github');
+    setGithubUrl(url);
+    setGithubRef('');
+    void runAnalysis('github', url, '');
   }
 
   async function refresh() {
@@ -389,11 +410,26 @@ export function StudioPage({ initialPath = '', initialReport = null, initialGitH
         {loading && <PanelSkeleton label="Scanning and analyzing repository…" lines={4} />}
         {error && <div role="alert" className="studio-error-banner"><span>{error}</span></div>}
         {!loading && !error && !report && <div className="panel studio-empty-card">
-          <GraphIcon className="studio-empty-icon" width={28} height={28} />
+          <GraphIcon className="studio-empty-icon" width={30} height={30} />
           <strong>Ready to map your dependencies</strong>
           <p>{hosted || mode === 'github'
-            ? 'Enter a public GitHub repository URL above to generate its dependency graph, impact map, and search index.'
-            : 'Enter an absolute local path above to generate its dependency graph, impact map, and search index.'}</p>
+            ? 'Enter a public GitHub repository URL above to generate its dependency graph, impact map, Repository Wiki, and search index.'
+            : 'Enter an absolute local path above — or try a public GitHub repository below — to explore dependencies, impact, Wiki, and search.'}</p>
+          <div className="studio-demo-actions">
+            <button type="button" className="button button-primary" disabled={loading}
+              onClick={() => tryExampleRepo(DEMO_REPOSITORY)}>
+              Try Demo (ai/nanoid)
+            </button>
+          </div>
+          <div className="studio-example-list" aria-label="Example repositories">
+            <span className="studio-example-label">Or try an example:</span>
+            {EXAMPLE_REPOSITORIES.map((repo) => (
+              <button key={repo.url} type="button" className="studio-example-chip" disabled={loading}
+                onClick={() => tryExampleRepo(repo.url)}>
+                {repo.label}
+              </button>
+            ))}
+          </div>
         </div>}
         {report && <>
           <div className="studio-metrics" aria-label="Analysis summary">
@@ -413,9 +449,7 @@ export function StudioPage({ initialPath = '', initialReport = null, initialGitH
                   {explorerOpen ? <ChevronLeftIcon width={14} height={14} /> : <ChevronRightIcon width={14} height={14} />}
                   {explorerOpen && <span>Source files</span>}
                 </button>
-                {explorerOpen && <div className="source-list">{report.files.map((file) =>
-                  <button key={file.path} type="button" title={file.path} className={selectedId === file.path ? 'active' : ''}
-                    onClick={() => selectNode(file.path)}>{file.path.split(/[\\/]/).pop()}</button>)}</div>}
+                {explorerOpen && <SourceTree files={report.files.map((file) => file.path)} selectedId={selectedId} onSelect={selectNode} />}
               </aside>
               <div className="graph-panel"><GraphCanvas report={report} selectedId={selectedId} impact={impact} onSelect={selectNode} onClearSelection={clearSelection} /></div>
               <aside className="inspector-shell" aria-label="Node inspector">
@@ -453,7 +487,8 @@ export function StudioPage({ initialPath = '', initialReport = null, initialGitH
             sharedLexicalVersion={activeLexicalVersion}
             onRunLexicalIndex={runSharedLexicalIndex}
             onLexicalStatusChange={updateSharedLexicalStatus}
-            browserSemantic={activeBrowserSemantic} /></Suspense></div>
+            browserSemantic={activeBrowserSemantic}
+            chatOpenSignal={chatOpenSignal} /></Suspense></div>
           <div id="studio-diagnostics"><DiagnosticsPanel report={report} openSignal={combinedDiagSignal} /></div>
         </>}
         </>}

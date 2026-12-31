@@ -965,4 +965,65 @@ ol.chat-md-list { list-style: decimal; }
 .wiki-stack li.external-node { border-style: dashed; }
 .wiki-stack small, .wiki-stack p { margin: 0; color: var(--muted); font-size: .75rem; }
 .wiki-stack-title { justify-self: start; padding: 0; border: 0; background: none; color: var(--text); font: inherit; font-weight: 600; text-align: left; overflow-wrap: anywhere; cursor: pointer; }
+
+/* Studio UX polish: sidebar Beta pill, collapsible source tree, Demo empty state, graph fullscreen, Wiki rhythm */
+.studio-shell { grid-template-columns: 222px minmax(0,1fr); }
+.studio-sidebar a, .studio-sidebar .sidebar-disabled { white-space: nowrap; font-size: .82rem; padding: .58rem .6rem; gap: .5rem; }
+.sidebar-beta-pill { margin-left: auto; padding: .06rem .34rem; border: 1px solid var(--warning); border-radius: 3px; color: var(--warning); font: 700 .56rem 'JetBrains Mono', monospace; letter-spacing: .04em; text-transform: uppercase; line-height: 1.3; flex: none; }
+.studio-sidebar a.active .sidebar-beta-pill { border-color: var(--accent); color: var(--accent); }
+
+.graph-workspace.explorer-open { grid-template-columns: 224px minmax(0, 1fr) 36px; }
+.graph-workspace.explorer-open.inspector-open { grid-template-columns: 224px minmax(0, 1fr) 285px; }
+.source-list.source-tree { display: block; overflow-y: auto; overflow-x: hidden; padding: .35rem .25rem .6rem; }
+.source-tree-group { display: block; }
+.source-list.source-tree .source-tree-dir, .source-list.source-tree .source-tree-file { display: flex; flex-direction: row; align-items: center; gap: .36rem; width: 100%; min-width: 0; padding: .32rem .4rem; border: 0; border-radius: 3px; background: none; color: var(--text); font: 500 .73rem 'JetBrains Mono', monospace; text-align: left; white-space: nowrap; cursor: pointer; }
+.source-list.source-tree .source-tree-dir { font-family: 'Inter', 'Segoe UI', system-ui, sans-serif; font-weight: 600; color: var(--text); }
+.source-list.source-tree .source-tree-file { color: var(--muted); }
+.source-list.source-tree .source-tree-dir:hover, .source-list.source-tree .source-tree-file:hover { background: var(--surface-2); color: var(--text); }
+.source-list.source-tree .source-tree-file.active { background: var(--surface-3); color: var(--interactive); font-weight: 600; }
+.source-tree-chevron, .source-tree-folder, .source-tree-file-icon { flex: none; opacity: .8; }
+.source-tree-folder { color: var(--accent); opacity: .95; }
+.source-tree-label { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.source-tree-count { flex: none; font: 600 .62rem 'JetBrains Mono', monospace; color: var(--muted); padding: 0 .28rem; border-radius: 2px; background: var(--surface-2); }
+
+.studio-empty-card { padding: 3rem 1.5rem; gap: .7rem; background: var(--surface); }
+.studio-empty-icon { color: var(--accent); }
+.studio-empty-card strong { font-size: 1.25rem; letter-spacing: -.02em; }
+.studio-empty-card p { font-size: .92rem; line-height: 1.55; }
+.studio-demo-actions { margin-top: .4rem; display: flex; flex-wrap: wrap; justify-content: center; gap: .6rem; }
+.studio-example-list { margin-top: .5rem; display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: .45rem; }
+.studio-example-label { font-size: .76rem; color: var(--muted); }
+.studio-example-chip { padding: .28rem .6rem; border: 1px solid var(--line-subtle); border-radius: 999px; background: var(--surface-2); color: var(--text); font: 500 .74rem 'JetBrains Mono', monospace; cursor: pointer; transition: border-color .15s ease, background .15s ease; }
+.studio-example-chip:hover:not(:disabled) { border-color: var(--interactive); color: var(--interactive); background: var(--surface-3); }
+.studio-example-chip:disabled { opacity: .55; cursor: not-allowed; }
+
+.graph-container.graph-fullscreen { height: 100dvh !important; min-height: 100dvh !important; }
+.graph-container.graph-fullscreen .graph-toolbar { padding: .6rem .9rem; background: var(--surface); border-bottom: 1px solid var(--line); box-shadow: 0 2px 10px #00000014; }
+.graph-container.graph-fullscreen .graph-stage { background: var(--surface); }
+.react-flow__node { font-size: 13px; border-radius: 4px !important; }
+
+.wiki-panel { padding: 1.5rem; border-color: var(--line); }
+.wiki-header { padding-bottom: .9rem; border-bottom: 1px solid var(--line-subtle); }
+.wiki-header h2 { font-size: 1.5rem; letter-spacing: -.03em; margin: .15rem 0 0; }
+.wiki-columns { gap: 2.25rem; }
+.wiki-columns article { max-width: 48rem; font-size: .96rem; line-height: 1.75; }
+.wiki-columns article h3 { font-size: 1.8rem; letter-spacing: -.03em; margin-bottom: .2rem; }
+.wiki-columns article h4 { font-size: 1.12rem; letter-spacing: -.015em; margin: 1.75rem 0 .55rem; padding-bottom: .25rem; border-bottom: 1px solid var(--line-subtle); }
+.wiki-summary { border-radius: 0 4px 4px 0; padding: .75rem 1rem .15rem; margin-bottom: 1.1rem; }
+.wiki-topic { font-size: .86rem; line-height: 1.35; }
+.wiki-tree button[aria-current='page'] { color: var(--text); border-left: 3px solid var(--accent); padding-left: .45rem; }
+.wiki-cards button:hover { background: var(--surface-3); }
+[data-theme='dark'] .wiki-panel .wiki-summary { background: var(--surface-2); }
+[data-theme='dark'] .wiki-tree button[aria-current='page'] { background: var(--accent-soft); color: var(--text); }
+[data-theme='dark'] .source-tree-count { background: var(--surface-3); }
+
+@media (max-width: 900px) {
+  .source-list.source-tree { max-height: 220px; display: block !important; overflow-y: auto; overflow-x: hidden; border-bottom: 1px solid var(--line-subtle); }
+  .source-list.source-tree button { max-width: none !important; width: 100% !important; }
+  .wiki-panel { padding: 1rem; }
+  .studio-empty-card { padding: 2rem 1rem; }
+}
+@media (max-width: 860px) {
+  .wiki-columns nav { border-bottom: 1px solid var(--line-subtle); margin-bottom: .5rem; }
+}
 .wiki-stack .wiki-node-file { text-align: left; min-height: 2rem; white-space: normal; overflow-wrap: anywhere; font-size: .8rem; }

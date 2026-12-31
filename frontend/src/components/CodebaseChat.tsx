@@ -63,6 +63,7 @@ interface Props {
   onRunLexicalIndex?: (root: string) => Promise<LexicalStatus>;
   onLexicalStatusChange?: (root: string, status: LexicalStatus | null) => void;
   browserSemantic?: SharedBrowserSemanticState | null;
+  chatOpenSignal?: number;
 }
 
 const ALL_PROVIDERS: ChatProvider[] = ['ollama', 'gemini', 'openai', 'groq', 'openrouter'];
@@ -128,12 +129,20 @@ function groupSearchHits(hits: SearchResponse['hits']): GroupedHit[] {
 export function CodebaseChat({
   root, sourceFiles, onSelectFile, github, serverMode = 'local',
   sharedLexicalStatus, sharedLexicalBusy = false, sharedLexicalVersion = 0,
-  onRunLexicalIndex, onLexicalStatusChange, browserSemantic,
+  onRunLexicalIndex, onLexicalStatusChange, browserSemantic, chatOpenSignal = 0,
 }: Props) {
   const usesSharedLexical = Boolean(onRunLexicalIndex);
   const hosted = serverMode === 'hosted';
   const [searchMode, setSearchMode] = useState<SearchMode>(hosted ? 'keyword' : 'semantic');
   const modeChosen = useRef(false);
+
+  useEffect(() => {
+    if (chatOpenSignal > 0) {
+      modeChosen.current = true;
+      setSearchMode('semantic');
+      setError(null);
+    }
+  }, [chatOpenSignal]);
   const [status, setStatus] = useState<IndexStatus | null>(null);
   const [localLexStatus, setLocalLexStatus] = useState<LexicalStatus | null>(null);
   const lexStatus = usesSharedLexical ? (sharedLexicalStatus ?? null) : localLexStatus;

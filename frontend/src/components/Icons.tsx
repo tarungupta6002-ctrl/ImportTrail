@@ -212,3 +212,38 @@ export function InfoIcon(props: IconProps) {
     </svg>
   );
 }
+
+export function BookOpenIcon(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <path d="M2 5.5A2.5 2.5 0 0 1 4.5 3H11a2 2 0 0 1 2 2v14a2 2 0 0 0-2-2H4.5A2.5 2.5 0 0 0 2 19.5Z" />
+      <path d="M22 5.5A2.5 2.5 0 0 0 19.5 3H13a2 2 0 0 0-2 2v14a2 2 0 0 1 2-2h6.5a2.5 2.5 0 0 1 2.5 2.5Z" />
+    </svg>
+  );
+}
+
+export function FolderIcon(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z" />
+    </svg>
+  );
+}
+
+export function FolderOpenIcon(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v1H5.5a2 2 0 0 0-1.9 1.37L3 13Z" />
+      <path d="M4.2 18.2 6 12h15l-1.8 6.2a1 1 0 0 1-.96.73H5.16a1 1 0 0 1-.96-.73Z" />
+    </svg>
+  );
+}
+
+export function FileCodeIcon(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z" />
+      <path d="M14 2v6h6M10 13l-2 2 2 2M14 13l2 2-2 2" />
+    </svg>
+  );
+}

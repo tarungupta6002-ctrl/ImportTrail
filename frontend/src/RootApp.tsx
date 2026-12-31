@@ -1,10 +1,11 @@
 /** Public pages and local analysis workspace. */
 import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
 import { serverHealth } from './api/client';
+import { wikiConfig } from './api/wiki';
 import type { AnalysisResponse, GitHubSnapshot, ImpactResponse } from './api/types';
 import { Brand } from './components/Brand';
 import {
-  AlertIcon, ChatIcon, ChevronLeftIcon, ChevronRightIcon, GraphIcon,
+  AlertIcon, BookOpenIcon, ChatIcon, ChevronLeftIcon, ChevronRightIcon, GraphIcon,
   ImpactIcon, MoonIcon, SparkIcon, SunIcon,
 } from './components/Icons';
 import { PanelSkeleton } from './components/Skeletons';
@@ -48,6 +49,18 @@ export default function RootApp() {
   const [healthAttempt, setHealthAttempt] = useState(0);
   const [activeSection, setActiveSection] = useState<string>('studio-graph');
   const [diagnosticsOpenSignal, setDiagnosticsOpenSignal] = useState(0);
+  const [chatOpenSignal, setChatOpenSignal] = useState(0);
+  const [wikiEnabled, setWikiEnabled] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    if (typeof wikiConfig === 'function') {
+      void wikiConfig().then((cfg) => {
+        if (active) setWikiEnabled(Boolean(cfg?.enabled));
+      }).catch(() => undefined);
+    }
+    return () => { active = false; };
+  }, [healthAttempt]);
 
   const retryHealth = useCallback(() => {
     setServerMode('loading');
@@ -90,7 +103,7 @@ export default function RootApp() {
   }, [theme]);
   useEffect(() => {
     if (page !== 'studio' || !studioReady) return;
-    const ids = ['studio-graph', 'studio-impact', 'studio-ml', 'studio-chat', 'studio-diagnostics'];
+    const ids = ['studio-graph', 'studio-wiki', 'studio-impact', 'studio-ml', 'studio-chat', 'studio-diagnostics'];
     let raf = 0;
 
     const syncActiveSection = () => {
@@ -219,12 +232,13 @@ export default function RootApp() {
           {sidebarOpen ? <ChevronLeftIcon width={16} height={16} /> : <ChevronRightIcon width={16} height={16} />}</button>
         {sidebarOpen && <><p className="sidebar-label">WORKSPACE</p>
           {([
-            ['#studio-graph', GraphIcon, 'Dependency graph'],
-            ['#studio-impact', ImpactIcon, 'Change impact'],
-            ['#studio-ml', SparkIcon, 'ML insights'],
-            ['#studio-chat', ChatIcon, 'AI chat'],
-            ['#studio-diagnostics', AlertIcon, 'Diagnostics'],
-          ] as const).map(([href, Icon, label]) => {
+            ['#studio-graph', GraphIcon, 'Dependency graph', false],
+            ...(wikiEnabled ? [['#studio-wiki', BookOpenIcon, 'Repository wiki', true] as const] : []),
+            ['#studio-impact', ImpactIcon, 'Change impact', false],
+            ['#studio-ml', SparkIcon, 'ML insights', false],
+            ['#studio-chat', ChatIcon, 'AI chat', false],
+            ['#studio-diagnostics', AlertIcon, 'Diagnostics', false],
+          ] as const).map(([href, Icon, label, isBeta]) => {
             const id = href.slice(1);
             return studioReady ? (
               <a
@@ -235,13 +249,18 @@ export default function RootApp() {
                 onClick={() => {
                   setActiveSection(id);
                   if (id === 'studio-diagnostics') setDiagnosticsOpenSignal((n) => n + 1);
+                  if (id === 'studio-chat') setChatOpenSignal((n) => n + 1);
                 }}
               >
-                <Icon width={15} height={15} /> <span>{label}</span>
+                <Icon width={15} height={15} />
+                <span>{label}</span>
+                {isBeta && <span className="sidebar-beta-pill">Beta</span>}
               </a>
             ) : (
               <span className="sidebar-disabled" aria-disabled="true" key={href}>
-                <Icon width={15} height={15} /> <span>{label}</span>
+                <Icon width={15} height={15} />
+                <span>{label}</span>
+                {isBeta && <span className="sidebar-beta-pill">Beta</span>}
               </span>
             );
           })}
@@ -253,6 +272,7 @@ export default function RootApp() {
           initialGitHub={previewGitHub} initialSelectedId={selectedId} initialImpact={impact}
           serverMode={serverMode} onRetryHealth={retryHealth}
           diagnosticsOpenSignal={diagnosticsOpenSignal}
+          chatOpenSignal={chatOpenSignal}
           onReportChange={setStudioReady} onWorkspaceChange={updateStudioWorkspace}
           onResetWorkspace={resetWorkspace} />
       </Suspense>

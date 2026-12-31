@@ -201,8 +201,8 @@ function GraphCanvasInner({ report, onSelect, onClearSelection, selectedId, impa
       if (node.position.x < minX) minX = node.position.x;
       if (node.position.y < minY) minY = node.position.y;
     }
-    const zoom = compactViewport ? 0.72 : 0.78;
-    return { x: (compactViewport ? 18 : 40) - minX * zoom, y: (compactViewport ? 20 : 35) - minY * zoom, zoom };
+    const zoom = compactViewport ? 0.78 : 0.88;
+    return { x: (compactViewport ? 20 : 44) - minX * zoom, y: (compactViewport ? 22 : 38) - minY * zoom, zoom };
   }, [baseLayout, compactViewport]);
 
   const focusNode = useCallback((nodeId: string, zoomOverride?: number) => {
@@ -264,17 +264,17 @@ function GraphCanvasInner({ report, onSelect, onClearSelection, selectedId, impa
         return;
       }
       if (activeConnectedTo || onlyCycles || trimmedQuery) {
-        void fitView({ padding: 0.14, maxZoom: 1.05, minZoom: compactViewport ? 0.62 : 0.35, duration: 0 });
+        void fitView({ padding: 0.2, maxZoom: 0.96, minZoom: compactViewport ? 0.45 : 0.4, duration: 0 });
         return;
       }
       if (baseLayout.nodes.length <= 16) {
-        void fitView({ padding: 0.14, maxZoom: 1.08, minZoom: compactViewport ? 0.65 : 0.45, duration: 0 });
+        void fitView({ padding: 0.2, maxZoom: 0.96, minZoom: compactViewport ? 0.42 : 0.48, duration: 0 });
         return;
       }
       if (initialFocusId) {
-        focusNode(initialFocusId, compactViewport ? 0.72 : 0.78);
+        focusNode(initialFocusId, compactViewport ? 0.72 : 0.82);
       } else {
-        void fitView({ padding: 0.12, maxZoom: 1.0, minZoom: compactViewport ? 0.65 : 0.58, duration: 0 });
+        void fitView({ padding: 0.16, maxZoom: 0.96, minZoom: compactViewport ? 0.48 : 0.55, duration: 0 });
       }
     });
     return () => window.cancelAnimationFrame(frame);

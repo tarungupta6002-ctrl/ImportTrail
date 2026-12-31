@@ -46,7 +46,7 @@ export interface FlowLayout {
 /** Run Dagre once for the current graph structure and active filters. */
 export function computeFlowLayout(report: AnalysisResponse, options: FlowFilterOptions = {}): FlowLayout {
   const layout = new dagre.graphlib.Graph();
-  layout.setGraph({ rankdir: 'LR', nodesep: 42, ranksep: 92, marginx: 35, marginy: 35, ranker: 'network-simplex' });
+  layout.setGraph({ rankdir: 'LR', nodesep: 56, ranksep: 112, marginx: 42, marginy: 40, ranker: 'network-simplex' });
   layout.setDefaultEdgeLabel(() => ({}));
   const cycleNodes = new Set(report.cycles.flat());
   const cycleEdges = new Set<string>();
@@ -80,7 +80,7 @@ export function computeFlowLayout(report: AnalysisResponse, options: FlowFilterO
     if (!to) { to = new Set(); neighbors.set(edge.target, to); }
     to.add(edge.source);
   }
-  for (const node of nodes) layout.setNode(node.id, { width: 190, height: 54 });
+  for (const node of nodes) layout.setNode(node.id, { width: 214, height: 60 });
   for (const edge of edges) layout.setEdge(edge.source, edge.target);
   if (nodes.length > 0) dagre.layout(layout);
 
@@ -91,7 +91,7 @@ export function computeFlowLayout(report: AnalysisResponse, options: FlowFilterO
         raw,
         label: raw.label.split(/[\\/]/).pop() ?? raw.label,
         inCycle: cycleNodes.has(raw.id),
-        position: { x: position.x - 95, y: position.y - 27 },
+        position: { x: position.x - 107, y: position.y - 30 },
       };
     }),
     edges,
