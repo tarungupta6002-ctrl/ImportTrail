@@ -1,0 +1,37 @@
+{
+  "suite": "deepwiki_dw0_frozen_holdout",
+  "version": 1,
+  "rules": [
+    "Freeze before implementing or tuning wiki_discover.py or wiki_sections.py.",
+    "Never inspect or tune against independent_holdout repositories during DW-1..DW-4.",
+    "Vyntra is strictly a development example; never add ecommerce, auth, Vyntra, or filename-specific rules.",
+    "Do not silently drop discovered features at an arbitrary page cap.",
+    "Measure feature coverage, factual correctness, citation correctness, diagram relationship correctness, readability, latency, cost, and peak RAM separately."
+  ],
+  "development_repos": [
+    {"id": "vyntra", "category": "ecommerce", "note": "Development example only (local D:/Vyntra)"},
+    {"id": "fastify-demo", "category": "backend_api", "commit": "d4ee38fa6bac369cddda762110b90829381ed7da"},
+    {"id": "ai-chatbot", "category": "fullstack", "commit": "a8989b522fa3672a2ae52f053105e40993b36ca1"},
+    {"id": "nanoid", "category": "js_ts_library", "commit": "194748e3074ecf4252bde95afabf28141b83aade"},
+    {"id": "p-queue", "category": "js_ts_library", "commit": "7f272ab5ff2254c0dc2537b7977e88ede1cd55e8"},
+    {"id": "importtrail-frontend", "category": "frontend_app", "note": "Local frontend/ workspace"}
+  ],
+  "independent_holdout": [
+    {"id": "holdout-ecommerce", "category": "ecommerce", "status": "reserved_unseen", "example_candidates": ["vendure-ecommerce/vendure", "medusajs/medusa"]},
+    {"id": "holdout-backend-api", "category": "backend_api", "status": "reserved_unseen", "example_candidates": ["honojs/examples", "trpc/examples-next-prisma-starter"]},
+    {"id": "holdout-frontend-app", "category": "frontend_app", "status": "reserved_unseen", "example_candidates": ["excalidraw/excalidraw", "pmndrs/zustand"]},
+    {"id": "holdout-fullstack", "category": "fullstack", "status": "reserved_unseen", "example_candidates": ["calcom/cal.com", "dubinc/dub"]},
+    {"id": "holdout-library", "category": "js_ts_library", "status": "reserved_unseen", "example_candidates": ["colinhacks/zod", "date-fns/date-fns"]},
+    {"id": "holdout-cli", "category": "cli_tool", "status": "reserved_unseen", "example_candidates": ["sindresorhus/np", "antfu/ni"]}
+  ],
+  "rubric": {
+    "feature_coverage": "fraction of core source-verified features/subfeatures represented without silent drop",
+    "missing_core_files": "count of non-test/non-generated core files unassigned to any feature or fallback domain",
+    "shared_file_linking": "count of shared services/models/middleware/utilities linked across >= 2 features",
+    "cross_layer_edges": "verified hop edges connecting ui/http/service/schema/infra layers",
+    "diagram_relationship_grounding": "every diagram edge must match a verified import/call/route/schema relationship",
+    "factual_correctness": "manual source-verified section grading (DW-5 live pilot only)",
+    "citation_correctness": "valid IDs + actual line-level support (DW-5 live pilot only)",
+    "memory_limit_mib": 512
+  }
+}

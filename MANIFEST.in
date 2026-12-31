@@ -7,6 +7,7 @@ prune evaluation/semantic
 prune evaluation/architecture_audit
 prune evaluation/wiki_live
 prune evaluation/wiki_ui
+prune evaluation/wiki_v2
 recursive-include tests *.py
 recursive-include src/importtrail/api/static *
 include src/importtrail/rag/ranking_rules.json

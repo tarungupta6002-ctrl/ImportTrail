@@ -42,3 +42,8 @@ def load_local_env(path: Path | str | None = None) -> None:
 def experimental_retrieval_enabled() -> bool:
     """Opt-in flag for wider retrieval and the extra call-graph relationships."""
     return os.environ.get("IMPORTTRAIL_EXPERIMENTAL_RETRIEVAL", "").strip() == "1"
+
+
+def detailed_wiki_enabled() -> bool:
+    """Opt-in flag for multi-stage Detailed Wiki (Quick Wiki remains unaffected)."""
+    return os.environ.get("IMPORTTRAIL_WIKI_DETAILED", "").strip() == "1"
