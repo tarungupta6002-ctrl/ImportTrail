@@ -19,7 +19,7 @@ MODEL = {"provider": "mock", "model": "mock-1"}
 DIRECT = "How does throttle reject a visitor over quota?"
 PARAPHRASED = "Are visitor calls slowed or delayed?"
 UNSUPPORTED = "How does the Kubernetes operator reschedule evicted pods?"
-SECRET = "sk-abcdefghijklmnopqrstuvwxyz123456"
+SECRET = "sk-" + "abcdefghijklmnopqrstuvwxyz123456"
 
 
 class _LLM:

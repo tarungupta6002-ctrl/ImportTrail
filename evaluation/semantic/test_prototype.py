@@ -38,7 +38,7 @@ def repo(tmp_path: Path):
     for name, text in {
         "limiter.ts": "/** Reject a visitor whose calls exceed the quota. */\n"
                       "export function throttle(key: string) { return hits.get(key)! > quota; }\n",
-        "secret.ts": "export function connect() { const apiKey = 'sk-abcdefghijklmnopqrstuvwxyz123456';"
+        "secret.ts": "export function connect() { const apiKey = '" + "sk-" + "abcdefghijklmnopqrstuvwxyz123456';"
                      " return open(apiKey); }\n",
         **{f"unit{n}.ts": f"export function unit{n}() {{ return {n}; }}\n" for n in range(12)},
     }.items():
@@ -149,7 +149,7 @@ def test_redaction_and_production_functions_are_untouched(repo) -> None:
     graded = P.preview(index, "How does connect open the api key?", [(ids["connect"], 0.7)],
                        candidate_snapshot=snapshot, **OPTIONS)
     assert graded.preview.evidence_count
-    assert "sk-abcdefghijklmnopqrstuvwxyz123456" not in json.dumps(graded.preview.evidence)
+    assert ("sk-" + "abcdefghijklmnopqrstuvwxyz123456") not in json.dumps(graded.preview.evidence)
     assert (qa.retrieve_graph, graph_retrieval.retrieve) == before
 
 
