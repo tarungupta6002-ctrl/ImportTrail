@@ -846,6 +846,7 @@ code, pre, .preview-path, .react-flow__node, .studio-main .font-mono { font-fami
 /* Repository wiki */
 .wiki-panel { margin-top: 1.5rem; padding: 1.25rem; min-width: 0; }
 .wiki-header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: end; gap: 1rem; }
+.wiki-beta-badge { display: inline-block; margin-left: .35rem; padding: .08rem .38rem; border: 1px solid var(--warning); border-radius: 3px; color: var(--warning); font: 700 .62rem 'JetBrains Mono', monospace; letter-spacing: .05em; text-transform: uppercase; vertical-align: middle; }
 .wiki-consent { margin-top: 1rem; padding: 1rem; border: 1px solid var(--line); background: var(--surface-2); display: grid; gap: .6rem; }
 .wiki-consent pre { overflow: auto; max-height: 16rem; font-size: .75rem; }
 .wiki-columns { display: grid; grid-template-columns: minmax(190px, 230px) minmax(0, 1fr) minmax(160px, 200px); gap: 2rem; margin-top: 1.25rem; align-items: start; }

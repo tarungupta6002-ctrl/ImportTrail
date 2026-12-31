@@ -51,6 +51,7 @@ it('sends nothing to the model until consent, then opens a cited source line', a
   const user = userEvent.setup();
   render(<WikiPanel root="gh:x" onRunLexicalIndex={index} />);
   await user.click(await screen.findByRole('button', { name: 'Build wiki' }));
+  expect(screen.getByText('Beta')).toBeInTheDocument();
   await user.click(await screen.findByRole('button', { name: 'Explain with AI' }));
   const generate = await screen.findByRole('button', { name: 'Generate pages' });
   expect(generate).toBeDisabled();

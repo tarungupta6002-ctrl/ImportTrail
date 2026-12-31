@@ -38,17 +38,19 @@ For optional local Python ML embeddings (`sentence-transformers`, NumPy, scikit-
 pip install "importtrail[ml]"
 ```
 
-## What's new in 0.6.2
+## What's included (v0.6.2 + Beta features)
 
 - **Live hosted demo:** [importtrail.onrender.com](https://importtrail.onrender.com/) (512 MB hosted container, zero heavy server ML dependencies).
-- **Lightweight FTS5 / BM25 keyword search:** Index public GitHub snapshots or local projects without embeddings or API keys, returning ranked snippets, line ranges, and commit-pinned GitHub citations.
-- **Hosted AI codebase chat:** Grounded answers over lexical evidence using backend-configured Gemini, Groq, OpenAI, or OpenRouter allowlists, strict citation verification, outbound token caps, daily quotas, and explicit per-question consent.
-- **Hosted ML insights (independent readiness):** Pure-stdlib sparse TF-IDF **Similar code** (camelCase / `snake_case` tokenization, overlap exclusion) and deterministic **Clusters** (centroid labels, module-only files retained), plus offline **Anomalies**.
-- **Opt-in browser-local semantic search:** `@huggingface/transformers` (`4.3.2`, Apache-2.0) running pinned `Xenova/all-MiniLM-L6-v2` (`q8-onnx@751bff37182d`, Apache-2.0) inside a Web Worker — **`~28 MB`** first-time download (`22.6 MB` model/tokenizer + `5.3 MB` ONNX WASM runtime). The browser computes embeddings without sending snippets to an external embedding provider.
-- **Live index sync & workspace persistence:** Indexing or refreshing in **ML insights** or **Codebase search and chat** updates both panels immediately with one shared status fetch and no duplicate indexing; selected file and impact state persist across navigation.
+- **Dependency graph & change impact:** Interactive React Flow graph with fullscreen/focus/connected-only controls, circular import diagnostics, and direct/indirect dependent tracing.
+- **SQLite FTS5 / BM25 keyword search (schema v3):** Incremental SHA-256 indexing with exact-definition prioritization, `camelCase`/`snake_case` tokenization, declaration/test/barrel links, and commit-pinned GitHub citations.
+- **GraphRAG & AI codebase chat:** Grounded answers using SQLite-backed caller/callee relationships, evidence preview before sharing, digest-matched per-question consent, secret redaction, prompt-injection framing, metadata-only live progress streaming, and strict clickable line citations.
+- **Hosted ML insights (independent readiness):** Pure-stdlib sparse TF-IDF **Similar code** (overlap exclusion) and deterministic **Clusters** (centroid labels, module-only files retained), plus offline **Anomalies**.
+- **Opt-in browser-local semantic search:** `@huggingface/transformers` (`4.3.2`, Apache-2.0) running pinned `Xenova/all-MiniLM-L6-v2` (`q8-onnx@751bff37182d`, Apache-2.0) inside a Web Worker — **`~28 MB`** first-time download (`22.6 MB` model/tokenizer + `5.3 MB` ONNX WASM runtime). Paginated chunk loading keeps embeddings strictly in your browser.
+- **Optional Automatic Repository Wiki (Beta, off by default):** Enable with `IMPORTTRAIL_WIKI=1`. Generates topic trees, route maps, and import diagrams purely from code analysis, with optional consent-gated AI explanations cached per commit (shared only for verifiably public GitHub repos) and lexical citation pruning.
+- **Optional Experimental Retrieval (off by default):** Enable with `IMPORTTRAIL_EXPERIMENTAL_RETRIEVAL=1` for multi-hop call/reference expansion, junk/generated-code filtering, coverage-aware re-ranking, and project-doc context (increases outbound context up to `32,000` chars / `10,000` input tokens).
 - **Hardened GitHub snapshot importer:** Skips unnecessary binary/non-source asset downloads (preserving asset import resolution), caches verified public blobs, and respects rate-limit `Retry-After` headers.
 
-See [docs/releases/0.6.2.md](docs/releases/0.6.2.md) for the full changelog.
+See [docs/releases/0.6.2.md](docs/releases/0.6.2.md) for the 0.6.2 changelog and [docs/wiki-plan.md](docs/wiki-plan.md) for Wiki design details.
 
 ## What can I use it for?
 
@@ -177,15 +179,34 @@ Runs as a non-root user with a read-only root filesystem, health checks, and per
 | Server-side Python ML (`importtrail[ml]`) | Yes (local cache only) | Not installed (512 MB tier) |
 | Ollama local AI chat | Yes (when running locally) | Local setup required |
 | Hosted AI chat (Gemini/Groq/OpenAI/OpenRouter) | Optional (with consent) | When server allowlist configured (with consent) |
+| Automatic Repository Wiki (Beta) | Opt-in (`IMPORTTRAIL_WIKI=1`) | Opt-in (`IMPORTTRAIL_WIKI=1`, Gemini server key) |
+| Experimental Retrieval (Beta) | Opt-in (`IMPORTTRAIL_EXPERIMENTAL_RETRIEVAL=1`) | Opt-in (`IMPORTTRAIL_EXPERIMENTAL_RETRIEVAL=1`) |
 | Session cookie `Secure` flag | Off (loopback HTTP) | On (HTTPS) |
+
+### Optional Beta / Experimental flags (all off by default)
+
+| Variable | Default | Purpose |
+| --- | :---: | --- |
+| `IMPORTTRAIL_WIKI=1` | Off | Enables `/api/wiki/*` and the **Repository wiki (Beta)** panel in Studio. |
+| `IMPORTTRAIL_WIKI_GUIDANCE=1` | Off | Reorders chat candidates toward Wiki-linked files (kept off: measured slightly worse on dev questions). |
+| `IMPORTTRAIL_EXPERIMENTAL_RETRIEVAL=1` | Off | Enables wider multi-hop retrieval, junk filtering, coverage re-ranking, and project-doc context (`32,000` chars / `10,000` input tokens). |
+| `IMPORTTRAIL_CHAT_503_RETRIES=1` | Off | Enables one automatic retry on provider HTTP `503` (capped at `5/hour`; off by default to avoid double billing). |
 
 ## Privacy, resource limits & known limitations
 
 - **No code execution:** Static analysis uses Tree-sitter only; imported repository code is never executed.
-- **Browser semantic privacy:** The hosted server processes public repositories and sends indexed snippets to your browser. A Web Worker computes embeddings locally without contacting an external embedding provider.
-- **Remote AI consent:** Excerpts (up to 6 chunks, capped by server limits) are sent to a remote LLM **only** when the user explicitly consents for that specific question.
-- **Hosted budgets:** Analysis defaults to `1,000` files / `32 MB`; lexical/ML/RAG APIs enforce `300` files, `256 KB`/source file, `8 MB` total source, `1,200` chunks, `300` chunks for similarity/clustering/browser export, and `400,000` chars max browser chunk payload.
+- **Browser semantic privacy:** The hosted server processes public repositories and sends paginated indexed snippets to your browser. A Web Worker computes embeddings locally without contacting an external embedding provider.
+- **Remote AI consent & evidence preview:** Code excerpts are previewed (redacted) and sent to a remote LLM **only** when the user explicitly confirms consent for that specific question and evidence digest. Wiki generation shows every excerpt before sending and requires explicit consent (plus share consent for public GitHub commits); on Gemini's free tier, Google may use submitted content to improve its products.
+- **Resource & API budgets:**
+  - GitHub snapshot import: defaults to `600` source files (hard max `1,000`), `12 MB` total (hard max `24 MB`), `256 KB`/file, `64` config files, and `2,000` asset metadata entries.
+  - Hosted analysis: defaults to `1,000` files / `32 MB`.
+  - ML / Lexical / RAG: defaults to `600` files (max `1,000`), `12 MB` total (max `24 MB`), `256 KB`/file, `5,000` chunks (max `8,000`), `2,000` chunks for similarity/clustering (max `3,000`), and `2,000` chunks per page for browser export.
+  - Hosted AI chat: `20` req/IP/day, `200` req/global/day, `4` concurrent, `45s` timeout, `1,000` char question, `8,000` char context (`32,000` with experimental retrieval).
+  - Repository Wiki (Beta): `6` RPM default (`12` hard max), `40` req/visitor/day, `250` req/global/day, `2.5M` tokens/day, server-side Gemini key only (visitor keys rejected).
 - **Known limitations:**
+  - **Lexical claim checks are not proof of meaning:** Both AI chat and Wiki citation checks verify cited IDs and lexical word overlap only—they cannot guarantee semantic entailment or catch every inaccurate statement. In the saved Stage 2 live Wiki audit (`evaluation/wiki_live/VERIFY2.md`), 3 of 5 false statements were not caught by text checks, and 2 of 12 answerable questions were wrong on the main point (while 3/3 unsupported questions were refused).
+  - **Offline fixes pending live re-check:** The release-blocker fixes in commit `86e2aa0` were verified offline against saved replies and tests, not yet re-run against a live LLM.
+  - **Wiki cache & unbuilt items:** Public-repo status is re-checked every `10` minutes (`600s`; `3,600s` for chat background summaries). Browser IndexedDB Wiki storage and JSON export are not built yet.
   - Lexical TF-IDF similarity/clustering measures token overlap, not semantic equivalence (silhouette on `frontend/src` is `0.107`).
   - Browser semantic search requires outbound access to Hugging Face and jsDelivr on first load (falls back to keyword search when offline or blocked).
   - Hosted deployments enforce `IMPORTTRAIL_WORKERS=1` for in-memory sessions, snapshot holds, quotas, and rate limiting.

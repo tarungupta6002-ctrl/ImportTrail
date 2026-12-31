@@ -86,6 +86,11 @@ export function WikiPanel({ root, github, onRunLexicalIndex, onSelectFile }: Pro
 
   const page: WikiPage | undefined = wiki?.pages.find((item) => item.id === pageId) ?? wiki?.pages[0];
   const article = useRef<HTMLElement>(null);
+  const live = useRef(true);
+  useEffect(() => {
+    live.current = true;
+    return () => { live.current = false; };
+  }, []);
   const selectFile = useRef(onSelectFile);
   selectFile.current = onSelectFile;
   const openFile = useCallback((path: string) => selectFile.current?.(path), []);
@@ -94,7 +99,7 @@ export function WikiPanel({ root, github, onRunLexicalIndex, onSelectFile }: Pro
   async function run(label: string, work: () => Promise<void>) {
     setBusy(label);
     setError('');
-    try { await work(); } catch (cause) { setError(message(cause)); } finally { setBusy(''); }
+    try { await work(); } catch (cause) { if (live.current) setError(message(cause)); } finally { if (live.current) setBusy(''); }
   }
 
   const build = () => run('Reading the repository…', async () => {
@@ -114,13 +119,16 @@ export function WikiPanel({ root, github, onRunLexicalIndex, onSelectFile }: Pro
     const unanswered: string[] = [];
     let silent = 0; // consecutive pages the model service did not answer
     for (const [position, job] of jobs.entries()) {
+      if (!live.current) return;
       setBusy(`Writing page ${position + 1} of ${jobs.length}…`);
       for (let attempt = 0; ; attempt += 1) {
+        if (!live.current) return;
         try {
           await generateWikiPage(root, job, approved.consent_digest, approved.shared);
           silent = 0;
           break;
         } catch (cause) {
+          if (!live.current) return;
           // Pacing answers carry a short delay; an exhausted daily budget does not.
           if (cause instanceof WikiApiError && cause.status === 429 && cause.retryAfter && attempt < 5) {
             await wait(cause.retryAfter);
@@ -133,6 +141,7 @@ export function WikiPanel({ root, github, onRunLexicalIndex, onSelectFile }: Pro
           throw cause;
         }
       }
+      if (!live.current) return;
       setWiki(await readWiki(root));
     }
     const problems = [
@@ -170,7 +179,7 @@ export function WikiPanel({ root, github, onRunLexicalIndex, onSelectFile }: Pro
     <section className="panel wiki-panel" aria-label="Repository wiki">
       <header className="wiki-header">
         <div>
-          <p className="eyebrow">Repository wiki</p>
+          <p className="eyebrow">Repository wiki <span className="wiki-beta-badge">Beta</span></p>
           <h2>Understand this codebase</h2>
         </div>
         {!wiki
@@ -249,7 +258,7 @@ export function WikiPanel({ root, github, onRunLexicalIndex, onSelectFile }: Pro
               </p>
             </section>)}
             {!!page.content.removed && <p className="wiki-note">{page.content.removed} sentence(s) were removed: they had no citation, or the cited code did not support them.</p>}
-            <p className="wiki-note">Written by AI. Each citation shows where a statement comes from; check it before relying on it.</p>
+            <p className="wiki-note">Written by AI (Beta). Automatic checks only verify cited words match the source—they cannot prove correctness; check cited lines before relying on it.</p>
           </> : <p className="wiki-note">No AI explanation yet. The files and connections below come directly from the code.</p>}
           {!!page.routes?.length && <section id={anchor('addresses')}>
             <h4>Web addresses handled here</h4>

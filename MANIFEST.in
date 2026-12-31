@@ -4,6 +4,9 @@ prune evaluation/phase22
 prune evaluation/phase33e
 prune evaluation/phase33e_real
 prune evaluation/semantic
+prune evaluation/architecture_audit
+prune evaluation/wiki_live
+prune evaluation/wiki_ui
 recursive-include tests *.py
 recursive-include src/importtrail/api/static *
 include src/importtrail/rag/ranking_rules.json
