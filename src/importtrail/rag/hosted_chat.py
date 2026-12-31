@@ -18,6 +18,11 @@ import time
 from importtrail.rag.config import experimental_retrieval_enabled
 from importtrail.rag.experimental import MAX_CONTEXT_CHARS
 from importtrail.rag.config import KEY_VARIABLES, load_local_env
+from importtrail.rag.postgres import (
+    PostgresUnavailableError,
+    consume_chat_quota as _pg_consume_chat_quota,
+    is_postgres_configured,
+)
 from importtrail.rag.storage import _cache_root
 
 REMOTE_PROVIDERS = ("gemini", "groq", "openai", "openrouter")
@@ -430,6 +435,32 @@ class HostedChatGuard:
         """Atomically verify and increment session, IP, and global daily budgets."""
         with self._lock:
             today = self._roll_day()
+            if is_postgres_configured():
+                try:
+                    limited = _pg_consume_chat_quota(
+                        today=today,
+                        session_key=session_key,
+                        ip_key=ip_key,
+                        global_daily=limits.global_daily,
+                        ip_daily=limits.ip_daily,
+                        session_daily=limits.session_daily,
+                        max_keys=self._max_keys,
+                    )
+                except PostgresUnavailableError as error:
+                    # Fail closed: never fall back to SQLite or reset quotas when PostgreSQL is configured.
+                    self._last_persistent = False
+                    raise ChatQuotaError(
+                        "Persistent storage is temporarily unavailable; AI generation is paused.",
+                        status_code=503,
+                    ) from error
+                self._last_persistent = True
+                if limited == "global":
+                    raise ChatQuotaError("Daily hosted AI chat budget reached; keyword search remains available.")
+                if limited == "ip":
+                    raise ChatQuotaError("Daily AI chat limit reached for this network; keyword search remains available.")
+                if limited == "session":
+                    raise ChatQuotaError("Daily AI chat limit reached for this session; keyword search remains available.")
+                return
             db_path = self._resolved_db_path()
             if db_path is not None:
                 try:

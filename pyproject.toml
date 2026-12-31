@@ -48,6 +48,7 @@ dependencies = [
 [project.optional-dependencies]
 dev = ["httpx>=0.27,<1", "pytest>=8,<10", "build>=1,<2"]
 ml = ["sentence-transformers>=3,<6", "scikit-learn>=1.5,<2"]
+postgres = ["psycopg[binary,pool]>=3.2,<4"]
 
 [project.urls]
 Homepage = "https://github.com/tarungupta6002-ctrl/ImportTrail"
@@ -71,7 +72,7 @@ where = ["src"]
 [tool.setuptools.package-data]
 importtrail = ["py.typed"]
 "importtrail.api" = ["static/*", "static/assets/*"]
-"importtrail.rag" = ["ranking_rules.json"]
+"importtrail.rag" = ["ranking_rules.json", "migrations/*.sql"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

@@ -10,6 +10,7 @@ prune evaluation/wiki_ui
 recursive-include tests *.py
 recursive-include src/importtrail/api/static *
 include src/importtrail/rag/ranking_rules.json
+include src/importtrail/rag/migrations/*.sql
 include .env.example
 include README.md
 include README.pypi.md

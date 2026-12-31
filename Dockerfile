@@ -27,7 +27,7 @@ RUN groupadd --system --gid 10001 importtrail \
 
 COPY pyproject.toml LICENSE MANIFEST.in README.md README.pypi.md ./
 COPY src ./src
-RUN pip install --no-cache-dir .
+RUN pip install --no-cache-dir ".[postgres]"
 
 COPY --from=frontend-build --chown=importtrail:importtrail /build/frontend/dist /app/static
 

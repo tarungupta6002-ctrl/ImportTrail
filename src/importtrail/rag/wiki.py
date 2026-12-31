@@ -30,6 +30,7 @@ from importtrail.rag.priority import (entry_points, is_tool_config, package_scri
                                      request_files, side_folder)
 from importtrail.rag.project_docs import document_chunks, load_documents
 from importtrail.rag.llm import LLMMessage, LLMProvider
+from importtrail.rag import postgres as _pg
 from importtrail.rag.qa import (_budgeted_tokens, _clean_for_llm, _estimate_tokens,
                                 _pack_chunk_excerpts, compute_snapshot_id)
 from importtrail.rag.retrieval import (_concept_groups, _fresh_paths, _is_non_prod_path,
@@ -148,6 +149,21 @@ def _database() -> Iterator[sqlite3.Connection]:
 
 
 def _store(key: RepositoryKey, page_id: str, digest: str, model: str, body: dict[str, Any]) -> None:
+    if _pg.is_postgres_configured():
+        try:
+            _pg.store_wiki_page(
+                repo=key.repo,
+                commit_sha=key.commit,
+                page_id=page_id,
+                digest=digest,
+                model=model,
+                resolver=RESOLVER_VERSION,
+                body=body,
+                max_cache_chars=_MAX_CACHE_CHARS,
+            )
+        except _pg.PostgresUnavailableError as error:
+            raise WikiError("Persistent storage is temporarily unavailable; AI generation is paused.", 503) from error
+        return
     with _database() as db:
         db.execute("INSERT OR REPLACE INTO pages VALUES (?,?,?,?,?,?,?)",
                    (key.repo, key.commit, page_id, digest, model,
@@ -162,6 +178,17 @@ def _store(key: RepositoryKey, page_id: str, digest: str, model: str, body: dict
 
 def _cached(key: RepositoryKey, page_id: str, digest: str) -> dict[str, Any] | None:
     """A page written from exactly this payload, at this or an earlier commit."""
+    if _pg.is_postgres_configured():
+        try:
+            found = _pg.get_wiki_page(repo=key.repo, commit_sha=key.commit, digest=digest)
+        except _pg.PostgresUnavailableError as error:
+            raise WikiError("Persistent storage is temporarily unavailable.", 503) from error
+        if found is None:
+            return None
+        body, model, commit_sha, resolver = found
+        if resolver != RESOLVER_VERSION or commit_sha != key.commit:
+            _store(key, page_id, digest, model, body)
+        return body
     with _database() as db:
         row = db.execute("SELECT body, model, commit_sha FROM pages WHERE repo=? AND digest=? "
                          "ORDER BY commit_sha=? DESC, created DESC", (key.repo, digest, key.commit)).fetchone()
@@ -182,9 +209,15 @@ def _current(raw: str) -> dict[str, Any] | None:
 
 def purge(repo: str) -> None:
     """Forget everything cached for a repository."""
+    if _pg.is_postgres_configured():
+        try:
+            _pg.purge_wiki_repo(repo)
+        except _pg.PostgresUnavailableError as error:
+            raise WikiError("Persistent storage is temporarily unavailable.", 503) from error
     with _database() as db:
-        db.execute("DELETE FROM pages WHERE repo=?", (repo,))
-        db.execute("DELETE FROM public_repos WHERE repo=?", (repo,))
+        if not _pg.is_postgres_configured():
+            db.execute("DELETE FROM pages WHERE repo=?", (repo,))
+            db.execute("DELETE FROM public_repos WHERE repo=?", (repo,))
         db.execute("DELETE FROM plans WHERE repo=?", (repo,))
 
 
@@ -192,10 +225,18 @@ def verify_public(client: Any, key: RepositoryKey) -> bool:
     """Confirm a shared repository is still public; fail closed when that cannot be checked."""
     if not key.shared:
         return True
-    with _database() as db:
-        row = db.execute("SELECT checked FROM public_repos WHERE repo=?", (key.repo,)).fetchone()
-    if row and time.time() - row[0] < _PUBLIC_RECHECK_SECONDS:
-        return True
+    if _pg.is_postgres_configured():
+        try:
+            checked = _pg.get_public_repo_checked(key.repo)
+        except _pg.PostgresUnavailableError as error:
+            raise WikiError("Persistent storage is temporarily unavailable.", 503) from error
+        if checked is not None and time.time() - checked < _PUBLIC_RECHECK_SECONDS:
+            return True
+    else:
+        with _database() as db:
+            row = db.execute("SELECT checked FROM public_repos WHERE repo=?", (key.repo,)).fetchone()
+        if row and time.time() - row[0] < _PUBLIC_RECHECK_SECONDS:
+            return True
     try:
         data = client.get(f"/repos/{key.owner}/{key.name}", 100_000)
     except ValueError as error:  # GitHubError carries the HTTP status
@@ -205,8 +246,14 @@ def verify_public(client: Any, key: RepositoryKey) -> bool:
     if data.get("private") is not False or data.get("visibility") != "public":
         purge(key.repo)
         return False
-    with _database() as db:
-        db.execute("INSERT OR REPLACE INTO public_repos VALUES (?,?)", (key.repo, time.time()))
+    if _pg.is_postgres_configured():
+        try:
+            _pg.set_public_repo_checked(key.repo, time.time())
+        except _pg.PostgresUnavailableError as error:
+            raise WikiError("Persistent storage is temporarily unavailable.", 503) from error
+    else:
+        with _database() as db:
+            db.execute("INSERT OR REPLACE INTO public_repos VALUES (?,?)", (key.repo, time.time()))
     return True
 
 
@@ -230,6 +277,28 @@ def consume_budget(visitor: str, tokens: int, *, pace: bool = True) -> None:
                       _limit("IMPORTTRAIL_WIKI_DAILY_TOKENS", 2_500_000)),
               "visitor:" + visitor: (_limit("IMPORTTRAIL_WIKI_VISITOR_DAILY_REQUESTS", 40),
                                      _limit("IMPORTTRAIL_WIKI_DAILY_TOKENS", 2_500_000))}
+    if _pg.is_postgres_configured():
+        try:
+            blocked = _pg.consume_wiki_budget(
+                day=day,
+                now=now,
+                visitor=visitor,
+                tokens=tokens,
+                gap=gap,
+                ceiling=ceiling,
+                limits=limits,
+                pace=pace,
+            )
+        except _pg.PostgresUnavailableError as error:
+            raise WikiError("Persistent storage is temporarily unavailable; AI generation is paused.", 503) from error
+        if blocked is not None:
+            reason, retry_after = blocked
+            if reason == "pace":
+                raise WikiError("Wiki requests are paced for the model's rate limit.", 429, retry_after=retry_after)
+            if reason == "rpm":
+                raise WikiError("The model's per-minute limit is reached.", 429, retry_after=retry_after)
+            raise WikiError("Today's wiki generation budget is used up. Try again tomorrow.", 429)
+        return
     with _database() as db:
         db.execute("BEGIN IMMEDIATE")
         try:
@@ -589,6 +658,41 @@ def display_title(plan: Plan, page: Page, urls: Iterable[str] = ()) -> str:
     return f"{head}: {_listed(stems)}" if stems else head
 
 
+def _rehydrate_citations(body: dict[str, Any], plan: Plan) -> dict[str, Any]:
+    """Restore citation ``code`` from the temporary local snapshot when omitted in PostgreSQL."""
+    citations = body.get("citations")
+    if not isinstance(citations, list) or not citations:
+        return body
+    root_resolved = plan.root.resolve()
+    hydrated: list[Any] = []
+    for item in citations:
+        if not isinstance(item, dict) or item.get("code"):
+            hydrated.append(item)
+            continue
+        rel_path = str(item.get("path") or "")
+        ranges = item.get("excerpt_ranges") or [[item.get("start_line", 1), item.get("end_line", 1)]]
+        code = ""
+        try:
+            target = (root_resolved / rel_path).resolve()
+            if target.is_relative_to(root_resolved) and target.is_file():
+                lines = target.read_text(encoding="utf-8", errors="replace").splitlines()
+                parts: list[str] = []
+                prev_end: int | None = None
+                for span in ranges:
+                    start, end = max(1, int(span[0])), min(len(lines), int(span[1]))
+                    if start > end:
+                        continue
+                    if prev_end is not None and start > prev_end + 1:
+                        parts.append(f"... (L{prev_end + 1}-L{start - 1} omitted) ...")
+                    parts.extend(lines[start - 1:end])
+                    prev_end = end
+                code = _clean_for_llm("\n".join(parts), multiline=True)
+        except (OSError, ValueError, TypeError):
+            code = ""
+        hydrated.append({**item, "code": code})
+    return {**body, "citations": hydrated}
+
+
 def read_wiki(plan: Plan) -> dict[str, Any]:
     """Structure, diagrams and whatever cited pages are already cached. Never calls a model."""
     outline = _cached(plan.key, "outline", _outline_payload(plan)[1]) or {}
@@ -601,8 +705,9 @@ def read_wiki(plan: Plan) -> dict[str, Any]:
         """The cached page with partly written request addresses filled in; the cache is untouched."""
         if body is None:
             return None
-        return {**body, "summary": complete_paths(body["summary"], routes),
-                "sections": [{**s, "body": complete_paths(s["body"], routes)} for s in body["sections"]]}
+        hydrated = _rehydrate_citations(body, plan)
+        return {**hydrated, "summary": complete_paths(hydrated["summary"], routes),
+                "sections": [{**s, "body": complete_paths(s["body"], routes)} for s in hydrated["sections"]]}
 
     pages = []
     for page in plan.pages:
@@ -759,6 +864,18 @@ def _summaries(plan: Plan) -> dict[str, str]:
     """Summaries of local pages whose cited files are unchanged. Shared pages need a public check first."""
     if plan.key.shared:
         return {}
+    if _pg.is_postgres_configured():
+        try:
+            items = _pg.list_wiki_pages(repo=plan.key.repo, descending=False)
+        except _pg.PostgresUnavailableError as error:
+            raise WikiError("Persistent storage is temporarily unavailable.", 503) from error
+        found = {}
+        for page_id, body, resolver in items:
+            if resolver != RESOLVER_VERSION or page_id == "outline":
+                continue
+            if all(plan.hashes.get(p) == h for p, h in (body.get("files") or {}).items()):
+                found[page_id] = body["summary"]
+        return found
     with _database() as db:
         rows = db.execute("SELECT page_id, body FROM pages WHERE repo=? ORDER BY created", (plan.key.repo,)).fetchall()
     found = {}
@@ -791,24 +908,38 @@ def related(index: SQLiteIndex, question: str, evidence_paths: Iterable[str]) ->
     """Cached pages about the files the gate already accepted, still matching the current source."""
     root = Path(index.metadata.repository_root)
     key = repository_key(root, compute_snapshot_id(index))
-    with _database() as db:
-        if key.shared:
-            row = db.execute("SELECT checked FROM public_repos WHERE repo=?", (key.repo,)).fetchone()
-            if not row or time.time() - row[0] > _CHAT_PUBLIC_SECONDS:
-                return []
-            rows = db.execute("SELECT page_id, body FROM pages WHERE repo=? AND commit_sha=?",
-                              (key.repo, key.commit)).fetchall()
-        else:  # a local folder changes in place, so file hashes below decide what is current
-            rows = db.execute("SELECT page_id, body FROM pages WHERE repo=? ORDER BY created DESC",
-                              (key.repo,)).fetchall()
-    if not rows:
+    parsed_rows: list[tuple[str, dict[str, Any] | None]] = []
+    if _pg.is_postgres_configured():
+        try:
+            if key.shared:
+                checked = _pg.get_public_repo_checked(key.repo)
+                if checked is None or time.time() - checked > _CHAT_PUBLIC_SECONDS:
+                    return []
+                items = _pg.list_wiki_pages(repo=key.repo, commit_sha=key.commit, descending=True)
+            else:
+                items = _pg.list_wiki_pages(repo=key.repo, descending=True)
+        except _pg.PostgresUnavailableError:
+            return []
+        parsed_rows = [(pid, body if resolver == RESOLVER_VERSION else None) for pid, body, resolver in items]
+    else:
+        with _database() as db:
+            if key.shared:
+                row = db.execute("SELECT checked FROM public_repos WHERE repo=?", (key.repo,)).fetchone()
+                if not row or time.time() - row[0] > _CHAT_PUBLIC_SECONDS:
+                    return []
+                rows = db.execute("SELECT page_id, body FROM pages WHERE repo=? AND commit_sha=?",
+                                  (key.repo, key.commit)).fetchall()
+            else:  # a local folder changes in place, so file hashes below decide what is current
+                rows = db.execute("SELECT page_id, body FROM pages WHERE repo=? ORDER BY created DESC",
+                                  (key.repo,)).fetchall()
+        parsed_rows = [(pid, _current(raw)) for pid, raw in rows]
+    if not parsed_rows:
         return []
     with index.snapshot():
         hashes = {f.path: f.content_hash for f in index.list_files()}
     paths, words = set(evidence_paths), _concept_groups(question)[0]
     scored, seen = [], set()
-    for page_id, raw in rows:
-        body = _current(raw)
+    for page_id, body in parsed_rows:
         files = (body or {}).get("files") or {}
         if body is None or page_id == "outline" or page_id in seen or any(hashes.get(p) != h for p, h in files.items()):
             continue

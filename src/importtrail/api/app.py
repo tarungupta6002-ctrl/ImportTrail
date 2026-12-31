@@ -1,7 +1,7 @@
 """FastAPI application backed by the shared ImportTrail analyzer."""
 
 from collections.abc import Iterable, Iterator
-from contextlib import contextmanager
+from contextlib import asynccontextmanager, contextmanager
 from importlib.metadata import PackageNotFoundError, version as package_version
 import asyncio
 import json
@@ -41,6 +41,7 @@ from importtrail.ml.dashboard import (MLBusyError, MLLimitError, index_codebase_
 from importtrail.rag.hosted_chat import (ChatQuotaError, HostedChatGuard, chat_limits,
                                          client_ip_key, public_chat_config,
                                          validate_hosted_chat_choice)
+from importtrail.rag import postgres as _postgres
 from importtrail.rag import wiki
 from importtrail.rag.llm import ollama_available
 from importtrail.rag.qa import ConsentMismatchError, ConversationTurn
@@ -60,7 +61,15 @@ except PackageNotFoundError:
 _DEFAULT_HOSTED_MAX_FILES = 1000
 _DEFAULT_HOSTED_MAX_BYTES = 32_000_000
 
-app = FastAPI(title="ImportTrail", version=_VERSION)
+@asynccontextmanager
+async def _lifespan(_app: FastAPI):
+    try:
+        yield
+    finally:
+        _postgres.close_pool()
+
+
+app = FastAPI(title="ImportTrail", version=_VERSION, lifespan=_lifespan)
 _rate_limiter = SlidingWindowRateLimiter()
 _chat_guard = HostedChatGuard(persist=True)
 
@@ -130,7 +139,12 @@ def _session(request: Request) -> str:
 @app.get("/api/health")
 async def health() -> dict[str, object]:
     """Report service liveness without exposing secrets or host paths."""
-    return {"status": "ok", "version": _VERSION, "hosted": _hosted()}
+    return {
+        "status": "ok",
+        "version": _VERSION,
+        "hosted": _hosted(),
+        "storage": "postgres" if _postgres.is_postgres_configured() else "sqlite",
+    }
 
 
 @app.post("/api/github/import")
