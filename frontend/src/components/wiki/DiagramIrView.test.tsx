@@ -1,0 +1,129 @@
+import { fireEvent, render, screen } from '@testing-library/react';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
+import type { DiagramIR } from '../../api/wiki';
+import { DiagramIrView } from './DiagramIrView';
+
+beforeAll(() => {
+  if (typeof globalThis.ResizeObserver === 'undefined') {
+    globalThis.ResizeObserver = class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    } as unknown as typeof ResizeObserver;
+  }
+});
+
+const BASE_CITATIONS = [
+  {
+    id: 'E1',
+    path: 'src/a.ts',
+    start_line: 1,
+    end_line: 10,
+    excerpt_ranges: [[1, 10]] as [number, number][],
+    code: 'export function runA() { return helperB(); }',
+  },
+  {
+    id: 'E2',
+    path: 'src/b.ts',
+    start_line: 5,
+    end_line: 12,
+    excerpt_ranges: [[5, 12]] as [number, number][],
+    code: 'export function helperB() { return 42; }',
+  },
+];
+
+function sampleDiagram(type: DiagramIR['type'], overrides: Partial<DiagramIR> = {}): DiagramIR {
+  return {
+    id: `diag-${type}`,
+    type,
+    title: `Sample ${type}`,
+    section_id: 'sec-1',
+    grounding_kind: type === 'dependency' || type === 'architecture' || type === 'er' ? 'static_verified' : 'ast_verified',
+    source_mode: 'deterministic',
+    nodes: type === 'er'
+      ? [
+        { id: 'e1', label: 'Workspace', kind: 'entity', path: 'prisma/schema.prisma', line: 1, citation_id: 'E1', attributes: [{ name: 'id', type: 'Int', pk: true }] },
+        { id: 'e2', label: 'Record', kind: 'entity', path: 'prisma/schema.prisma', line: 8, citation_id: 'E2', attributes: [{ name: 'id', type: 'Int', pk: true }, { name: 'workspaceId', type: 'Int', fk: true }] },
+      ]
+      : [
+        { id: 'n1', label: 'runA()', kind: 'fn', path: 'src/a.ts', line: 1, citation_id: 'E1' },
+        { id: 'n2', label: 'helperB()', kind: 'service', path: 'src/b.ts', line: 5, citation_id: 'E2' },
+      ],
+    edges: [
+      {
+        id: 'ed1',
+        from: type === 'er' ? 'e2' : 'n1',
+        to: type === 'er' ? 'e1' : 'n2',
+        label: type === 'er' ? 'workspace (N:1)' : 'calls helperB()',
+        relation: type === 'er' ? 'fk' : 'call',
+        outcome: 'normal',
+        order: 1,
+        line: 1,
+        citation_id: 'E1',
+      },
+    ],
+    citations: BASE_CITATIONS,
+    summary_note: 'Source-grounded diagram.',
+    ...overrides,
+  };
+}
+
+describe('DiagramIrView (Phase DW-3)', () => {
+  const allTypes: DiagramIR['type'][] = [
+    'dependency', 'architecture', 'er', 'flowchart', 'sequence', 'decision', 'dataflow', 'state',
+  ];
+
+  it.each(allTypes)('renders %s diagram with honest grounding badge and legend', (type) => {
+    render(<DiagramIrView diagram={sampleDiagram(type)} onSource={vi.fn()} />);
+    expect(screen.getByText(`Sample ${type}`)).toBeInTheDocument();
+    expect(screen.getByText(type === 'dependency' || type === 'architecture' || type === 'er' ? 'Static code analysis' : 'AST-verified')).toBeInTheDocument();
+    expect(screen.getByLabelText('Relationship legend')).toBeInTheDocument();
+  });
+
+  it('shows mocked AI output badge clearly for inferred mocked specs', () => {
+    render(
+      <DiagramIrView
+        diagram={sampleDiagram('flowchart', { grounding_kind: 'inferred_flow', source_mode: 'ai_structured', mocked: true })}
+        onSource={vi.fn()}
+      />,
+    );
+    expect(screen.getByText('Inferred from static code')).toBeInTheDocument();
+    expect(screen.getByText('Mocked AI output')).toBeInTheDocument();
+  });
+
+  it('supports click-to-source on sequence diagram and ER diagram plus zoom/fit/fullscreen', () => {
+    const onSource = vi.fn();
+    render(<DiagramIrView diagram={sampleDiagram('sequence')} onSource={onSource} />);
+    fireEvent.click(screen.getByRole('button', { name: /runA\(\)/i }));
+    expect(onSource).toHaveBeenCalledWith('src/a.ts', 1);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Zoom in' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Fit to view' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Full screen' }));
+    expect(screen.getByRole('dialog', { name: /Full screen Sample sequence/i })).toBeInTheDocument();
+    fireEvent.click(screen.getAllByRole('button', { name: 'Close' })[0]);
+  });
+
+  it('falls back to accessible step list on narrow mobile viewports', () => {
+    const original = window.matchMedia;
+    window.matchMedia = vi.fn().mockImplementation((query: string) => ({
+      matches: query.includes('600px'),
+      media: query,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+      onchange: null,
+    }));
+    try {
+      const onSource = vi.fn();
+      render(<DiagramIrView diagram={sampleDiagram('flowchart')} onSource={onSource} />);
+      expect(screen.getByRole('list', { name: /Sample flowchart as a list/i })).toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: 'src/a.ts:L1' }));
+      expect(onSource).toHaveBeenCalledWith('src/a.ts', 1);
+    } finally {
+      window.matchMedia = original;
+    }
+  });
+});

@@ -4,6 +4,82 @@ export interface WikiCitation { id: string; path: string; start_line: number; en
 export interface WikiContent {
   removed?: number; summary: string; sections: { heading: string; body: string }[]; citations: WikiCitation[] }
 export interface WikiDiagram { nodes: { id: string; label: string; path?: string; page_id?: string; own?: boolean }[]; edges: [string, string][] }
+
+export type DiagramType =
+  | 'dependency'
+  | 'architecture'
+  | 'er'
+  | 'flowchart'
+  | 'sequence'
+  | 'decision'
+  | 'dataflow'
+  | 'state';
+export type GroundingKind = 'static_verified' | 'ast_verified' | 'inferred_flow';
+export type DiagramRelation =
+  | 'import'
+  | 'call'
+  | 'reference'
+  | 'http_route'
+  | 'schema_ref'
+  | 'fk'
+  | 'branch'
+  | 'transition'
+  | 'data_read'
+  | 'data_write'
+  | 'inferred_step';
+export type DiagramOutcome = 'normal' | 'success' | 'failure' | 'branch';
+export type DiagramNodeKind =
+  | 'actor'
+  | 'fn'
+  | 'service'
+  | 'store'
+  | 'decision'
+  | 'error'
+  | 'entity'
+  | 'state'
+  | 'layer'
+  | 'route'
+  | 'module';
+
+export interface DiagramEntityAttr { name: string; type: string; pk?: boolean; fk?: boolean }
+export interface DiagramNodeIR {
+  id: string;
+  label: string;
+  kind: DiagramNodeKind;
+  symbol?: string | null;
+  path?: string;
+  line?: number;
+  layer?: string;
+  own?: boolean;
+  citation_id: string;
+  attributes?: DiagramEntityAttr[];
+}
+export interface DiagramEdgeIR {
+  id: string;
+  from: string;
+  to: string;
+  label: string;
+  relation: DiagramRelation;
+  outcome: DiagramOutcome;
+  condition?: string;
+  order?: number;
+  line?: number;
+  citation_id: string;
+  bidirectional?: boolean;
+}
+export interface DiagramIR {
+  id: string;
+  type: DiagramType;
+  title: string;
+  section_id: string;
+  grounding_kind: GroundingKind;
+  source_mode: 'deterministic' | 'ai_structured';
+  mocked?: boolean;
+  nodes: DiagramNodeIR[];
+  edges: DiagramEdgeIR[];
+  citations: WikiCitation[];
+  summary_note?: string;
+}
 export interface WikiPage {
   id: string; title: string; description: string | null; section: string;
   routes?: string[];
