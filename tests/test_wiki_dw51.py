@@ -113,7 +113,8 @@ def test_nested_tool_config_excluded_and_mongoose_er_extracted(tmp_path: Path) -
     assert user_attrs["role"]["field_kind"] == "enum"
     assert user_attrs["address"]["field_kind"] == "relation"
     token_attrs = {a["name"]: a for a in by_name["Token"]["attributes"]}
-    assert token_attrs["user"]["field_kind"] == "fk"
+    assert token_attrs["user"]["field_kind"] == "ref"
+    assert token_attrs["user"]["fk"] is True
     assert any(r["from"] == "Token" and r["to"] == "User" for r in relations)
 
 
@@ -135,8 +136,9 @@ def test_semantic_headings_and_round_robin_file_coverage(tmp_path: Path) -> None
         node = next(f for f in rep.features if "order" in f.title.lower())
         plans = wiki_sections.plan_feature_sections(rep, node, chunks)
         resp_plan = next(s for s in plans if s.kind == "responsibilities")
-        # Adaptive heading uses real exported symbols instead of fixed boilerplate!
-        assert "handleOrder" in resp_plan.title
+        # Natural, human-readable heading with NO raw camelCase function names!
+        assert resp_plan.title.startswith("How ")
+        assert "handleOrder" not in resp_plan.title
         payload = wiki_sections.build_section_payload(resp_plan, idx)
         unique_paths = {e["path"] for e in payload.evidence}
         # Round-robin covers ALL 6 unique files within _MAX_SECTION_ITEMS=14!

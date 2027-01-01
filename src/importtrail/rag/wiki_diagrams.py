@@ -826,7 +826,7 @@ def parse_schema_entities_and_fks(
                         if ref_m:
                             target = ref_m.group(1)
                             ftype = f"ObjectId[{target}]" if is_arr else f"ObjectId→{target}"
-                            fkind = "fk"
+                            fkind = "ref"
                             ln = s_line + s_body[: fm.start()].count("\n")
                             pending_rels.append((model_name, target, f"{fname} → {target}", rel_path, ln, f"{fname}: {f_block[:80]}"))
                         elif is_enum:
@@ -840,7 +840,7 @@ def parse_schema_entities_and_fks(
                             base_t = tm.group(1) if tm else "Object"
                             ftype = f"{base_t}[]" if is_arr else base_t
                             fkind = "scalar"
-                        attrs.append({"name": fname, "type": ftype, "field_kind": fkind, "pk": False, "fk": fkind == "fk"})
+                        attrs.append({"name": fname, "type": ftype, "field_kind": fkind, "pk": False, "fk": fkind in ("fk", "ref")})
                     else:
                         ftype = fhead if fhead != "[" else "array"
                         attrs.append({"name": fname, "type": ftype, "field_kind": "scalar", "pk": False, "fk": False})

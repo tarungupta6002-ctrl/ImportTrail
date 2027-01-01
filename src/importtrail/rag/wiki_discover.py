@@ -743,23 +743,48 @@ def _split_subfeatures(
     if len(buckets) <= 1:
         return ()
 
+    def _meaningful_member_label(items: list[str]) -> str:
+        picked: list[str] = []
+        seen_tok: set[str] = set()
+        for item in sorted(items):
+            p = PurePosixPath(item)
+            raw_tokens = re.split(r"[-_./]", p.stem.lower())
+            if p.stem.lower() in ("index", "route", "page", "layout") and len(p.parts) >= 2:
+                raw_tokens = re.split(r"[-_./]", p.parts[-2].strip("()[]").lower())
+            for tok in raw_tokens:
+                if tok and tok not in _SKIP_LABEL_TOKENS and len(tok) >= 3 and tok not in seen_tok:
+                    seen_tok.add(tok)
+                    picked.append(_human_title(tok))
+                if len(picked) >= 2:
+                    break
+            if len(picked) >= 2:
+                break
+        return " & ".join(picked)
+
+    _generic_sub_titles = frozenset({"general", "component", "components", "core", "ui"})
     subs: list[FeatureNode] = []
     used_titles: set[str] = {parent_title.strip().lower()} if parent_title else set()
     for sub_key, members in sorted(buckets.items(), key=lambda kv: (-len(kv[1]), kv[0])):
         sub_routes = sorted({r for m in members for r in route_by_file.get(m, ())})
         sub_layers = tuple(sorted({file_layers[m] for m in members if m in file_layers}))
         title = _human_title(sub_key)
+        # Replace generic subfeature names ("General", "Part 1", "Part 2", "Component") with evidence-backed labels.
+        is_generic = title.lower() in _generic_sub_titles or bool(re.fullmatch(r"part\s+\d+", title.lower()))
+        if is_generic:
+            better = _meaningful_member_label(members)
+            if better and better.lower() not in used_titles:
+                title = better
         # Prevent duplicate parent-child names (e.g. "Chat" under "Chat").
         if title.lower() in used_titles:
             if sub_routes:
                 title = f"{title} API" if "api" not in title.lower() else f"{title} Routes"
             elif sub_layers == ("ui",):
-                title = "Components" if "components" not in used_titles else "UI Views"
+                title = "UI Views" if "ui views" not in used_titles else f"{title} Views"
             elif len(sub_layers) == 1:
                 layer_label = {"ui": "UI", "http": "Routes", "logic": "Core Logic", "data": "Data", "infra": "Adapters", "cli": "Commands"}[sub_layers[0]]
                 title = layer_label if layer_label.lower() not in used_titles else f"{title} ({layer_label})"
             else:
-                title = "Core" if "core" not in used_titles else f"{title} Module"
+                title = f"{title} Details"
         used_titles.add(title.lower())
         sid = f"{parent_id}-sub-{sha256(sub_key.encode()).hexdigest()[:6]}"
         subs.append(

@@ -131,33 +131,25 @@ def _semantic_section_title(
     symbols: list[str],
     routes: Iterable[str],
 ) -> str:
-    """Derive a concise, feature-specific heading from actual source symbols/routes."""
-    top_syms = list(dict.fromkeys(s for s in symbols if s and len(s) >= 3))[:2]
-    route_list = list(routes)[:1]
+    """Derive a natural, human-readable heading based on actual feature behavior (no raw identifiers)."""
+    del symbols  # Technical identifiers live inside prose, citations, and reference tables.
+    has_routes = bool(list(routes))
     if kind == "responsibilities":
-        if top_syms:
-            return f"How {node_title} works ({', '.join(top_syms)})"
-        return f"How {node_title} is structured"
+        if has_routes:
+            return f"How the {node_title} endpoints work"
+        return f"How {node_title} works"
     if kind == "workflows":
-        if route_list:
-            return f"Execution flow: {route_list[0]}"
-        if top_syms:
-            return f"Workflow: {top_syms[0]} & execution steps"
-        return default_title
+        if has_routes:
+            return f"Request flow in {node_title}"
+        return f"Step-by-step {node_title} workflow"
     if kind == "data_flow":
-        if top_syms:
-            return f"State & data transformations ({top_syms[0]})"
-        return default_title
+        return f"{node_title} state and data flow"
     if kind == "business_rules":
-        if top_syms:
-            return f"Validation & guards ({top_syms[0]})"
-        return default_title
+        return f"{node_title} validation and rules"
     if kind == "error_handling":
-        if top_syms:
-            return f"Error paths & recovery ({top_syms[0]})"
-        return default_title
+        return f"Error handling and recovery in {node_title}"
     if kind == "database":
-        return f"Database interactions in {node_title}"
+        return f"Database schema and updates in {node_title}"
     return default_title
 
 

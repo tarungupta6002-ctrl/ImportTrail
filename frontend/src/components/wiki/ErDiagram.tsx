@@ -9,13 +9,13 @@ interface Props {
   onSource: (path: string, line?: number) => void;
 }
 
-const CARD_W = 216;
-const HEADER_H = 34;
-const ROW_H = 22;
+const CARD_W = 228;
+const HEADER_H = 38;
+const ROW_H = 26;
 
 function cardHeight(node: DiagramNodeIR): number {
   const rows = Math.max(node.attributes?.length ?? 0, 1);
-  return HEADER_H + rows * ROW_H + 10;
+  return HEADER_H + rows * ROW_H + 18;
 }
 
 export function ErDiagram({ diagram, zoom, onSource }: Props) {
@@ -36,7 +36,7 @@ export function ErDiagram({ diagram, zoom, onSource }: Props) {
 
   const layout = useMemo(() => {
     const g = new dagre.graphlib.Graph();
-    g.setGraph({ rankdir: 'LR', nodesep: 46, ranksep: 120, marginx: 28, marginy: 28 });
+    g.setGraph({ rankdir: 'LR', nodesep: 54, ranksep: 132, marginx: 32, marginy: 32 });
     g.setDefaultEdgeLabel(() => ({}));
     diagram.nodes.forEach((n) => g.setNode(n.id, { width: CARD_W, height: cardHeight(n) }));
     diagram.edges.forEach((e) => g.setEdge(e.from, e.to));
@@ -51,14 +51,14 @@ export function ErDiagram({ diagram, zoom, onSource }: Props) {
     const info = g.graph();
     return {
       placed,
-      width: Math.max((info.width ?? 400) + 32, 380),
-      height: Math.max((info.height ?? 260) + 32, 220),
+      width: Math.max((info.width ?? 400) + 40, 420),
+      height: Math.max((info.height ?? 280) + 48, 250),
     };
   }, [diagram]);
 
   // Fit entire ER graph cleanly into the reading column when zoom is at Fit (1.0).
   const fitScale = Math.min(1, containerW / layout.width);
-  const effectiveScale = zoom === 1 ? Math.max(fitScale, 0.58) : zoom;
+  const effectiveScale = zoom === 1 ? Math.max(fitScale, 0.68) : zoom;
   const markerId = `er-arrow-${diagram.id.replace(/[^a-zA-Z0-9_-]/g, '')}`;
 
   return (
@@ -133,7 +133,7 @@ export function ErDiagram({ diagram, zoom, onSource }: Props) {
                 key={node.id}
                 type="button"
                 className="wiki-er-card"
-                style={{ left: box.x, top: box.y, width: box.w, height: box.h }}
+                style={{ left: box.x, top: box.y, width: box.w, minHeight: box.h }}
                 onClick={() => { if (node.path) onSource(node.path, node.line); }}
                 title={node.path ? `${node.path}:${node.line ?? 1}` : node.label}
               >
@@ -152,6 +152,7 @@ export function ErDiagram({ diagram, zoom, onSource }: Props) {
                           <span className="wiki-er-name">
                             {fkind === 'pk' && <em className="wiki-er-key pk">PK</em>}
                             {fkind === 'fk' && <em className="wiki-er-key fk">FK</em>}
+                            {fkind === 'ref' && <em className="wiki-er-key ref">REF</em>}
                             {fkind === 'relation' && <em className="wiki-er-key rel">REL</em>}
                             {fkind === 'enum' && <em className="wiki-er-key enum">ENUM</em>}
                             {attr.name}

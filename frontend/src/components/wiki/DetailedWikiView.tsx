@@ -283,26 +283,29 @@ export function DetailedWikiView({ root, model, reason, onRunLexicalIndex, onSel
           )}
         </div>
         {wiki && model && (
-          <div className="wiki-v2-gen-actions">
-            <label className="wiki-v2-sub-toggle" title="Include child subfeatures in generation preview (off by default to minimize requests)">
-              <input
-                type="checkbox"
-                checked={includeSubfeatures}
-                disabled={Boolean(busy)}
-                onChange={(e) => setIncludeSubfeatures(e.target.checked)}
-              />
-              Include subfeatures
-            </label>
-            <button type="button" className="button button-ghost" disabled={Boolean(busy) || !activePage} onClick={() => openPreview('current')}>
-              Generate feature
-            </button>
-            <button type="button" className="button button-ghost" disabled={Boolean(busy) || selectedIds.size === 0} onClick={() => openPreview('selected')}>
-              Generate selected ({selectedIds.size})
-            </button>
-            <button type="button" className="button button-ghost" disabled={Boolean(busy)} onClick={() => openPreview('all')}>
-              Generate all
-            </button>
-          </div>
+          <details className="wiki-v2-gen-details" open={typeof window !== 'undefined' && window.innerWidth > 900}>
+            <summary className="button button-ghost wiki-mini-btn">Generate options</summary>
+            <div className="wiki-v2-gen-actions">
+              <label className="wiki-v2-sub-toggle" title="Include child subfeatures in generation preview (off by default to minimize requests)">
+                <input
+                  type="checkbox"
+                  checked={includeSubfeatures}
+                  disabled={Boolean(busy)}
+                  onChange={(e) => setIncludeSubfeatures(e.target.checked)}
+                />
+                Include subfeatures
+              </label>
+              <button type="button" className="button button-ghost wiki-mini-btn" disabled={Boolean(busy) || !activePage} onClick={() => openPreview('current')}>
+                Generate feature
+              </button>
+              <button type="button" className="button button-ghost wiki-mini-btn" disabled={Boolean(busy) || selectedIds.size === 0} onClick={() => openPreview('selected')}>
+                Generate selected ({selectedIds.size})
+              </button>
+              <button type="button" className="button button-ghost wiki-mini-btn" disabled={Boolean(busy)} onClick={() => openPreview('all')}>
+                Generate all
+              </button>
+            </div>
+          </details>
         )}
         {wiki && !model && reason && <span className="wiki-note">{reason}</span>}
       </div>
@@ -440,7 +443,19 @@ export function DetailedWikiView({ root, model, reason, onRunLexicalIndex, onSel
                     ))}
                   </div>
                 ) : sec.requires_ai ? (
-                  <p className="wiki-note">AI explanation not yet generated. Deterministic tables and grounded diagrams below require zero AI calls.</p>
+                  <div className="wiki-v2-ungenerated">
+                    <span className="wiki-note">Explanation not yet generated. Preview cost &amp; redacted excerpts before any AI call.</span>
+                    {model && (
+                      <button
+                        type="button"
+                        className="button button-ghost wiki-mini-btn"
+                        disabled={Boolean(busy)}
+                        onClick={() => openPreview('current')}
+                      >
+                        Generate explanation
+                      </button>
+                    )}
+                  </div>
                 ) : null}
 
                 {sec.table && (

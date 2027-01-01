@@ -44,7 +44,7 @@ export type DiagramNodeKind =
 export interface DiagramEntityAttr {
   name: string;
   type: string;
-  field_kind?: 'pk' | 'fk' | 'relation' | 'enum' | 'scalar';
+  field_kind?: 'pk' | 'fk' | 'ref' | 'relation' | 'enum' | 'scalar';
   pk?: boolean;
   fk?: boolean;
 }

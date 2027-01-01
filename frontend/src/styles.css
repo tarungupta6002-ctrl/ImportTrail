@@ -1020,7 +1020,15 @@ ol.chat-md-list { list-style: decimal; }
 .wiki-er-key.enum { background: color-mix(in srgb, var(--diag-success) 18%, transparent); color: var(--diag-success); }
 .wiki-v2-root { display: grid; gap: .9rem; margin-top: .75rem; min-width: 0; }
 .wiki-v2-toolbar { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: .6rem; padding: .6rem .75rem; border: 1px solid var(--line-subtle); border-radius: 6px; background: var(--surface-2); }
-.wiki-v2-meta, .wiki-v2-gen-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .45rem; }
+.wiki-v2-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .45rem; padding: .45rem .65rem; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); margin-bottom: .75rem; }
+.wiki-v2-meta, .wiki-v2-gen-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; }
+.wiki-v2-gen-details summary { list-style: none; cursor: pointer; }
+.wiki-v2-gen-details[open] .wiki-v2-gen-actions { margin-top: .35rem; }
+.wiki-v2-ungenerated { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem; padding: .5rem .7rem; border: 1px dashed var(--border); border-radius: 6px; margin: .35rem 0 .65rem; }
+.wiki-er-card { height: auto !important; overflow: visible !important; }
+.wiki-er-row { min-height: 24px; padding: 2px 0; }
+.wiki-er-key.ref { background: rgba(14, 165, 233, .16); color: #0284c7; }
+[data-theme='dark'] .wiki-er-key.ref { background: rgba(56, 189, 248, .22); color: #7dd3fc; }
 .wiki-v2-sub-toggle { display: inline-flex; align-items: center; gap: .3rem; font-size: .78rem; color: var(--muted); cursor: pointer; }
 .wiki-v2-sub-toggle input[type='checkbox'] { margin: 0; }
 .wiki-v2-reader-mode { position: fixed; inset: 0; z-index: 60; overflow-y: auto; background: var(--bg); padding: 1.25rem clamp(1rem, 3vw, 2.5rem); }
