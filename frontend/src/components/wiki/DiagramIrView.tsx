@@ -353,10 +353,10 @@ export function DiagramIrView({ diagram, onSource }: Props) {
     if (isCustomSvg || typeof ResizeObserver === 'undefined') return;
     const el = flowWrapRef.current;
     if (!el) return;
-    let lastBucket = Math.round(el.clientWidth / 80);
+    let lastBucket = Math.round(el.clientWidth / 48);
     const observer = new ResizeObserver((entries) => {
       const w = entries[0]?.contentRect?.width ?? 0;
-      const next = Math.round(w / 80);
+      const next = Math.round(w / 48);
       if (next > 0 && next !== lastBucket) {
         lastBucket = next;
         setFitBucket(next);
