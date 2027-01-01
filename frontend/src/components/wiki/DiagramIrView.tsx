@@ -180,7 +180,9 @@ function StepList({ diagram, onSource }: { diagram: DiagramIR; onSource: (path: 
 export function DiagramIrView({ diagram, onSource }: Props) {
   const [full, setFull] = useState(false);
   const [zoom, setZoom] = useState(1);
-  const [mobileMode, setMobileMode] = useState<'interactive' | 'list'>('interactive');
+  const [mobileMode, setMobileMode] = useState<'interactive' | 'list'>(() =>
+    (typeof window !== 'undefined' && window.matchMedia?.(NARROW_QUERY).matches) ? 'list' : 'interactive',
+  );
   const dialogRef = useRef<HTMLDialogElement>(null);
   const narrow = useNarrowViewport();
   const safeSource = onSource ?? (() => {});
@@ -293,10 +295,17 @@ export function DiagramIrView({ diagram, onSource }: Props) {
       </figcaption>
 
       {(diagram.purpose || diagram.explanation) && (
-        <div className="wiki-diag-purpose">
-          {diagram.purpose && <span>{diagram.purpose}</span>}
-          {diagram.explanation && <small>{diagram.explanation}</small>}
-        </div>
+        narrow ? (
+          <details className="wiki-diag-purpose wiki-diag-details">
+            <summary>{diagram.purpose ?? 'About this diagram'}</summary>
+            {diagram.explanation && <small>{diagram.explanation}</small>}
+          </details>
+        ) : (
+          <div className="wiki-diag-purpose">
+            {diagram.purpose && <span>{diagram.purpose}</span>}
+            {diagram.explanation && <small>{diagram.explanation}</small>}
+          </div>
+        )
       )}
 
       <div className="wiki-diagram">

@@ -573,12 +573,16 @@ def parse_schema_entities_and_fks(
             for m in _PRISMA_MODEL_RE.finditer(text):
                 name, body = m.group(1), m.group(2)
                 start_line = text[: m.start()].count("\n") + 1
-                # Identify TRUE scalar foreign key columns explicitly referenced in @relation(fields: [...]).
+                # Identify TRUE scalar foreign key columns & composite @@id([...]) primary keys.
                 fk_columns: set[str] = set()
+                pk_columns: set[str] = set()
                 for raw_line in body.splitlines():
                     rf = _PRISMA_REL_FIELDS_RE.search(raw_line)
                     if rf:
                         fk_columns.update(col.strip() for col in rf.group(1).split(",") if col.strip())
+                    cid_m = re.search(r"@@id\s*\(\s*\[([^\]]+)\]", raw_line)
+                    if cid_m:
+                        pk_columns.update(col.strip() for col in cid_m.group(1).split(",") if col.strip())
 
                 attrs: list[dict[str, Any]] = []
                 for offset, raw_line in enumerate(body.splitlines(), start=1):
@@ -589,7 +593,7 @@ def parse_schema_entities_and_fks(
                     if not fm:
                         continue
                     fname, ftype, mod, rest = fm.groups()
-                    is_pk = "@id" in rest
+                    is_pk = "@id" in rest or fname in pk_columns
                     is_enum = ftype in known_enums
                     is_relation = (not is_enum) and (ftype in known_entities or "@relation" in rest)
                     is_fk = fname in fk_columns
@@ -613,7 +617,6 @@ def parse_schema_entities_and_fks(
                             lbl = f"{rf.group(1).strip()} → {rr.group(1).strip()} (N:1)"
                             pending_rels.append((name, ftype, lbl, rel_path, start_line + offset, stripped))
                         elif mod == "[]":
-                            # Only emit 1:N if the child model lacks explicit fields: pointing back.
                             pending_rels.append((name, ftype, f"{fname} (1:N)", rel_path, start_line + offset, stripped))
                 entities.append({"name": name, "path": rel_path, "line": start_line, "attributes": attrs[:12], "code": m.group(0)[:1200]})
 
@@ -622,11 +625,15 @@ def parse_schema_entities_and_fks(
                 name, body = m.group(1), m.group(2)
                 start_line = text[: m.start()].count("\n") + 1
                 fk_cols: set[str] = set()
+                pk_cols: set[str] = set()
                 for raw_line in body.splitlines():
                     fk_m = _SQL_FK_RE.search(raw_line)
                     if fk_m:
                         fk_cols.add(fk_m.group(1))
                         pending_rels.append((name, fk_m.group(2), f"{fk_m.group(1)} → {fk_m.group(3)}", rel_path, start_line, raw_line.strip()))
+                    cpk_m = re.search(r"PRIMARY\s+KEY\s*\(([^)]+)\)", raw_line, re.I)
+                    if cpk_m:
+                        pk_cols.update(c.strip().strip('"`[]') for c in cpk_m.group(1).split(",") if c.strip())
                 attrs = []
                 for offset, raw_line in enumerate(body.splitlines(), start=1):
                     stripped = raw_line.strip().rstrip(",")
@@ -637,7 +644,7 @@ def parse_schema_entities_and_fks(
                     inline_fk = _SQL_INLINE_FK_RE.match(stripped)
                     if inline_fk:
                         col, ctype, ref_tbl = inline_fk.groups()
-                        is_pk = "PRIMARY KEY" in stripped.upper()
+                        is_pk = "PRIMARY KEY" in stripped.upper() or col in pk_cols
                         attrs.append({"name": col, "type": ctype, "field_kind": "pk" if is_pk else "fk", "pk": is_pk, "fk": True})
                         pending_rels.append((name, ref_tbl, f"{col} (FK)", rel_path, start_line + offset, stripped))
                         continue
@@ -645,7 +652,7 @@ def parse_schema_entities_and_fks(
                     if len(parts) >= 2:
                         col = parts[0].strip('"`[]')
                         ctype = parts[1]
-                        is_pk = "PRIMARY KEY" in stripped.upper()
+                        is_pk = "PRIMARY KEY" in stripped.upper() or col in pk_cols
                         is_fk = col in fk_cols
                         is_enum = ctype in known_enums
                         fkind = "pk" if is_pk else ("fk" if is_fk else ("enum" if is_enum else "scalar"))
@@ -703,6 +710,34 @@ def parse_schema_entities_and_fks(
                 if tail_seg:
                     col_chunks.append((seg_start, tail_seg))
 
+                # Inspect optional Drizzle 3rd-arg table constraint callback for composite PK & FK!
+                close_brace = brace_idx + len(body) + 1
+                tail_after = text[close_brace : min(len(text), close_brace + 900)]
+                extra_pk_cols: set[str] = set()
+                extra_fk_cols: set[str] = set()
+                # Stop at closing ");" of pgTable(...) call so constraints never leak across tables!
+                call_end = tail_after.find(");")
+                constraint_zone = tail_after[:call_end] if call_end != -1 else tail_after
+                for pk_m in re.finditer(r"primaryKey\s*\(\s*\{[^}]*columns\s*:\s*\[([^\]]+)\]", constraint_zone):
+                    for col_ref in re.findall(r"\.\s*(\w+)", pk_m.group(1)):
+                        extra_pk_cols.add(col_ref)
+                for fk_m in re.finditer(
+                    r"foreignKey\s*\(\s*\{([\s\S]*?)\}\s*\)", constraint_zone
+                ):
+                    fk_body = fk_m.group(1)
+                    cols_m = re.search(r"columns\s*:\s*\[([^\]]+)\]", fk_body)
+                    refs_m = re.search(r"foreignColumns\s*:\s*\[([^\]]+)\]", fk_body)
+                    if cols_m and refs_m:
+                        local_cols = re.findall(r"\.\s*(\w+)", cols_m.group(1))
+                        remote_pairs = re.findall(r"(\w+)\s*\.\s*(\w+)", refs_m.group(1))
+                        extra_fk_cols.update(local_cols)
+                        if remote_pairs:
+                            ref_var, ref_col = remote_pairs[0]
+                            ref_tbl = var_to_table.get(ref_var, ref_var)
+                            lbl = f"{', '.join(local_cols)} → {ref_col}"
+                            ln = start_line + text[m.start() : close_brace + fk_m.start()].count("\n")
+                            pending_rels.append((table_name, ref_tbl, lbl, rel_path, ln, re.sub(r"\s+", " ", fk_m.group(0))[:120]))
+
                 attrs = []
                 for rel_ln, seg in col_chunks:
                     if seg.startswith("//"):
@@ -711,10 +746,10 @@ def parse_schema_entities_and_fks(
                     if not cm:
                         continue
                     col_name, col_fn, _args, rest = cm.groups()
-                    is_pk = ".primaryKey(" in rest
+                    is_pk = ".primaryKey(" in rest or col_name in extra_pk_cols
                     is_enum = col_fn in known_enums or "enum:" in _args
                     ref_m = _DRIZZLE_REF_RE.search(rest)
-                    is_fk = bool(ref_m)
+                    is_fk = bool(ref_m) or col_name in extra_fk_cols
                     fkind = "pk" if is_pk else ("fk" if is_fk else ("enum" if is_enum else "scalar"))
                     attrs.append({"name": col_name, "type": col_fn, "field_kind": fkind, "pk": is_pk, "fk": is_fk})
                     if ref_m:
@@ -1138,11 +1173,14 @@ def build_sequence_diagram(
         outgoing[e.source].append(e)
         incoming_cnt[e.target] += 1
 
-    # Choose the strongest single entry point (UI/CLI/HTTP first, zero incoming, deepest reach!).
-    def _bfs_chain(start: str) -> list[CrossLayerEdge]:
+    # Choose the strongest single entry point with TRUE multi-hop depth (>= 2 sequential hops: A -> B -> C!).
+    # Flat fan-out (A -> B, A -> C, A -> D) does NOT prove execution order and MUST become
+    # an Interaction Map ("dependency"), NOT a fake numbered sequence diagram!
+    def _bfs_chain(start: str) -> tuple[list[CrossLayerEdge], int]:
         visited = {start}
         q: deque[tuple[str, int]] = deque([(start, 0)])
         chain: list[CrossLayerEdge] = []
+        max_depth = 0
         while q and len(chain) < 10:
             cur, depth = q.popleft()
             if depth >= 4:
@@ -1152,13 +1190,16 @@ def build_sequence_diagram(
                     continue
                 visited.add(edge.target)
                 chain.append(edge)
-                q.append((edge.target, depth + 1))
+                next_depth = depth + 1
+                max_depth = max(max_depth, next_depth)
+                q.append((edge.target, next_depth))
                 if len(chain) >= 10:
                     break
-        return chain
+        return chain, max_depth
 
     best_entry = ""
     best_chain: list[CrossLayerEdge] = []
+    best_depth = 0
     for candidate in sorted(
         outgoing.keys(),
         key=lambda p: (
@@ -1168,11 +1209,12 @@ def build_sequence_diagram(
             p,
         ),
     ):
-        chain = _bfs_chain(candidate)
+        chain, max_depth = _bfs_chain(candidate)
         participants = {candidate} | {e.target for e in chain}
-        if len(participants) >= 3 and len(chain) > len(best_chain):
+        if len(participants) >= 3 and (max_depth > best_depth or (max_depth == best_depth and len(chain) > len(best_chain))):
             best_entry = candidate
             best_chain = chain
+            best_depth = max_depth
 
     if not best_entry or len(best_chain) < 2:
         return None
@@ -1186,6 +1228,9 @@ def build_sequence_diagram(
     kept_edges = [e for e in best_chain if e.source in kept and e.target in kept]
     if len(ordered_paths) < 3 or len(kept_edges) < 2:
         return None
+
+    # Only emit a numbered Sequence Diagram when an actual multi-hop chain (depth >= 2) exists!
+    is_true_sequence = best_depth >= 2
 
     ev_list: list[dict[str, Any]] = []
     ev_map: dict[tuple[str, int, int, str], str] = {}
@@ -1213,7 +1258,7 @@ def build_sequence_diagram(
         )
 
     edges: list[dict[str, Any]] = []
-    for order, e in enumerate(kept_edges, start=1):
+    for idx, e in enumerate(kept_edges, start=1):
         src_lines = _read_source_lines(root, e.source)
         ln = e.line or 1
         cid = _make_citation(
@@ -1225,34 +1270,52 @@ def build_sequence_diagram(
             e.detail if e.kind == "http_route" and e.detail
             else (_human_action(e.detail) if e.kind == "call" and e.detail else "references schema")
         )
-        edges.append(
-            {
-                "id": f"s{order}",
-                "from": nid_by_path[e.source],
-                "to": nid_by_path[e.target],
-                "label": _clip(lbl, 38),
-                "relation": e.kind if e.kind in _VALID_RELATIONS else "reference",
-                "outcome": "normal",
-                "verified": e.kind in ("http_route", "call", "schema_ref"),
-                "order": order,
-                "line": ln,
-                "citation_id": cid,
-            }
-        )
+        edge_obj: dict[str, Any] = {
+            "id": f"s{idx}",
+            "from": nid_by_path[e.source],
+            "to": nid_by_path[e.target],
+            "label": _clip(lbl, 38),
+            "relation": e.kind if e.kind in _VALID_RELATIONS else "reference",
+            "outcome": "normal",
+            "verified": e.kind in ("http_route", "call", "schema_ref"),
+            "line": ln,
+            "citation_id": cid,
+        }
+        # Only assign step numbers when a real multi-hop chain supports ordering!
+        if is_true_sequence:
+            edge_obj["order"] = idx
+        edges.append(edge_obj)
 
+    if is_true_sequence:
+        return {
+            "id": _diag_id(node.id, "sequence", f"{section_id}:{best_entry}"),
+            "type": "sequence",
+            "title": f"{_short_label(best_entry)} — Multi-Hop Call Chain",
+            "purpose": f"Traces verified multi-hop calls, HTTP routes, and schema links starting at {_short_label(best_entry)}.",
+            "explanation": "Every step follows a real directed multi-hop chain (A → B → C). Ordering reflects call depth, not a runtime trace.",
+            "section_id": section_id,
+            "grounding_kind": "partial_verified",
+            "source_mode": "deterministic",
+            "nodes": nodes,
+            "edges": edges,
+            "citations": ev_list,
+            "summary_note": "Multi-hop static call chain (not a runtime trace).",
+        }
+
+    # Flat fan-out -> honest unnumbered Interaction Map (type="dependency")!
     return {
-        "id": _diag_id(node.id, "sequence", f"{section_id}:{best_entry}"),
-        "type": "sequence",
-        "title": f"{_short_label(best_entry)} — Reachable Call Sequence",
-        "purpose": f"Traces verified outgoing calls, HTTP routes, and schema links reachable from {_short_label(best_entry)}.",
-        "explanation": "Single-entry BFS traversal: every participant is reachable from the entry file. Step numbers reflect BFS depth, not a runtime trace.",
+        "id": _diag_id(node.id, "dependency", f"{section_id}:map:{best_entry}"),
+        "type": "dependency",
+        "title": f"{_short_label(best_entry)} — Interaction Map",
+        "purpose": f"Shows independent outgoing actions, routes, and references initiated by {_short_label(best_entry)}.",
+        "explanation": "These actions are independent siblings without multi-hop ordering evidence, so no execution sequence is assumed.",
         "section_id": section_id,
-        "grounding_kind": "partial_verified",
+        "grounding_kind": "static_verified",
         "source_mode": "deterministic",
         "nodes": nodes,
         "edges": edges,
         "citations": ev_list,
-        "summary_note": "Reachable dependency/call chain (not a runtime trace).",
+        "summary_note": "Unordered interaction map (independent actions — not a sequential workflow).",
     }
 
 

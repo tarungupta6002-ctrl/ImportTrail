@@ -119,12 +119,13 @@ describe('DiagramIrView (Phase DW-3)', () => {
     try {
       const onSource = vi.fn();
       render(<DiagramIrView diagram={sampleDiagram('flowchart')} onSource={onSource} />);
-      // Defaults to Interactive view on mobile with toggle to accessible List view.
-      expect(screen.getByRole('button', { name: 'Interactive' })).toBeInTheDocument();
-      fireEvent.click(screen.getByRole('button', { name: 'List view' }));
+      // Defaults to readable List view on narrow mobile with toggle to Interactive pan/zoom canvas.
       expect(screen.getByRole('list', { name: /Sample flowchart as a list/i })).toBeInTheDocument();
       fireEvent.click(screen.getByRole('button', { name: 'src/a.ts:L1' }));
       expect(onSource).toHaveBeenCalledWith('src/a.ts', 1);
+      expect(screen.getByRole('button', { name: 'Interactive' })).toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: 'Interactive' }));
+      expect(screen.queryByRole('list', { name: /Sample flowchart as a list/i })).not.toBeInTheDocument();
     } finally {
       window.matchMedia = original;
     }

@@ -198,3 +198,79 @@ def test_detailed_wiki_preview_consent_generate_cache_and_api_gating(
         )
         assert out2["cached"] is True
         assert provider.calls == 1
+
+
+def test_flat_fanout_becomes_interaction_map_not_sequence(tmp_path: Path) -> None:
+    (tmp_path / "package.json").write_text(json.dumps({"name": "fanout"}), encoding="utf-8")
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "routes_a.ts").write_text("export function register(app: any) { app.get('/api/one', () => 1); }\n", encoding="utf-8")
+    (tmp_path / "src" / "routes_b.ts").write_text("export function register(app: any) { app.get('/api/two', () => 2); }\n", encoding="utf-8")
+    (tmp_path / "src" / "routes_c.ts").write_text("export function register(app: any) { app.get('/api/three', () => 3); }\n", encoding="utf-8")
+    (tmp_path / "src" / "ui.tsx").write_text(
+        "export function Panel() {\n"
+        "  fetch('/api/one');\n"
+        "  fetch('/api/two');\n"
+        "  fetch('/api/three');\n"
+        "}\n",
+        encoding="utf-8",
+    )
+    db = tmp_path / "idx.sqlite3"
+    index_codebase_lexical(tmp_path, database_path=db)
+    with open_lexical_index(tmp_path, database_path=db) as idx:
+        rep = wiki_discover.discover_repository(idx)
+        combined = wiki_discover.FeatureNode(
+            id="f-ui", title="UI", domain="User Interface", level=2, tier="primary", page_group=0,
+            files=("src/ui.tsx", "src/routes_a.ts", "src/routes_b.ts", "src/routes_c.ts"),
+        )
+        diag = wiki_diagrams.build_sequence_diagram(rep, combined, tmp_path)
+    assert diag is not None
+    # Independent flat fan-out MUST be an unnumbered Interaction Map ("dependency"), NOT a sequence!
+    assert diag["type"] == "dependency"
+    assert "Interaction Map" in diag["title"]
+    assert all("order" not in e for e in diag["edges"])
+
+
+def test_composite_primary_keys_and_drizzle_table_level_fk(tmp_path: Path) -> None:
+    (tmp_path / "schema.ts").write_text(
+        "export const docs = pgTable('Document', {\n"
+        "  id: uuid('id').notNull(),\n"
+        "  createdAt: timestamp('createdAt').notNull(),\n"
+        "}, (table) => ({ pk: primaryKey({ columns: [table.id, table.createdAt] }) }));\n"
+        "export const notes = pgTable('Note', {\n"
+        "  docId: uuid('docId').notNull(),\n"
+        "  docCreatedAt: timestamp('docCreatedAt').notNull(),\n"
+        "}, (table) => ({ fk: foreignKey({ columns: [table.docId, table.docCreatedAt], foreignColumns: [docs.id, docs.createdAt] }) }));\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "schema.prisma").write_text(
+        "model Pair {\n  a String\n  b String\n  @@id([a, b])\n}\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "schema.sql").write_text(
+        "CREATE TABLE links (\n  src_id INT NOT NULL,\n  dst_id INT NOT NULL,\n  PRIMARY KEY (src_id, dst_id)\n);\n",
+        encoding="utf-8",
+    )
+    entities, relations = wiki_diagrams.parse_schema_entities_and_fks(
+        ["schema.ts", "schema.prisma", "schema.sql"], tmp_path
+    )
+    doc = next(e for e in entities if e["name"] == "Document")
+    assert all(a["field_kind"] == "pk" for a in doc["attributes"])
+    note = next(e for e in entities if e["name"] == "Note")
+    assert all(a["field_kind"] == "fk" for a in note["attributes"])
+    assert any(r["from"] == "Note" and r["to"] == "Document" for r in relations)
+    pair = next(e for e in entities if e["name"] == "Pair")
+    assert all(a["field_kind"] == "pk" for a in pair["attributes"])
+    links = next(e for e in entities if e["name"] == "links")
+    assert all(a["field_kind"] == "pk" for a in links["attributes"])
+
+
+def test_duplicate_parent_child_subfeature_titles_disambiguated() -> None:
+    paths = [f"src/chat/chat/file{i}.tsx" for i in range(6)] + [f"src/chat/helpers/h{i}.ts" for i in range(6)]
+    subs = wiki_discover._split_subfeatures(
+        "feat-chat", "Features & APIs", paths,
+        {p: ("ui" if p.endswith(".tsx") else "logic") for p in paths},
+        {}, {}, "primary", 0, parent_title="Chat",
+    )
+    titles = [s.title for s in subs]
+    assert "Chat" not in titles
+    assert len(set(t.lower() for t in titles)) == len(titles)

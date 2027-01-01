@@ -56,7 +56,7 @@ export function SequenceDiagram({ diagram, zoom, onSource }: Props) {
         aria-label={`${diagram.title} sequence diagram`}
         width={zoom === 1 ? '100%' : Math.round(rawW * zoom)}
         height={zoom === 1 ? undefined : Math.round(rawH * zoom)}
-        style={zoom === 1 ? { maxWidth: `${rawW}px`, height: 'auto' } : undefined}
+        style={zoom === 1 ? { minWidth: `${Math.min(rawW, Math.round(rawW * 0.72))}px`, maxWidth: `${rawW}px`, height: 'auto' } : undefined}
         viewBox={`0 0 ${rawW} ${rawH}`}
       >
         <defs>

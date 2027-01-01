@@ -529,6 +529,7 @@ def _split_subfeatures(
     imports_map: Mapping[str, set[str]],
     tier: Literal["primary", "secondary"],
     page_group: int,
+    parent_title: str = "",
 ) -> tuple[FeatureNode, ...]:
     """Deterministically split an oversized feature (>10 files) into non-fragmented subfeatures."""
     if len(paths) <= _SUBFEATURE_SPLIT_FILES:
@@ -598,14 +599,28 @@ def _split_subfeatures(
         return ()
 
     subs: list[FeatureNode] = []
+    used_titles: set[str] = {parent_title.strip().lower()} if parent_title else set()
     for sub_key, members in sorted(buckets.items(), key=lambda kv: (-len(kv[1]), kv[0])):
         sub_routes = sorted({r for m in members for r in route_by_file.get(m, ())})
         sub_layers = tuple(sorted({file_layers[m] for m in members if m in file_layers}))
+        title = _human_title(sub_key)
+        # Prevent duplicate parent-child names (e.g. "Chat" under "Chat").
+        if title.lower() in used_titles:
+            if sub_routes:
+                title = f"{title} API" if "api" not in title.lower() else f"{title} Routes"
+            elif sub_layers == ("ui",):
+                title = "Components" if "components" not in used_titles else "UI Views"
+            elif len(sub_layers) == 1:
+                layer_label = {"ui": "UI", "http": "Routes", "logic": "Core Logic", "data": "Data", "infra": "Adapters", "cli": "Commands"}[sub_layers[0]]
+                title = layer_label if layer_label.lower() not in used_titles else f"{title} ({layer_label})"
+            else:
+                title = "Core" if "core" not in used_titles else f"{title} Module"
+        used_titles.add(title.lower())
         sid = f"{parent_id}-sub-{sha256(sub_key.encode()).hexdigest()[:6]}"
         subs.append(
             FeatureNode(
                 id=sid,
-                title=_human_title(sub_key),
+                title=title,
                 domain=domain,
                 level=3,
                 tier=tier,
@@ -955,13 +970,14 @@ def discover_repository(index: SQLiteIndex) -> DiscoveryReport:
         )
         tier: Literal["primary", "secondary"] = "primary" if idx < _PRIMARY_TIER_LIMIT else "secondary"
         page_group = idx // _PRIMARY_TIER_LIMIT
+        feat_title = _human_title(key)
         subfeatures = _split_subfeatures(
-            fid, domain, members, file_layers, route_by_file, imports_out, tier, page_group
+            fid, domain, members, file_layers, route_by_file, imports_out, tier, page_group, parent_title=feat_title
         )
         features.append(
             FeatureNode(
                 id=fid,
-                title=_human_title(key),
+                title=feat_title,
                 domain=domain,
                 level=2,
                 tier=tier,
