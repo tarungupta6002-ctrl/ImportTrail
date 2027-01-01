@@ -1,5 +1,5 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { beforeAll, describe, expect, it, vi } from 'vitest';
+import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { DetailedWiki, DetailedWikiPreview } from '../../api/wiki';
 import { DetailedWikiView } from './DetailedWikiView';
 
@@ -120,6 +120,10 @@ const SAMPLE_PREVIEW: DetailedWikiPreview = {
   max_cost_usd: 0.0024,
 };
 
+beforeEach(() => {
+  window.location.hash = '';
+});
+
 describe('DetailedWikiView (Phase DW-4)', () => {
   it('loads hierarchy, navigates pages, previews cost, requires consent, and generates section', async () => {
     vi.mocked(readDetailedWiki).mockResolvedValue(SAMPLE_WIKI);
@@ -148,8 +152,8 @@ describe('DetailedWikiView (Phase DW-4)', () => {
     fireEvent.click(confirmBtn);
     await waitFor(() => expect(generateDetailedSection).toHaveBeenCalledTimes(1));
 
-    // Switch to Alpha page -> deterministic API reference table renders.
-    fireEvent.click(screen.getByRole('button', { name: /Alpha/i }));
+    // Switch to Alpha page via Next button -> deterministic API reference table renders.
+    fireEvent.click(screen.getByRole('button', { name: /Alpha →/i }));
     expect(screen.getByText('/alpha')).toBeInTheDocument();
   });
 
@@ -211,5 +215,69 @@ describe('DetailedWikiView (Phase DW-4)', () => {
       ['overview'],
       false,
     );
+  });
+
+  it('supports Reader mode toggle, Escape exit, breadcrumbs, prev/next and collapsible symbol table', async () => {
+    const manySymbols = Array.from({ length: 10 }, (_, i) => ({
+      symbol: i === 0 ? '_internalHelper' : `publicFn${i}`,
+      kind: i === 0 ? 'function' : 'function',
+      path: `src/f${i}.ts`,
+      lines: `L1-L${i + 2}`,
+    }));
+    vi.mocked(readDetailedWiki).mockResolvedValue({
+      ...SAMPLE_WIKI,
+      pages: [
+        ...SAMPLE_WIKI.pages,
+        {
+          page_id: 'feat-symbols',
+          title: 'Symbol Demo',
+          domain: 'Core Modules',
+          level: 2,
+          tier: 'primary',
+          page_group: 0,
+          parent_id: null,
+          files: ['src/f0.ts'],
+          shared_files: [],
+          routes: [],
+          related_ids: [],
+          sections: [
+            {
+              section_id: 'feat-symbols:symbols',
+              kind: 'symbols',
+              title: 'Functions & classes',
+              level: 3,
+              files: ['src/f0.ts'],
+              suggested_diagrams: [],
+              has_table: true,
+              requires_ai: false,
+              table: { columns: ['symbol', 'kind', 'path', 'lines'], rows: manySymbols },
+              content: null,
+              diagrams: [],
+            },
+          ],
+        },
+      ],
+    });
+    const onIndex = vi.fn().mockResolvedValue({ indexed: true });
+    render(<DetailedWikiView root="/repo" model="gemini-3.1-flash-lite" reason={null} onRunLexicalIndex={onIndex} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Load Detailed Wiki' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Reader mode' })).toBeInTheDocument());
+
+    fireEvent.click(screen.getByRole('button', { name: 'Reader mode' }));
+    expect(screen.getByRole('button', { name: '← Return to Studio' })).toBeInTheDocument();
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(screen.getByRole('button', { name: 'Reader mode' })).toBeInTheDocument();
+
+    // Navigate via next button to Alpha, then Symbol Demo
+    fireEvent.click(screen.getByRole('button', { name: /Alpha →/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Symbol Demo →/i }));
+    // Symbol table starts collapsed by default with public-first preview!
+    const toggle = screen.getByRole('button', { name: /Show 10 symbol/i });
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    fireEvent.click(toggle);
+    expect(screen.getByLabelText('Filter symbols')).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Filter symbols'), { target: { value: 'publicFn3' } });
+    expect(screen.getByText('publicFn3')).toBeInTheDocument();
+    expect(screen.queryByText('publicFn4')).not.toBeInTheDocument();
   });
 });

@@ -81,8 +81,29 @@ _SUBJECT = re.compile(r"^(\W*)(?:this|the)\s+(?:repository|project|codebase)\s+"
                       r"(?=(?:\w+ly\s+)?(?:manages|handles|provides|offers|allows|focuses|serves)\b)", re.I)
 _BARE_PRONOUN = re.compile(r"^(\W*)(?:it|they|this|these|those)\s+(?=(?:also\s+)?(?:\w+s|are|were|have|can|will|then)\b)", re.I)
 _POINTS_BACK = re.compile(r"^\W*(?:they|its|their)\b", re.I)
-_FILLER = frozenset("part parts code thing things system way ways use used uses using allow allows "
-                    "help helps also called like such specific various".split())
+_FALLBACK_OVERRIDE_CLAIM = re.compile(
+    r"\b(?:regardless\s+of|always\s+overrid\w*|unconditionally\s+(?:overrid\w*|enforc\w*|replac\w*)|"
+    r"ignores?\s+(?:any\s+|the\s+)?(?:config(?:uration)?|existing|provided|file)\s+values?)\b",
+    re.I,
+)
+_FALLBACK_ASSIGN_LINE = re.compile(
+    r"(?:\|\||\?\?|\bor\b)\s*[A-Za-z_$][\w$.]*|if\s*\(\s*!?\s*[A-Za-z_$][\w$.]*\s*\)",
+)
+_DANGLING_PUNCT_RE = re.compile(r"(?:,\s*(?=[.,;:]|\s|$))+")
+_MULTI_SPACE_RE = re.compile(r"[ \t]{2,}")
+_SPACE_BEFORE_PUNCT_RE = re.compile(r"\s+([.,;:])")
+
+
+def clean_punctuation(text: str) -> str:
+    """Remove dangling commas/spaces left behind by clause removal or citation markers."""
+    cleaned = _DANGLING_PUNCT_RE.sub("", text)
+    cleaned = re.sub(r"\.\s*,\s*", ". ", cleaned)
+    cleaned = re.sub(r"(?:^|\s),\s*(?=\[E[0-9]+\])", " ", cleaned)
+    cleaned = re.sub(r"(\[E[0-9]+\])\s*,\s*(?=[.!?]|$)", r"\1", cleaned)
+    cleaned = _SPACE_BEFORE_PUNCT_RE.sub(r"\1", cleaned)
+    cleaned = re.sub(r"\.\.+", ".", cleaned)
+    cleaned = _MULTI_SPACE_RE.sub(" ", cleaned).strip()
+    return cleaned.lstrip(",;:. ")
 
 
 def split_groups(text: str) -> str:
@@ -100,6 +121,10 @@ def sentences(paragraph: str) -> list[str]:
         if part.strip():
             parts.append(part.strip())
     return parts
+
+
+_FILLER = frozenset("part parts code thing things system way ways use used uses using allow allows "
+                    "help helps also called like such specific various".split())
 
 
 def _words(text: str) -> set[str]:
@@ -159,6 +184,20 @@ def overreach(sentence: str, code: str) -> str | None:
                  if _CODE_NEGATION.search(line) or checks and _CODE_CONDITION.search(line)]
         if not any(forms & _text_token_set(line) for line in lines for forms in said):
             return "says something is absent, which the cited code does not state"
+    if _FALLBACK_OVERRIDE_CLAIM.search(sentence):
+        # Catch absolute override claims ("regardless of config values") when cited code
+        # uses a conditional fallback (e.g., `x = flag || config.x` or `x ?? config.x`).
+        mentioned = {
+            m.strip("`").lower()
+            for m in re.findall(r"`([A-Za-z_][\w$.]*)`", CITATION.sub(" ", sentence))
+        }
+        for line in code.splitlines():
+            if not _FALLBACK_ASSIGN_LINE.search(line):
+                continue
+            low = line.lower()
+            if not mentioned or any(ident.split(".")[-1] in low for ident in mentioned):
+                if re.search(r"(?:\|\||\?\?|\bor\b)", line):
+                    return "claims an unconditional override, but the cited code uses a conditional fallback"
     return None
 
 
@@ -236,7 +275,7 @@ def prune(text: str, evidence: Mapping[str, Mapping[str, Any]], removed: list[di
             code = "\n".join(str(evidence[i].get("code", "")) for i in CITATION.findall(sentence))
             if not noted and covers_everything(sentence, code):
                 sentence, noted = f"{sentence} {EVERYWHERE_NOTE}", True
-            kept.append(sentence)
+            kept.append(clean_punctuation(sentence))
         if kept:
-            paragraphs.append(" ".join(kept))
+            paragraphs.append(clean_punctuation(" ".join(kept)))
     return "\n\n".join(paragraphs)

@@ -489,6 +489,7 @@ class GeminiProvider:
     def __init__(self, model: str, *, base_url: str = "https://generativelanguage.googleapis.com/v1beta",
                  api_key_env: str = "GEMINI_API_KEY", timeout: float = 60,
                  max_output_tokens: int | None = None,
+                 response_mime_type: str | None = None,
                  transport: JSONTransport | None = None) -> None:
         self.model = _model_name(model)
         self.base_url, remote = _valid_base_url(base_url)
@@ -500,6 +501,7 @@ class GeminiProvider:
         self.api_key_env = api_key_env
         self.timeout = timeout
         self.max_output_tokens = max_output_tokens
+        self.response_mime_type = response_mime_type
         self._transport = transport or UrllibTransport()
 
     def generate(self, messages: tuple[LLMMessage, ...]) -> str:
@@ -512,8 +514,13 @@ class GeminiProvider:
         payload: dict[str, Any] = {"contents": contents}
         if system:
             payload["systemInstruction"] = {"parts": [{"text": system}]}
+        gen_cfg: dict[str, Any] = {}
         if self.max_output_tokens is not None:
-            payload["generationConfig"] = {"maxOutputTokens": self.max_output_tokens}
+            gen_cfg["maxOutputTokens"] = self.max_output_tokens
+        if self.response_mime_type:
+            gen_cfg["responseMimeType"] = self.response_mime_type
+        if gen_cfg:
+            payload["generationConfig"] = gen_cfg
         url = f"{self.base_url}/models/{quote(self.model, safe='')}:generateContent"
         result = self._transport.post_json(url, {"x-goog-api-key": key}, payload, self.timeout)
         try:
@@ -545,8 +552,13 @@ class GeminiProvider:
         payload: dict[str, Any] = {"contents": contents}
         if system:
             payload["systemInstruction"] = {"parts": [{"text": system}]}
+        gen_cfg: dict[str, Any] = {}
         if self.max_output_tokens is not None:
-            payload["generationConfig"] = {"maxOutputTokens": self.max_output_tokens}
+            gen_cfg["maxOutputTokens"] = self.max_output_tokens
+        if self.response_mime_type:
+            gen_cfg["responseMimeType"] = self.response_mime_type
+        if gen_cfg:
+            payload["generationConfig"] = gen_cfg
         url = f"{self.base_url}/models/{quote(self.model, safe='')}:streamGenerateContent?alt=sse"
         parts: list[str] = []
         total = 0

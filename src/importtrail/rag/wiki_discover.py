@@ -124,7 +124,25 @@ _GENERIC_GROUP_NAMES = frozenset(
         "template", "default",
     }
 )
-_MIDDLEWARE_PATH_RE = re.compile(r"(^|/)middlewares?(/|\.[cm]?[jt]sx?$)", re.I)
+_NESTED_TOOL_CONFIG_RE = re.compile(
+    r"(^|/)(?:config|configs|scripts|tooling)/(?:vitest|jest|playwright|cypress|eslint|prettier|rollup|webpack|vite|tsup|babel|postcss|tailwind|turbo|tsbuildinfo)(?:\.[a-z0-9]+)?\.[cm]?[jt]sx?$",
+    re.I,
+)
+_MONGOOSE_MODEL_RE = re.compile(
+    r"\bmongoose\.model\s*\(\s*['\"`]([A-Za-z_]\w*)['\"`]",
+)
+_GENERIC_FEATURE_TITLES = frozenset(
+    {"controller", "route", "router", "component", "service", "utility", "helper", "infrastructure", "core", "module"}
+)
+_SKIP_LABEL_TOKENS = frozenset(
+    {
+        "index", "main", "app", "page", "route", "layout", "types", "type", "utils", "util",
+        "helpers", "helper", "common", "shared", "base", "default", "config", "constants",
+        "controller", "service", "model", "plugin", "middleware", "component", "components",
+        "src", "source", "lib", "api", "v1", "v2", "v3", "js", "ts", "tsx", "jsx", "mjs", "cjs",
+        "spec", "test", "vitest", "jest",
+    }
+)
 _MAX_WORKSPACE_MANIFESTS = 40
 _WORKSPACE_SCAN_ROOTS = ("packages", "apps", "libs", "modules")
 _PNPM_PKG_LINE_RE = re.compile(r"^\s*-\s*['\"]?([^'\"#\n]+?)['\"]?\s*$")
@@ -547,7 +565,7 @@ def classify_file_role(path: str, text: str = "", *, bin_files: set[str] | None 
         return "benchmark"
     if _FIXTURE_RE.search(posix):
         return "fixture"
-    if _TEST_RE.search(posix):
+    if _TEST_RE.search(posix) or _NESTED_TOOL_CONFIG_RE.search(posix):
         return "test"
     if _SCRATCH_RE.search(posix):
         return "example"
@@ -761,6 +779,7 @@ def _split_subfeatures(
     return tuple(subs)
 
 
+_MIDDLEWARE_PATH_RE = re.compile(r"(^|/)middlewares?(/|\.[cm]?[jt]sx?$)", re.I)
 _DRIZZLE_TABLE_RE = re.compile(
     r"\b(?:pgTable|sqliteTable|mysqlTable)\s*\(\s*['\"`]([A-Za-z_][\w-]*)['\"`]",
 )
@@ -783,6 +802,7 @@ def _extract_schema_entities(schema_sources: Mapping[str, str]) -> dict[str, tup
             found = list(dict.fromkeys([
                 *[m.group(1) for m in _DRIZZLE_TABLE_RE.finditer(text)],
                 *[m.group(1) for m in _KNEX_TABLE_RE.finditer(text)],
+                *[m.group(1) for m in _MONGOOSE_MODEL_RE.finditer(text)],
             ]))
             if found:
                 entities[path] = tuple(found)
@@ -845,7 +865,7 @@ def discover_repository(index: SQLiteIndex) -> DiscoveryReport:
     for path, text in sources.items():
         if path in schema_sources:
             continue
-        if _DRIZZLE_TABLE_RE.search(text) or _KNEX_TABLE_RE.search(text):
+        if _DRIZZLE_TABLE_RE.search(text) or _KNEX_TABLE_RE.search(text) or _MONGOOSE_MODEL_RE.search(text):
             schema_sources[path] = text
     for path in schema_sources:
         file_roles.setdefault(path, "schema")
@@ -903,14 +923,29 @@ def discover_repository(index: SQLiteIndex) -> DiscoveryReport:
         ws_export_present and not routes and not ui_present
     )
 
-    # In pure libraries (no HTTP routes, no UI components), `middleware/` modules are
-    # core library composition APIs rather than server infrastructure boilerplate.
+    # In pure libraries (no HTTP routes, no UI components), `middleware/` modules and
+    # core entry-adjacent modules (error/utils imported directly by library entries) are
+    # core library APIs rather than server infrastructure boilerplate.
+    entry_direct_deps: set[str] = set()
+    for entry_p in (*lib_entries, *cli_files):
+        entry_direct_deps.update(imports_out.get(entry_p, ()))
     if has_lib_exports and not routes and not ui_present:
         for path in sorted(eligible_paths):
-            if file_roles.get(path) == "infra" and _MIDDLEWARE_PATH_RE.search(path):
-                if not is_tool_config(path) and not _is_type_only_path(path):
+            if file_roles.get(path) != "infra" or is_tool_config(path) or _is_type_only_path(path):
+                continue
+            if _MIDDLEWARE_PATH_RE.search(path) or (path in entry_direct_deps and not _INFRA_BASENAME_RE.match("logger")):
+                if not re.search(r"(^|/)(logger|logging|telemetry|metrics|env|config)\.", path, re.I):
                     file_roles[path] = "core"
                     file_layers[path] = "logic"
+    elif (cli_files or bin_files) and not routes and not ui_present:
+        # In pure CLI tools, modules directly imported by the CLI entry are core CLI behavior
+        # (e.g. config loading, promise helpers), not generic server infra.
+        for path in sorted(eligible_paths):
+            if file_roles.get(path) != "infra" or is_tool_config(path) or _is_type_only_path(path):
+                continue
+            if path in entry_direct_deps and not re.search(r"(^|/)(logger|logging)\.", path, re.I):
+                file_roles[path] = "core"
+                file_layers[path] = "logic"
 
     entry_candidates = sorted(
         (p for p in eligible_paths if not imports_in.get(p) and p not in scripts and file_roles[p] == "core"),
@@ -1134,6 +1169,28 @@ def discover_repository(index: SQLiteIndex) -> DiscoveryReport:
         tier: Literal["primary", "secondary"] = "primary" if idx < _PRIMARY_TIER_LIMIT else "secondary"
         page_group = idx // _PRIMARY_TIER_LIMIT
         feat_title = _human_title(key)
+        if feat_title.lower() in _GENERIC_FEATURE_TITLES:
+            hints: list[str] = []
+            seen_hints: set[str] = set()
+            for r in f_routes:
+                for seg in r.split()[-1].split("/"):
+                    tok = seg.strip(":[]{}*").lower()
+                    if tok and tok not in _SKIP_LABEL_TOKENS and len(tok) >= 3 and tok not in seen_hints:
+                        seen_hints.add(tok)
+                        hints.append(_human_title(tok))
+            for m in members:
+                if is_tool_config(m) or _is_type_only_path(m):
+                    continue
+                for tok in re.split(r"[-_./]", PurePosixPath(m).stem.lower()):
+                    if tok and tok not in _SKIP_LABEL_TOKENS and len(tok) >= 3 and tok not in seen_hints:
+                        seen_hints.add(tok)
+                        hints.append(_human_title(tok))
+                if len(hints) >= 2:
+                    break
+            if hints:
+                suffix = feat_title if feat_title.lower() in ("controller", "route", "service", "component") else ""
+                base_label = " & ".join(hints[:2])
+                feat_title = f"{base_label} {suffix}".strip() if suffix else base_label
         subfeatures = _split_subfeatures(
             fid, domain, members, file_layers, route_by_file, imports_out, tier, page_group, parent_title=feat_title
         )

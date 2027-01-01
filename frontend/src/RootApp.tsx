@@ -28,7 +28,7 @@ export interface WorkspaceState {
 const PAGES: Page[] = ['home', 'studio', 'docs', 'insights'];
 function pageFromHash(): Page {
   const hash = window.location.hash;
-  if (hash.startsWith('#studio-')) return 'studio';
+  if (hash.startsWith('#studio-') || hash.startsWith('#wiki/')) return 'studio';
   const value = hash.slice(2);
   return PAGES.includes(value as Page) ? value as Page : 'home';
 }

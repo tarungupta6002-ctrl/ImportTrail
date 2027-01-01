@@ -124,6 +124,43 @@ def _relevant_edges(node: FeatureNode, all_edges: Iterable[CrossLayerEdge]) -> l
     return [e for e in all_edges if e.source in member_set and e.target in member_set]
 
 
+def _semantic_section_title(
+    kind: SectionKind,
+    default_title: str,
+    node_title: str,
+    symbols: list[str],
+    routes: Iterable[str],
+) -> str:
+    """Derive a concise, feature-specific heading from actual source symbols/routes."""
+    top_syms = list(dict.fromkeys(s for s in symbols if s and len(s) >= 3))[:2]
+    route_list = list(routes)[:1]
+    if kind == "responsibilities":
+        if top_syms:
+            return f"How {node_title} works ({', '.join(top_syms)})"
+        return f"How {node_title} is structured"
+    if kind == "workflows":
+        if route_list:
+            return f"Execution flow: {route_list[0]}"
+        if top_syms:
+            return f"Workflow: {top_syms[0]} & execution steps"
+        return default_title
+    if kind == "data_flow":
+        if top_syms:
+            return f"State & data transformations ({top_syms[0]})"
+        return default_title
+    if kind == "business_rules":
+        if top_syms:
+            return f"Validation & guards ({top_syms[0]})"
+        return default_title
+    if kind == "error_handling":
+        if top_syms:
+            return f"Error paths & recovery ({top_syms[0]})"
+        return default_title
+    if kind == "database":
+        return f"Database interactions in {node_title}"
+    return default_title
+
+
 def plan_feature_sections(
     report: DiscoveryReport,
     node: FeatureNode,
@@ -138,6 +175,10 @@ def plan_feature_sections(
     primary_chunks = [c for c in node_chunks if c.path in member_set]
     code_text = "\n".join(c.text for c in primary_chunks[:60])
     internal_edges = _relevant_edges(node, report.cross_layer_edges)
+    public_symbols = [
+        c.name for c in primary_chunks
+        if c.name and c.kind in ("function", "class", "method") and not c.name.startswith("_")
+    ]
     plans: list[SectionPlan] = []
 
     def add(
@@ -154,11 +195,15 @@ def plan_feature_sections(
         if not ordered_files and table is None:
             return
         sid = f"{node.id}:{kind}"
+        display_title = (
+            title if is_overview or kind in ("symbols", "api_reference", "related_topics")
+            else _semantic_section_title(kind, title, node.title, public_symbols, node.routes)
+        )
         plans.append(
             SectionPlan(
                 section_id=sid,
                 kind=kind,
-                title=title,
+                title=display_title,
                 level=level,
                 files=ordered_files,
                 suggested_diagrams=diagrams,
@@ -302,7 +347,23 @@ def build_section_payload(
             hit = 0 if chunk.kind != "module" else 1
         return (hit, 0 if chunk.name else 1, chunk.path, chunk.start_line)
 
-    ordered = sorted(chunks, key=priority)
+    # Round-robin across unique files so larger features achieve broader file coverage
+    # within the exact same _MAX_SECTION_ITEMS and token budget!
+    ordered_raw = sorted(chunks, key=priority)
+    by_file: dict[str, list[Chunk]] = {}
+    for ch in ordered_raw:
+        by_file.setdefault(ch.path, []).append(ch)
+    ordered: list[Chunk] = []
+    depth = 0
+    while True:
+        added_any = False
+        for file_chunks in by_file.values():
+            if depth < len(file_chunks):
+                ordered.append(file_chunks[depth])
+                added_any = True
+        if not added_any:
+            break
+        depth += 1
     evidence: list[dict[str, Any]] = []
     running_chars = 0
     for chunk in ordered:

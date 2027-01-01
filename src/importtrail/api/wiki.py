@@ -59,10 +59,20 @@ def wiki_model() -> tuple[str | None, str | None]:
     return model, None
 
 
-def make_provider(model: str, max_output_tokens: int = wiki.MAX_OUTPUT_TOKENS) -> LLMProvider:
+def make_provider(
+    model: str,
+    max_output_tokens: int = wiki.MAX_OUTPUT_TOKENS,
+    *,
+    json_mode: bool = False,
+) -> LLMProvider:
     # No transport retry: every request has to pass through the wiki's own budget and pacing.
-    return GeminiProvider(model, max_output_tokens=max_output_tokens, timeout=45,
-                          transport=UrllibTransport(max_retries=0))
+    return GeminiProvider(
+        model,
+        max_output_tokens=max_output_tokens,
+        response_mime_type="application/json" if json_mode else None,
+        timeout=45,
+        transport=UrllibTransport(max_retries=0),
+    )
 
 
 def create_wiki_router(hold_root: Callable[[str, Request], AbstractContextManager[Path]],
@@ -207,7 +217,7 @@ def create_wiki_router(hold_root: Callable[[str, Request], AbstractContextManage
                 visitor=visitor,
                 feature_ids=payload.feature_ids,
                 include_subfeatures=payload.include_subfeatures,
-                provider=lambda: make_provider(model, wiki_v2.MAX_OUTPUT_TOKENS),
+                provider=lambda: make_provider(model, wiki_v2.MAX_OUTPUT_TOKENS, json_mode=True),
             )
 
         return await with_detailed_plan(payload.path, request, work)
@@ -232,7 +242,7 @@ def create_wiki_router(hold_root: Callable[[str, Request], AbstractContextManage
                 visitor=visitor,
                 feature_ids=payload.feature_ids,
                 include_subfeatures=payload.include_subfeatures,
-                provider=lambda: make_provider(model, wiki_v2.MAX_BATCH_OUTPUT_TOKENS),
+                provider=lambda: make_provider(model, wiki_v2.MAX_BATCH_OUTPUT_TOKENS, json_mode=True),
             )
 
         return await with_detailed_plan(payload.path, request, work)

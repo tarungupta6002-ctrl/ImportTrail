@@ -206,6 +206,15 @@ _KNEX_CREATE_RE = re.compile(
     r"\.createTable\s*\(\s*['\"`]([\w-]+)['\"`]\s*,\s*(?:async\s+)?(?:\([^)]*\)|\w+)\s*=>\s*\{",
 )
 _KNEX_COL_RE = re.compile(r"\.\s*(increments|bigIncrements|uuid|string|text|integer|bigInteger|float|decimal|boolean|date|datetime|timestamp|json|jsonb|enu|enum)\s*\(\s*['\"`]([\w-]+)['\"`]")
+_MONGOOSE_MODEL_DEF_RE = re.compile(
+    r"\bmongoose\.model\s*\(\s*['\"`]([A-Za-z_]\w*)['\"`]\s*,\s*([A-Za-z_]\w*)"
+)
+_MONGOOSE_SCHEMA_DEF_RE = re.compile(
+    r"(?:const|let|var)\s+([A-Za-z_]\w*)\s*=\s*(?:new\s+)?(?:mongoose\.)?Schema\s*(?:<[^>]*>)?\s*\(\s*\{"
+)
+_MONGOOSE_FIELD_RE = re.compile(r"(?m)^\s*([A-Za-z_]\w*)\s*:\s*(\[?\{|\[|[A-Za-z_][\w.]*)")
+_MONGOOSE_REF_RE = re.compile(r"\bref\s*:\s*['\"`]([A-Za-z_]\w*)['\"`]")
+_MONGOOSE_ENUM_RE = re.compile(r"\benum\s*:\s*(?:\[|Object\.values\(|[A-Za-z_]\w*)")
 _KNEX_FK_CHAIN_RE = re.compile(
     r"(?:foreign\s*\(\s*['\"`]([\w-]+)['\"`]\s*\)|(?:integer|uuid|string|bigInteger)\s*\(\s*['\"`]([\w-]+)['\"`]\s*\)[^;\n]*)"
     r"[^;\n]*?\.references\s*\(\s*['\"`]([\w.-]+)['\"`]\s*\)(?:\s*\.inTable\s*\(\s*['\"`]([\w-]+)['\"`]\s*\))?",
@@ -784,6 +793,61 @@ def parse_schema_entities_and_fks(
                     attrs.append({"name": cname, "type": ctype, "field_kind": fkind, "pk": is_pk, "fk": is_fk})
                 if attrs:
                     entities.append({"name": table_name, "path": rel_path, "line": start_line, "attributes": attrs[:12], "code": text[m.start() : min(len(text), brace_idx + len(body) + 2)][:1200]})
+
+            # Mongoose schemas & models (including refs, arrays, enums & embedded objects)
+            mg_schemas: dict[str, tuple[int, str, str]] = {}
+            for sm in _MONGOOSE_SCHEMA_DEF_RE.finditer(text):
+                var_name = sm.group(1)
+                brace_idx = sm.end() - 1
+                s_body = _extract_balanced_block(text, brace_idx)
+                s_line = text[: sm.start()].count("\n") + 1
+                mg_schemas[var_name] = (s_line, s_body, text[sm.start() : min(len(text), brace_idx + len(s_body) + 2)][:1200])
+            for mm in _MONGOOSE_MODEL_DEF_RE.finditer(text):
+                model_name, schema_var = mm.groups()
+                if schema_var not in mg_schemas:
+                    continue
+                s_line, s_body, raw_snippet = mg_schemas[schema_var]
+                known_entities.add(model_name)
+                attrs = [{"name": "_id", "type": "ObjectId", "field_kind": "pk", "pk": True, "fk": False}]
+                count = 0
+                for fm in _MONGOOSE_FIELD_RE.finditer(s_body):
+                    fname, fhead = fm.groups()
+                    if fname in ("type", "required", "default", "unique", "trim", "lowercase", "index", "timestamps", "ref", "enum", "validate", "private"):
+                        continue
+                    if s_body[: fm.start()].count("{") - s_body[: fm.start()].count("}") != 0:
+                        continue
+                    f_start = fm.end()
+                    if fhead.endswith("{"):
+                        f_block = _extract_balanced_block(s_body, f_start - 1)
+                        is_arr = fhead.startswith("[")
+                        ref_m = _MONGOOSE_REF_RE.search(f_block)
+                        is_enum = bool(_MONGOOSE_ENUM_RE.search(f_block))
+                        is_embedded = "type:" not in f_block and ":" in f_block
+                        if ref_m:
+                            target = ref_m.group(1)
+                            ftype = f"ObjectId[{target}]" if is_arr else f"ObjectId→{target}"
+                            fkind = "fk"
+                            ln = s_line + s_body[: fm.start()].count("\n")
+                            pending_rels.append((model_name, target, f"{fname} → {target}", rel_path, ln, f"{fname}: {f_block[:80]}"))
+                        elif is_enum:
+                            ftype = "enum[]" if is_arr else "enum"
+                            fkind = "enum"
+                        elif is_embedded:
+                            ftype = "object[]" if is_arr else "embedded"
+                            fkind = "relation"
+                        else:
+                            tm = re.search(r"\btype\s*:\s*([A-Za-z_][\w.]*)", f_block)
+                            base_t = tm.group(1) if tm else "Object"
+                            ftype = f"{base_t}[]" if is_arr else base_t
+                            fkind = "scalar"
+                        attrs.append({"name": fname, "type": ftype, "field_kind": fkind, "pk": False, "fk": fkind == "fk"})
+                    else:
+                        ftype = fhead if fhead != "[" else "array"
+                        attrs.append({"name": fname, "type": ftype, "field_kind": "scalar", "pk": False, "fk": False})
+                    count += 1
+                    if count >= 11:
+                        break
+                entities.append({"name": model_name, "path": rel_path, "line": s_line, "attributes": attrs, "code": raw_snippet})
 
     # Deduplicate pair edges (prefer explicit FK columns over inverse 1:N list labels!).
     pair_best: dict[tuple[str, str], dict[str, Any]] = {}
@@ -1801,8 +1865,12 @@ def build_feature_diagrams(
             seen_ids.add(diag["id"])
             diagrams.append(diag)
 
-    _keep(build_dependency_diagram(report, node, root, section_id=sec_by_kind.get("responsibilities", "")))
-    _keep(build_architecture_diagram(report, node, root, section_id=sec_by_kind.get("architecture") or sec_by_kind.get("responsibilities", "")))
+    dep_diag = build_dependency_diagram(report, node, root, section_id=sec_by_kind.get("responsibilities", ""))
+    _keep(dep_diag)
+    # Skip redundant mini-architecture boxes when dependency view already covers a 1-2 layer feature.
+    feat_layers = {report.file_layers.get(f, "logic") for f in node.files}
+    if dep_diag is None or len(feat_layers) >= 3:
+        _keep(build_architecture_diagram(report, node, root, section_id=sec_by_kind.get("architecture") or sec_by_kind.get("responsibilities", "")))
     if "database" in sec_by_kind:
         # Feature pages get filtered entity ER; complete ER lives on Data Layer overview!
         _keep(build_er_diagram(report, node, root, section_id=sec_by_kind["database"], feature_only=True))

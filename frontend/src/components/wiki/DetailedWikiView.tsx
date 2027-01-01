@@ -34,6 +34,8 @@ export function DetailedWikiView({ root, model, reason, onRunLexicalIndex, onSel
   const [pageId, setPageId] = useState('overview');
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [includeSubfeatures, setIncludeSubfeatures] = useState(false);
+  const [readerMode, setReaderMode] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [preview, setPreview] = useState<DetailedWikiPreview | null>(null);
   const [agreed, setAgreed] = useState(false);
   const [busy, setBusy] = useState('');
@@ -52,8 +54,49 @@ export function DetailedWikiView({ root, model, reason, onRunLexicalIndex, onSel
     };
   }, []);
 
+  // Sync shareable page/section URL hash (`#wiki/<pageId>/<sectionId>`).
+  useEffect(() => {
+    const applyHash = () => {
+      const m = window.location.hash.match(/^#wiki\/([^/]+)(?:\/(.+))?$/);
+      if (!m || !wiki) return;
+      const targetPage = decodeURIComponent(m[1]);
+      if (wiki.pages.some((p) => p.page_id === targetPage)) {
+        setPageId(targetPage);
+        if (m[2]) {
+          const secId = decodeURIComponent(m[2]);
+          window.setTimeout(() => {
+            document.getElementById(`dw-sec-${secId}`)?.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
+          }, 80);
+        }
+      }
+    };
+    applyHash();
+    window.addEventListener('hashchange', applyHash);
+    return () => window.removeEventListener('hashchange', applyHash);
+  }, [wiki]);
+
+  // Escape exits dedicated Reader mode smoothly.
+  useEffect(() => {
+    if (!readerMode) return;
+    const onKey = (ev: KeyboardEvent) => {
+      if (ev.key === 'Escape') setReaderMode(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [readerMode]);
+
+  const selectPage = useCallback((nextId: string) => {
+    setPageId(nextId);
+    window.history?.replaceState?.(null, '', `#wiki/${encodeURIComponent(nextId)}`);
+    window.scrollTo?.({ top: 0, behavior: 'smooth' });
+  }, []);
+
+  const activeIdx = wiki?.pages.findIndex((p) => p.page_id === pageId) ?? -1;
   const activePage: DetailedWikiPage | undefined =
-    wiki?.pages.find((p) => p.page_id === pageId) ?? wiki?.pages[0];
+    (activeIdx >= 0 ? wiki?.pages[activeIdx] : undefined) ?? wiki?.pages[0];
+  const prevPage = wiki && activeIdx > 0 ? wiki.pages[activeIdx - 1] : null;
+  const nextPage = wiki && activeIdx >= 0 && activeIdx < wiki.pages.length - 1 ? wiki.pages[activeIdx + 1] : null;
+  const parentPage = activePage?.parent_id ? wiki?.pages.find((p) => p.page_id === activePage.parent_id) ?? null : null;
 
   const openSourcePath = useCallback((path: string, line?: number) => {
     onSelectFile?.(path);
@@ -190,20 +233,53 @@ export function DetailedWikiView({ root, model, reason, onRunLexicalIndex, onSel
   };
 
   const jumpToSection = (sectionId: string) => {
+    if (activePage) {
+      window.history?.replaceState?.(
+        null, '', `#wiki/${encodeURIComponent(activePage.page_id)}/${encodeURIComponent(sectionId)}`,
+      );
+    }
     document.getElementById(`dw-sec-${sectionId}`)?.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
   };
 
+  const askAboutPage = () => {
+    setReaderMode(false);
+    window.location.hash = '#studio-chat';
+    document.getElementById('studio-chat')?.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
+  };
+
+  const copyShareLink = () => {
+    if (!activePage) return;
+    const url = `${window.location.origin}${window.location.pathname}#wiki/${encodeURIComponent(activePage.page_id)}`;
+    void navigator.clipboard?.writeText?.(url);
+  };
+
   return (
-    <div className="wiki-v2-root">
+    <div className={`wiki-v2-root${readerMode ? ' wiki-v2-reader-mode' : ''}`}>
       <div className="wiki-v2-toolbar">
         <div className="wiki-v2-meta">
           <button type="button" className="button button-primary" disabled={Boolean(busy)} onClick={loadDetailed}>
             {wiki ? 'Refresh structure' : 'Load Detailed Wiki'}
           </button>
           {wiki && (
-            <span className="wiki-note">
-              Archetypes: <strong>{wiki.archetypes.labels.join(', ')}</strong> · {wiki.pages.length} pages · {wiki.progress.cached_sections}/{wiki.progress.total_ai_sections} AI sections cached
-            </span>
+            <>
+              <button
+                type="button"
+                className="button button-ghost"
+                onClick={() => setReaderMode((prev) => !prev)}
+              >
+                {readerMode ? '← Return to Studio' : 'Reader mode'}
+              </button>
+              <button
+                type="button"
+                className="button button-ghost"
+                onClick={() => setSidebarCollapsed((prev) => !prev)}
+              >
+                {sidebarCollapsed ? 'Show sidebar' : 'Hide sidebar'}
+              </button>
+              <span className="wiki-note">
+                Archetypes: <strong>{wiki.archetypes.labels.join(', ')}</strong> · {wiki.pages.length} pages · {wiki.progress.cached_sections}/{wiki.progress.total_ai_sections} AI sections cached
+              </span>
+            </>
           )}
         </div>
         {wiki && model && (
@@ -293,17 +369,42 @@ export function DetailedWikiView({ root, model, reason, onRunLexicalIndex, onSel
       )}
 
       {wiki && activePage && (
-        <div className={`wiki-columns${source ? ' with-source' : ''}`}>
-          <WikiSidebar
-            pages={wiki.pages}
-            activePageId={activePage.page_id}
-            selectedIds={selectedIds}
-            onSelectPage={setPageId}
-            onToggleFeature={toggleFeature}
-          />
+        <div className={`wiki-columns${source ? ' with-source' : ''}${sidebarCollapsed ? ' sidebar-hidden' : ''}`}>
+          {!sidebarCollapsed && (
+            <WikiSidebar
+              pages={wiki.pages}
+              activePageId={activePage.page_id}
+              selectedIds={selectedIds}
+              onSelectPage={selectPage}
+              onToggleFeature={toggleFeature}
+            />
+          )}
 
-          <article>
-            <p className="wiki-crumb">{activePage.domain} · Level {activePage.level}</p>
+          <article className="wiki-v2-article">
+            <nav className="wiki-v2-breadcrumbs" aria-label="Breadcrumb">
+              <button type="button" className="wiki-crumb-btn" onClick={() => selectPage('overview')}>Wiki</button>
+              <span>/</span>
+              <span>{activePage.domain}</span>
+              {parentPage && (
+                <>
+                  <span>/</span>
+                  <button type="button" className="wiki-crumb-btn" onClick={() => selectPage(parentPage.page_id)}>
+                    {parentPage.title}
+                  </button>
+                </>
+              )}
+              <span>/</span>
+              <span aria-current="page">{activePage.title}</span>
+              <div className="wiki-v2-article-actions">
+                <button type="button" className="button button-ghost wiki-mini-btn" onClick={copyShareLink}>
+                  Copy link
+                </button>
+                <button type="button" className="button button-ghost wiki-mini-btn" onClick={askAboutPage}>
+                  Ask AI
+                </button>
+              </div>
+            </nav>
+
             <h3>{activePage.title}</h3>
             <p className="wiki-lede">
               {activePage.files.length} files
@@ -312,11 +413,11 @@ export function DetailedWikiView({ root, model, reason, onRunLexicalIndex, onSel
             </p>
 
             {activePage.sections.map((sec) => (
-              <section key={sec.section_id} id={`dw-sec-${sec.section_id}`}>
+              <section key={sec.section_id} id={`dw-sec-${sec.section_id}`} className="wiki-v2-section">
                 {sec.level >= 3 ? <h5>{sec.title}</h5> : <h4>{sec.title}</h4>}
                 {sec.content ? (
                   <div className="wiki-v2-prose">
-                    {sec.content.summary && (
+                    {sec.content.summary ? (
                       <div className="wiki-summary">
                         <SafeMarkdownBody
                           text={sec.content.summary}
@@ -325,7 +426,9 @@ export function DetailedWikiView({ root, model, reason, onRunLexicalIndex, onSel
                           label={shortLabel}
                         />
                       </div>
-                    )}
+                    ) : sec.content.paragraphs.length === 0 ? (
+                      <p className="wiki-note">No verified prose could be confirmed from the cited code.</p>
+                    ) : null}
                     {sec.content.paragraphs.map((para, i) => (
                       <SafeMarkdownBody
                         key={i}
@@ -345,15 +448,33 @@ export function DetailedWikiView({ root, model, reason, onRunLexicalIndex, onSel
                     kind={sec.kind}
                     table={sec.table}
                     onSource={openSourcePath}
-                    onSelectPage={setPageId}
+                    onSelectPage={selectPage}
                   />
                 )}
 
                 {sec.diagrams.map((diag) => (
-                  <DiagramIrView key={diag.id} diagram={diag} onSource={openSourcePath} />
+                  <figure key={diag.id} className="wiki-v2-diagram-fig">
+                    <DiagramIrView diagram={diag} onSource={openSourcePath} />
+                    {diag.summary_note && (
+                      <figcaption className="wiki-v2-diagram-caption">{diag.summary_note}</figcaption>
+                    )}
+                  </figure>
                 ))}
               </section>
             ))}
+
+            <nav className="wiki-v2-prevnext" aria-label="Page pagination">
+              {prevPage ? (
+                <button type="button" className="button button-ghost" onClick={() => selectPage(prevPage.page_id)}>
+                  ← {prevPage.title}
+                </button>
+              ) : <span />}
+              {nextPage ? (
+                <button type="button" className="button button-ghost" onClick={() => selectPage(nextPage.page_id)}>
+                  {nextPage.title} →
+                </button>
+              ) : <span />}
+            </nav>
           </article>
 
           {source ? (
@@ -363,7 +484,9 @@ export function DetailedWikiView({ root, model, reason, onRunLexicalIndex, onSel
               close={() => setSource(null)}
             />
           ) : (
-            <WikiToc sections={activePage.sections} onJump={jumpToSection} />
+            <div className="wiki-v2-sticky-toc">
+              <WikiToc sections={activePage.sections} onJump={jumpToSection} />
+            </div>
           )}
         </div>
       )}
