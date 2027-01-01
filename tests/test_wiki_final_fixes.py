@@ -188,6 +188,144 @@ def test_read_detailed_wiki_reloads_and_deduplicates_cached_ai_diagrams_sqlite_a
         assert "flowchart" in seen_expected_keys
 
 
+def test_stale_cached_ai_diagram_blocked_on_read_sqlite_and_pg(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Diagrams rejected by the latest validator must NEVER reappear from older SQLite or PG caches."""
+    repo_dir = tmp_path / "stale_repo"
+    wiki_dir = tmp_path / "stale_store"
+    repo_dir.mkdir()
+    monkeypatch.setenv("IMPORTTRAIL_WIKI_DIR", str(wiki_dir))
+    monkeypatch.delenv("IMPORTTRAIL_DATABASE_URL", raising=False)
+    db = _build_tiny_repo(repo_dir)
+    model = "gemini-3.1-flash-lite"
+
+    with open_lexical_index(repo_dir, database_path=db) as idx:
+        plan = wiki_v2.build_detailed_plan(idx)
+        page = next(p for p in plan.pages if p.level == 2)
+        sec = next(s for s in page.sections if s.requires_ai)
+        cached, ck, payload = wiki_v2._cached_section_body(plan, page, sec, idx, model, None)
+        assert cached is None
+        dep_h = wiki_v2._node_deps_hash(plan.report, sec.files or page.files)
+        # Simulate an OLD cached AI diagram persisted before the stricter validator existed:
+        # claims `Save Document` (`store`) on success even though `validateOrder` only checks amount!
+        stale_spec = {
+            "id": "diag-decision-stale001",
+            "type": "decision",
+            "title": "Stale Overstated Flow",
+            "purpose": "Old cached spec claiming unverified DB mutation.",
+            "section_id": sec.section_id,
+            "grounding_kind": "inferred_flow",
+            "source_mode": "ai_structured",
+            "nodes": [
+                {"id": "d1", "label": "Validate amount", "kind": "decision", "citation_id": "E1"},
+                {"id": "sv", "label": "Save Document", "kind": "store", "citation_id": "E1"},
+                {"id": "er", "label": "Throw Error", "kind": "error", "citation_id": "E1"},
+            ],
+            "edges": [
+                {"id": "e1", "from": "d1", "to": "sv", "label": "valid", "relation": "branch", "outcome": "success", "citation_id": "E1"},
+                {"id": "e2", "from": "d1", "to": "er", "label": "invalid", "relation": "branch", "outcome": "failure", "citation_id": "E1"},
+            ],
+            "citations": list(payload.evidence),
+        }
+        sec_body = {
+            "summary": "Validates amount before creating order [E1].",
+            "paragraphs": [],
+            "removed": 0,
+            "citations": list(payload.evidence),
+        }
+        wiki_v2_cache.store_section(
+            repo=plan.key.repo, commit_sha=plan.key.commit, feature_id=page.page_id,
+            section_id=sec.section_id, cache_key=ck, model=model, body=sec_body,
+        )
+        dk = wiki_v2_cache.diagram_cache_key(
+            diagram_type="decision", evidence_digest=payload.digest, dep_hash=dep_h, model=model,
+        )
+        wiki_v2_cache.store_diagram(
+            repo=plan.key.repo, commit_sha=plan.key.commit, section_id=sec.section_id,
+            diagram_type="decision", cache_key=dk, model=model, spec=stale_spec,
+        )
+
+        # SQLite path MUST suppress the stale invalid diagram!
+        loaded = wiki_v2.read_detailed_wiki(plan, idx, model=model)
+        pg_out = next(p for p in loaded["pages"] if p["page_id"] == page.page_id)
+        sec_out = next(s for s in pg_out["sections"] if s["section_id"] == sec.section_id)
+        assert all(d["id"] != "diag-decision-stale001" for d in sec_out["diagrams"])
+
+        # PostgreSQL path MUST equally suppress the stale invalid diagram!
+        monkeypatch.setattr(postgres, "is_postgres_configured", lambda: True)
+        monkeypatch.setattr(
+            postgres,
+            "get_wiki_v2_section",
+            lambda **kw: (sec_body, model, "2", kw["commit_sha"]),
+        )
+        monkeypatch.setattr(
+            postgres,
+            "get_wiki_v2_section_diagrams",
+            lambda **kw: [(stale_spec, model, "2", kw["commit_sha"])],
+        )
+        pg_loaded = wiki_v2.read_detailed_wiki(plan, idx, model=model)
+        pg_page = next(p for p in pg_loaded["pages"] if p["page_id"] == page.page_id)
+        pg_sec = next(s for s in pg_page["sections"] if s["section_id"] == sec.section_id)
+        assert all(d["id"] != "diag-decision-stale001" for d in pg_sec["diagrams"])
+
+
+def test_generic_conditional_event_handler_branch_validation() -> None:
+    """Generic fn node with conditional 'on success' edge and 400/error code must keep failure branch."""
+    ev = [{
+        "id": "E1",
+        "path": "src/events/handler.ts",
+        "symbol_name": "handleEvent",
+        "start_line": 1,
+        "end_line": 12,
+        "code": (
+            "export async function handleEvent(req: Request) {\n"
+            "  let event;\n"
+            "  try { event = verifySignature(req); } catch (e) {\n"
+            "    return new Response('bad signature', { status: 400 });\n"
+            "  }\n"
+            "  await db.event.update({ where: { id: event.id }, data: { ok: true } });\n"
+            "  return new Response(null, { status: 200 });\n"
+            "}\n"
+        ),
+    }]
+    # Node labeled kind="fn" (NOT "decision") with only happy-path "on success" edge -> REJECTED!
+    happy_only = json.dumps({
+        "type": "flowchart",
+        "title": "Event Handler Flow",
+        "nodes": [
+            {"id": "req", "label": "Incoming Event", "kind": "fn", "citation_id": "E1"},
+            {"id": "ver", "label": "Verify Signature", "kind": "fn", "citation_id": "E1"},
+            {"id": "upd", "label": "Update Event Record", "kind": "store", "citation_id": "E1"},
+        ],
+        "edges": [
+            {"id": "e1", "from": "req", "to": "ver", "label": "extract payload", "relation": "call", "outcome": "normal", "citation_id": "E1"},
+            {"id": "e2", "from": "ver", "to": "upd", "label": "on success", "relation": "call", "outcome": "success", "citation_id": "E1"},
+        ],
+    })
+    spec_bad, errs_bad = wiki_diagrams.parse_and_validate_ai_diagram(happy_only, ev, section_id="s1")
+    assert spec_bad is None and "missing_decision_branch:ver" in errs_bad
+
+    # Adding the explicit 400 failure branch -> ACCEPTED!
+    with_failure = json.dumps({
+        "type": "flowchart",
+        "title": "Event Handler Flow",
+        "nodes": [
+            {"id": "req", "label": "Incoming Event", "kind": "fn", "citation_id": "E1"},
+            {"id": "ver", "label": "Verify Signature", "kind": "fn", "citation_id": "E1"},
+            {"id": "upd", "label": "Update Event Record", "kind": "store", "citation_id": "E1"},
+            {"id": "err", "label": "Return 400", "kind": "error", "citation_id": "E1"},
+        ],
+        "edges": [
+            {"id": "e1", "from": "req", "to": "ver", "label": "extract payload", "relation": "call", "outcome": "normal", "citation_id": "E1"},
+            {"id": "e2", "from": "ver", "to": "upd", "label": "on success", "relation": "branch", "outcome": "success", "citation_id": "E1"},
+            {"id": "e3", "from": "ver", "to": "err", "label": "invalid signature", "relation": "branch", "outcome": "failure", "citation_id": "E1"},
+        ],
+    })
+    spec_ok, errs_ok = wiki_diagrams.parse_and_validate_ai_diagram(with_failure, ev, section_id="s1")
+    assert spec_ok is not None and errs_ok == []
+
+
 def test_generic_ai_conceptual_diagram_validation_rules() -> None:
     # 1. Decision node with throw/early-return evidence MUST preserve >= 2 outgoing branches
     ev_branch = [

@@ -509,6 +509,9 @@ def _cached_section_diagrams(
     payload: wiki_sections.SectionPayload,
     model: str,
     settings: Mapping[str, Any] | None,
+    *,
+    index: SQLiteIndex | None = None,
+    sym_edges_cache: list[tuple[set[tuple[str, str, str]], set[tuple[str, str, str, str]]]] | None = None,
 ) -> list[dict[str, Any]]:
     dep_h = _node_deps_hash(plan.report, sec.files or page.files)
     specs = wiki_v2_cache.list_section_diagrams(
@@ -521,11 +524,31 @@ def _cached_section_diagrams(
         settings=settings,
         resolver=RESOLVER_VERSION,
     )
+    if not specs:
+        return []
+    intra_syms: set[tuple[str, str, str]] | None = None
+    if index is not None:
+        if sym_edges_cache is not None:
+            if not sym_edges_cache:
+                sym_edges_cache.append(wiki_sections.extract_symbol_edges(index))
+            intra_syms = sym_edges_cache[0][0]
+        else:
+            intra_syms = wiki_sections.extract_symbol_edges(index)[0]
     out: list[dict[str, Any]] = []
     for spec in specs:
         if not isinstance(spec, Mapping) or not spec.get("id") or not isinstance(spec.get("nodes"), list):
             continue
-        out.append(wiki_v2_cache.rehydrate_citations(spec, plan.root))
+        hydrated = wiki_v2_cache.rehydrate_citations(spec, plan.root)
+        # Re-validate with the LATEST validator after rehydrating local source code so stale
+        # SQLite/PostgreSQL entries rejected by newer rules can NEVER reappear.
+        ok, _errs = wiki_diagrams.validate_diagram_ir(
+            hydrated,
+            verified_edges=plan.report.cross_layer_edges,
+            verified_symbol_edges=intra_syms,
+        )
+        if not ok:
+            continue
+        out.append(hydrated)
     return out
 
 
@@ -540,6 +563,7 @@ def read_detailed_wiki(
     out_pages: list[dict[str, Any]] = []
     total_ai_sections = 0
     cached_ai_sections = 0
+    sym_edges_cache: list[tuple[set[tuple[str, str, str]], set[tuple[str, str, str, str]]]] = []
 
     for page in plan.pages:
         sec_list: list[dict[str, Any]] = []
@@ -561,7 +585,10 @@ def read_detailed_wiki(
                     content = cached
                     cached_ai_sections += 1
                     try:
-                        ai_diags = _cached_section_diagrams(plan, page, sec, pl, model, settings)
+                        ai_diags = _cached_section_diagrams(
+                            plan, page, sec, pl, model, settings,
+                            index=index, sym_edges_cache=sym_edges_cache,
+                        )
                     except wiki_v2_cache.WikiV2CacheError as exc:
                         raise wiki.WikiError(str(exc), exc.status_code) from exc
                     for d in ai_diags:

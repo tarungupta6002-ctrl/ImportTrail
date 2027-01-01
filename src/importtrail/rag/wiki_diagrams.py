@@ -1701,7 +1701,11 @@ _CODE_MUTATION_RE = re.compile(
 )
 _DECISION_BRANCH_CODE_RE = re.compile(
     r"\bthrow\b|\bcatch\b|\breturn\s+(?:null|false|undefined|['\"`]error|new\s+Response\s*\([^)]*[45]\d\d)"
-    r"|status\s*\(\s*[45]\d\d",
+    r"|status\s*\(\s*[45]\d\d|\bstatus\s*:\s*[45]\d\d",
+    re.I,
+)
+_CONDITIONAL_EDGE_LABEL_RE = re.compile(
+    r"\b(?:on\s+success|if\s+valid|when\s+valid|if\s+present|when\s+present|if\s+verified|passed|verified)\b",
     re.I,
 )
 _EXPLICIT_FN_LABEL_RE = re.compile(r"^\s*([A-Za-z_$][\w$]{2,})\s*\(\s*\)\s*$")
@@ -1715,7 +1719,8 @@ def _validate_ai_conceptual_edges(
     """Generic integrity checks for AI-structured conceptual diagrams (zero repo hardcoding).
 
     Ensures:
-    1. Decision nodes backed by throw/catch/early-return code keep >= 2 outgoing branches.
+    1. Decision nodes and conditional-success steps backed by throw/catch/early-return/4xx/5xx
+       code keep >= 2 outgoing branches (never silently drop failure/alternative paths).
     2. Edges claiming persistence/DB mutations cite code that actually performs a mutation.
     3. Distinct explicit ``fnA() -> fnB()`` call edges do not conflate unrelated operations.
     """
@@ -1728,13 +1733,20 @@ def _validate_ai_conceptual_edges(
         if isinstance(edge, Mapping):
             outgoing_by_node[str(edge.get("from", ""))].append(edge)
 
-    # 1. Decision nodes with throw/catch/early-return evidence must preserve alternative branches.
+    # 1. Decision nodes AND conditional-success nodes with throw/catch/early-return/4xx-5xx
+    #    evidence must preserve alternative/failure branches.
     for nid, node in node_by_id.items():
-        if str(node.get("kind", "")) != "decision":
+        outgoing = outgoing_by_node.get(nid, ())
+        is_conditional = str(node.get("kind", "")) == "decision" or any(
+            str(e.get("outcome", "")) == "success"
+            or bool(_CONDITIONAL_EDGE_LABEL_RE.search(str(e.get("label", ""))))
+            for e in outgoing
+        )
+        if not is_conditional:
             continue
         ev = ev_by_id.get(str(node.get("citation_id", "")))
         code = str((ev or {}).get("code", ""))
-        if code and _DECISION_BRANCH_CODE_RE.search(code) and len(outgoing_by_node.get(nid, ())) < 2:
+        if code and _DECISION_BRANCH_CODE_RE.search(code) and len(outgoing) < 2:
             errors.append(f"missing_decision_branch:{nid}")
 
     # 2 & 3. Mutation honesty and explicit function conflation checks.
