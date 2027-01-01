@@ -1688,6 +1688,93 @@ def _condition_grounded(condition: str, code: str) -> bool:
     return (sum(1 for t in tokens if t in code_low) / len(tokens)) >= 0.6
 
 
+_MUTATION_NODE_RE = re.compile(
+    r"\b(?:save|insert|upsert|update|delete|remove|persist|write|commit|mutate|"
+    r"create\s+(?:record|row|document|entry))\b",
+    re.I,
+)
+_CODE_MUTATION_RE = re.compile(
+    r"\.(?:save|insert\w*|upsert|update\w*|delete\w*|remove\w*|create|set|put|patch|write\w*|commit|push)\s*\("
+    r"|\b(?:INSERT|UPDATE|DELETE|REPLACE|MERGE)\s+(?:INTO|FROM)?\b"
+    r"|\b(?:await\s+)?(?:add|remove|update|delete|save|write|persist|upsert|create|set|put|patch|insert)\w*\s*\(",
+    re.I,
+)
+_DECISION_BRANCH_CODE_RE = re.compile(
+    r"\bthrow\b|\bcatch\b|\breturn\s+(?:null|false|undefined|['\"`]error|new\s+Response\s*\([^)]*[45]\d\d)"
+    r"|status\s*\(\s*[45]\d\d",
+    re.I,
+)
+_EXPLICIT_FN_LABEL_RE = re.compile(r"^\s*([A-Za-z_$][\w$]{2,})\s*\(\s*\)\s*$")
+
+
+def _validate_ai_conceptual_edges(
+    spec: Mapping[str, Any],
+    node_by_id: Mapping[str, Mapping[str, Any]],
+    ev_by_id: Mapping[str, Mapping[str, Any]],
+) -> list[str]:
+    """Generic integrity checks for AI-structured conceptual diagrams (zero repo hardcoding).
+
+    Ensures:
+    1. Decision nodes backed by throw/catch/early-return code keep >= 2 outgoing branches.
+    2. Edges claiming persistence/DB mutations cite code that actually performs a mutation.
+    3. Distinct explicit ``fnA() -> fnB()`` call edges do not conflate unrelated operations.
+    """
+    if str(spec.get("source_mode", "")) != "ai_structured":
+        return []
+    errors: list[str] = []
+    edges = spec.get("edges") or []
+    outgoing_by_node: dict[str, list[Mapping[str, Any]]] = defaultdict(list)
+    for edge in edges:
+        if isinstance(edge, Mapping):
+            outgoing_by_node[str(edge.get("from", ""))].append(edge)
+
+    # 1. Decision nodes with throw/catch/early-return evidence must preserve alternative branches.
+    for nid, node in node_by_id.items():
+        if str(node.get("kind", "")) != "decision":
+            continue
+        ev = ev_by_id.get(str(node.get("citation_id", "")))
+        code = str((ev or {}).get("code", ""))
+        if code and _DECISION_BRANCH_CODE_RE.search(code) and len(outgoing_by_node.get(nid, ())) < 2:
+            errors.append(f"missing_decision_branch:{nid}")
+
+    # 2 & 3. Mutation honesty and explicit function conflation checks.
+    for edge in edges:
+        if not isinstance(edge, Mapping):
+            continue
+        src_id, tgt_id = str(edge.get("from", "")), str(edge.get("to", ""))
+        src_node, tgt_node = node_by_id.get(src_id), node_by_id.get(tgt_id)
+        if not src_node or not tgt_node:
+            continue
+        tgt_label = str(tgt_node.get("label", ""))
+        tgt_kind = str(tgt_node.get("kind", ""))
+        edge_cid = str(edge.get("citation_id", ""))
+        tgt_cid = str(tgt_node.get("citation_id", ""))
+        src_cid = str(src_node.get("citation_id", ""))
+        edge_code = str((ev_by_id.get(edge_cid) or {}).get("code", ""))
+        tgt_code = str((ev_by_id.get(tgt_cid) or {}).get("code", ""))
+        src_code = str((ev_by_id.get(src_cid) or {}).get("code", ""))
+
+        # Never imply validation/decision success triggers a DB/state mutation unless cited code mutates.
+        if tgt_kind != "error" and (
+            _MUTATION_NODE_RE.search(tgt_label)
+            or (tgt_kind == "store" and str(edge.get("outcome", "")) == "success")
+        ):
+            combined = f"{edge_code}\n{tgt_code}"
+            if combined.strip() and not _CODE_MUTATION_RE.search(combined):
+                errors.append(f"unverified_mutation_claim:{src_id}->{tgt_id}")
+
+        # Never claim explicit fnA() calls unrelated fnB() across different excerpts without evidence.
+        if str(edge.get("relation", "")) == "call" and src_cid != tgt_cid:
+            m_src = _EXPLICIT_FN_LABEL_RE.match(str(src_node.get("label", "")))
+            m_tgt = _EXPLICIT_FN_LABEL_RE.match(tgt_label)
+            if m_src and m_tgt:
+                tgt_fn = m_tgt.group(1)
+                if not re.search(rf"(?<![.\w$]){re.escape(tgt_fn)}\s*\(", src_code):
+                    errors.append(f"unverified_conflated_operation:{src_id}->{tgt_id}")
+
+    return errors
+
+
 def validate_diagram_ir(
     spec: Mapping[str, Any],
     *,
@@ -1795,6 +1882,7 @@ def validate_diagram_ir(
                 if not re.search(rf"(?<![.\w$]){re.escape(tgt_sym)}\s*\(", edge_code, re.I):
                     errors.append(f"unverified_intra_file_call:{src_sym}->{tgt_sym}")
 
+    errors.extend(_validate_ai_conceptual_edges(spec, node_by_id, ev_by_id))
     return len(errors) == 0, errors
 
 

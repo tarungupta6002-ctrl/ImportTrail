@@ -1013,6 +1013,8 @@ ol.chat-md-list { list-style: decimal; }
 .wiki-mode-toggle, .wiki-diag-mode-toggle { display: inline-flex; border: 1px solid var(--line); border-radius: 6px; padding: 2px; gap: 2px; background: var(--surface-2); }
 .wiki-mode-toggle .button, .wiki-diag-mode-toggle .button { padding: .2rem .55rem; font-size: .74rem; min-height: 26px; }
 .wiki-diag-purpose { display: grid; gap: .12rem; padding: .45rem .75rem; border-bottom: 1px solid var(--line-subtle); background: var(--surface); font-size: .8rem; color: var(--text); }
+.wiki-diag-groups { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem; padding: .4rem .75rem; border-bottom: 1px solid var(--line-subtle); background: var(--bg); }
+.wiki-diag-groups .button { padding: .18rem .5rem; font-size: .72rem; min-height: 26px; }
 .wiki-diag-purpose small { color: var(--muted); font-size: .74rem; }
 .wiki-node-sub { font-size: .64rem; color: var(--muted); line-height: 1.25; }
 .wiki-node-mods { font-size: .6rem; font-family: ui-monospace, monospace; color: var(--interactive); line-height: 1.2; }

@@ -1,7 +1,7 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import type { DiagramIR } from '../../api/wiki';
-import { DiagramIrView, getDiagramFitOptions } from './DiagramIrView';
+import { buildAdaptiveGroupedDiagram, DiagramIrView, getDiagramFitOptions } from './DiagramIrView';
 
 beforeAll(() => {
   if (typeof globalThis.ResizeObserver === 'undefined') {
@@ -144,6 +144,7 @@ describe('DiagramIrView (Phase DW-3)', () => {
       id: `n${i}`,
       label: `module-${i}.ts`,
       kind: 'module' as const,
+      layer: i < 6 ? 'ui' : i < 10 ? 'logic' : 'infra',
       path: `src/module-${i}.ts`,
       line: 1,
       citation_id: 'E1',
@@ -158,7 +159,18 @@ describe('DiagramIrView (Phase DW-3)', () => {
       line: 1,
       citation_id: 'E1',
     }));
-    render(<DiagramIrView diagram={sampleDiagram('dependency', { title: 'Wide 13-node graph', nodes: wideNodes, edges: wideEdges })} onSource={vi.fn()} />);
+    const wideDiag = sampleDiagram('dependency', { title: 'Wide 13-node graph', nodes: wideNodes, edges: wideEdges });
+    const grouped = buildAdaptiveGroupedDiagram(wideDiag);
+    expect(grouped).not.toBeNull();
+    expect(grouped?.groups).toHaveLength(3);
+
+    render(<DiagramIrView diagram={wideDiag} onSource={vi.fn()} />);
     expect(screen.getByText('Wide 13-node graph')).toBeInTheDocument();
+    // Defaults to readable grouped overview with progressive disclosure controls
+    expect(screen.getByRole('button', { name: 'Overview (3 groups)' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'UI (6)' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'All modules (13)' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Logic (4)' }));
+    fireEvent.click(screen.getByRole('button', { name: 'All modules (13)' }));
   });
 });

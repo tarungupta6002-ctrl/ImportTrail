@@ -198,6 +198,130 @@ function StepList({ diagram, onSource }: { diagram: DiagramIR; onSource: (path: 
   );
 }
 
+export const ADAPTIVE_GROUP_THRESHOLD = 8;
+
+export interface AdaptiveGroup {
+  id: string;
+  label: string;
+  nodeIds: string[];
+  nodeCount: number;
+}
+
+function groupKeyForNode(node: DiagramNodeIR): { id: string; label: string } {
+  if (node.layer && node.layer.trim()) {
+    const clean = node.layer.trim().toLowerCase();
+    const label = clean.length <= 3 ? clean.toUpperCase() : clean.charAt(0).toUpperCase() + clean.slice(1);
+    return { id: `layer:${clean}`, label };
+  }
+  const path = (node.path ?? '').replace(/\\/g, '/');
+  if (path.includes('/')) {
+    const parts = path.split('/').filter(Boolean);
+    const dir = parts.length >= 3 ? `${parts[0]}/${parts[1]}` : parts[0];
+    return { id: `dir:${dir}`, label: dir };
+  }
+  return { id: `kind:${node.kind}`, label: node.kind };
+}
+
+/**
+ * Group wide dependency diagrams (>= 8 nodes) adaptively by layer, folder, or kind
+ * so the initial view stays crisp and readable with progressive disclosure.
+ */
+export function buildAdaptiveGroupedDiagram(
+  diagram: DiagramIR,
+): { grouped: DiagramIR; groups: AdaptiveGroup[] } | null {
+  if (diagram.type !== 'dependency' || diagram.nodes.length < ADAPTIVE_GROUP_THRESHOLD) {
+    return null;
+  }
+  const buckets = new Map<string, { label: string; nodes: DiagramNodeIR[] }>();
+  const nodeGroup = new Map<string, string>();
+  for (const node of diagram.nodes) {
+    const { id, label } = groupKeyForNode(node);
+    const bucket = buckets.get(id) ?? { label, nodes: [] };
+    bucket.nodes.push(node);
+    buckets.set(id, bucket);
+    nodeGroup.set(node.id, id);
+  }
+  if (buckets.size < 2 || buckets.size >= diagram.nodes.length) {
+    return null;
+  }
+  const groups: AdaptiveGroup[] = [];
+  const groupNodes: DiagramNodeIR[] = [];
+  for (const [id, { label, nodes }] of buckets.entries()) {
+    groups.push({ id, label, nodeIds: nodes.map((n) => n.id), nodeCount: nodes.length });
+    const sample = nodes.slice(0, 3).map((n) => n.label.split('/').pop() ?? n.label);
+    const extra = nodes.length > 3 ? ` +${nodes.length - 3}` : '';
+    const rep = nodes[0];
+    groupNodes.push({
+      id,
+      label: `${label} (${nodes.length} module${nodes.length === 1 ? '' : 's'})`,
+      subtitle: 'Click to expand group',
+      modules: [...sample, ...(extra ? [extra] : [])],
+      kind: 'layer',
+      layer: rep.layer,
+      path: rep.path,
+      line: rep.line,
+      citation_id: rep.citation_id,
+      tooltip: `${label}: ${nodes.map((n) => n.label).join(', ')}`,
+    });
+  }
+  const pairEdges = new Map<string, { from: string; to: string; calls: number; imports: number; sample: DiagramEdgeIR }>();
+  for (const edge of diagram.edges) {
+    const sg = nodeGroup.get(edge.from);
+    const tg = nodeGroup.get(edge.to);
+    if (!sg || !tg || sg === tg) continue;
+    const key = `${sg}->${tg}`;
+    const agg = pairEdges.get(key) ?? { from: sg, to: tg, calls: 0, imports: 0, sample: edge };
+    if (edge.relation === 'call' || edge.relation === 'http_route') agg.calls += 1;
+    else agg.imports += 1;
+    pairEdges.set(key, agg);
+  }
+  const groupEdges: DiagramEdgeIR[] = [];
+  let idx = 1;
+  for (const agg of pairEdges.values()) {
+    const parts: string[] = [];
+    if (agg.calls > 0) parts.push(`${agg.calls} call${agg.calls === 1 ? '' : 's'}`);
+    if (agg.imports > 0) parts.push(`${agg.imports} import${agg.imports === 1 ? '' : 's'}`);
+    groupEdges.push({
+      id: `grp-e${idx++}`,
+      from: agg.from,
+      to: agg.to,
+      label: parts.join(' · ') || 'links',
+      relation: agg.calls > 0 ? 'call' : 'import',
+      outcome: 'normal',
+      verified: true,
+      line: agg.sample.line,
+      citation_id: agg.sample.citation_id,
+    });
+  }
+  return {
+    grouped: {
+      ...diagram,
+      id: `${diagram.id}-grouped`,
+      nodes: groupNodes,
+      edges: groupEdges,
+    },
+    groups,
+  };
+}
+
+function buildGroupSubgraph(diagram: DiagramIR, groupId: string, groups: AdaptiveGroup[]): DiagramIR {
+  const target = groups.find((g) => g.id === groupId);
+  if (!target) return diagram;
+  const focusIds = new Set(target.nodeIds);
+  const includedIds = new Set(target.nodeIds);
+  const relEdges = diagram.edges.filter((e) => focusIds.has(e.from) || focusIds.has(e.to));
+  for (const e of relEdges) {
+    includedIds.add(e.from);
+    includedIds.add(e.to);
+  }
+  return {
+    ...diagram,
+    id: `${diagram.id}-${groupId}`,
+    nodes: diagram.nodes.filter((n) => includedIds.has(n.id)),
+    edges: relEdges,
+  };
+}
+
 export function DiagramIrView({ diagram, onSource }: Props) {
   const [full, setFull] = useState(false);
   const [zoom, setZoom] = useState(1);
@@ -210,7 +334,19 @@ export function DiagramIrView({ diagram, onSource }: Props) {
   const narrow = useNarrowViewport();
   const safeSource = onSource ?? (() => {});
   const isCustomSvg = diagram.type === 'sequence' || diagram.type === 'er';
-  const flowLayout = useMemo(() => (isCustomSvg ? null : buildFlowLayout(diagram)), [diagram, isCustomSvg]);
+  const adaptive = useMemo(() => (isCustomSvg ? null : buildAdaptiveGroupedDiagram(diagram)), [diagram, isCustomSvg]);
+  const [depView, setDepView] = useState<'grouped' | 'all' | string>(() => (adaptive ? 'grouped' : 'all'));
+  useEffect(() => {
+    setDepView(adaptive ? 'grouped' : 'all');
+  }, [diagram.id, adaptive]);
+
+  const activeDiagram = useMemo(() => {
+    if (!adaptive || depView === 'all') return diagram;
+    if (depView === 'grouped') return adaptive.grouped;
+    return buildGroupSubgraph(diagram, depView, adaptive.groups);
+  }, [adaptive, depView, diagram]);
+
+  const flowLayout = useMemo(() => (isCustomSvg ? null : buildFlowLayout(activeDiagram)), [activeDiagram, isCustomSvg]);
   const grounding = GROUNDING_META[diagram.grounding_kind] ?? GROUNDING_META.inferred_flow;
 
   useEffect(() => {
@@ -247,11 +383,15 @@ export function DiagramIrView({ diagram, onSource }: Props) {
   );
 
   const openNode = (nodeId: string) => {
-    const node = diagram.nodes.find((n) => n.id === nodeId);
+    if (adaptive && depView === 'grouped' && adaptive.groups.some((g) => g.id === nodeId)) {
+      setDepView(nodeId);
+      return;
+    }
+    const node = activeDiagram.nodes.find((n) => n.id === nodeId) ?? diagram.nodes.find((n) => n.id === nodeId);
     if (node?.path) safeSource(node.path, node.line);
   };
   const openEdge = (edgeId: string) => {
-    const edge = diagram.edges.find((e) => e.id === edgeId);
+    const edge = activeDiagram.edges.find((e) => e.id === edgeId) ?? diagram.edges.find((e) => e.id === edgeId);
     if (!edge) return;
     const cit = diagram.citations.find((c) => c.id === edge.citation_id);
     if (cit?.path) safeSource(cit.path, edge.line ?? cit.start_line);
@@ -273,7 +413,7 @@ export function DiagramIrView({ diagram, onSource }: Props) {
         style={{ height: isFull ? '72vh' : narrow ? 340 : flowLayout.height }}
       >
         <ReactFlow
-          key={`${diagram.id}-${isFull}-${narrow}-${zoom}-${fitBucket}`}
+          key={`${activeDiagram.id}-${isFull}-${narrow}-${zoom}-${fitBucket}`}
           nodes={flowLayout.nodes}
           edges={flowLayout.edges}
           fitView
@@ -353,6 +493,35 @@ export function DiagramIrView({ diagram, onSource }: Props) {
         )
       )}
 
+      {adaptive && !showListInline && !full && (
+        <div className="wiki-diag-groups" role="group" aria-label="Dependency diagram detail level">
+          <button
+            type="button"
+            className={`button ${depView === 'grouped' ? 'button-primary' : 'button-ghost'}`}
+            onClick={() => setDepView('grouped')}
+          >
+            Overview ({adaptive.groups.length} groups)
+          </button>
+          {adaptive.groups.map((grp) => (
+            <button
+              key={grp.id}
+              type="button"
+              className={`button ${depView === grp.id ? 'button-primary' : 'button-ghost'}`}
+              onClick={() => setDepView(grp.id)}
+            >
+              {grp.label} ({grp.nodeCount})
+            </button>
+          ))}
+          <button
+            type="button"
+            className={`button ${depView === 'all' ? 'button-primary' : 'button-ghost'}`}
+            onClick={() => setDepView('all')}
+          >
+            All modules ({diagram.nodes.length})
+          </button>
+        </div>
+      )}
+
       <div className="wiki-diagram">
         {showListInline ? <StepList diagram={diagram} onSource={safeSource} /> : (!full && renderCanvas(false))}
       </div>
@@ -382,7 +551,36 @@ export function DiagramIrView({ diagram, onSource }: Props) {
               <button type="button" className="button button-ghost" onClick={() => setFull(false)}>Close</button>
             </div>
           </div>
-          <div className="wiki-diagram">{renderCanvas(true)}</div>
+          {adaptive && !showListInline && (
+        <div className="wiki-diag-groups" role="group" aria-label="Dependency diagram detail level">
+          <button
+            type="button"
+            className={`button ${depView === 'grouped' ? 'button-primary' : 'button-ghost'}`}
+            onClick={() => setDepView('grouped')}
+          >
+            Overview ({adaptive.groups.length} groups)
+          </button>
+          {adaptive.groups.map((grp) => (
+            <button
+              key={grp.id}
+              type="button"
+              className={`button ${depView === grp.id ? 'button-primary' : 'button-ghost'}`}
+              onClick={() => setDepView(grp.id)}
+            >
+              {grp.label} ({grp.nodeCount})
+            </button>
+          ))}
+          <button
+            type="button"
+            className={`button ${depView === 'all' ? 'button-primary' : 'button-ghost'}`}
+            onClick={() => setDepView('all')}
+          >
+            All modules ({diagram.nodes.length})
+          </button>
+        </div>
+      )}
+
+      <div className="wiki-diagram">{renderCanvas(true)}</div>
         </dialog>
       )}
 

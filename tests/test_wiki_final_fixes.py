@@ -186,3 +186,183 @@ def test_read_detailed_wiki_reloads_and_deduplicates_cached_ai_diagrams_sqlite_a
         assert len(pg_matches) == 1
         assert pg_matches[0]["citations"][0]["code"]
         assert "flowchart" in seen_expected_keys
+
+
+def test_generic_ai_conceptual_diagram_validation_rules() -> None:
+    # 1. Decision node with throw/early-return evidence MUST preserve >= 2 outgoing branches
+    ev_branch = [
+        {"id": "E1", "path": "src/auth.ts", "symbol_name": "verify", "start_line": 1, "end_line": 6,
+         "code": "export function verify(tok) { if (!tok) { throw new Error('missing'); } return { ok: true }; }"},
+    ]
+    bad_branch = json.dumps({
+        "type": "decision",
+        "title": "Verify Flow",
+        "nodes": [
+            {"id": "d1", "label": "Check token", "kind": "decision", "citation_id": "E1"},
+            {"id": "ok", "label": "Return ok", "kind": "fn", "citation_id": "E1"},
+        ],
+        "edges": [
+            {"id": "e1", "from": "d1", "to": "ok", "label": "valid", "relation": "branch", "outcome": "success", "citation_id": "E1"},
+        ],
+    })
+    spec, errs = wiki_diagrams.parse_and_validate_ai_diagram(bad_branch, ev_branch, section_id="s1")
+    assert spec is None and any(e.startswith("missing_decision_branch:") for e in errs)
+
+    # 2. Validation success MUST NOT imply a DB mutation when cited code performs NO mutation
+    bad_mutation = json.dumps({
+        "type": "decision",
+        "title": "Validation Flow",
+        "nodes": [
+            {"id": "d1", "label": "Validate input", "kind": "decision", "citation_id": "E1"},
+            {"id": "sv", "label": "Save Document", "kind": "store", "citation_id": "E1"},
+            {"id": "er", "label": "Throw Error", "kind": "error", "citation_id": "E1"},
+        ],
+        "edges": [
+            {"id": "e1", "from": "d1", "to": "sv", "label": "passed", "relation": "branch", "outcome": "success", "citation_id": "E1"},
+            {"id": "e2", "from": "d1", "to": "er", "label": "failed", "relation": "branch", "outcome": "failure", "citation_id": "E1"},
+        ],
+    })
+    spec2, errs2 = wiki_diagrams.parse_and_validate_ai_diagram(bad_mutation, ev_branch, section_id="s1")
+    assert spec2 is None and any(e.startswith("unverified_mutation_claim:") for e in errs2)
+
+    # 3. Distinct explicit fnA() -> fnB() call edges must not conflate unrelated functions
+    ev_two = [
+        {"id": "E1", "path": "src/a.ts", "symbol_name": "alpha", "start_line": 1, "end_line": 3,
+         "code": "export function alpha() { return 1; }"},
+        {"id": "E2", "path": "src/a.ts", "symbol_name": "beta", "start_line": 5, "end_line": 7,
+         "code": "export function beta() { return 2; }"},
+    ]
+    bad_conflate = json.dumps({
+        "type": "flowchart",
+        "title": "Conflated Calls",
+        "nodes": [
+            {"id": "n1", "label": "alpha()", "kind": "fn", "citation_id": "E1"},
+            {"id": "n2", "label": "beta()", "kind": "fn", "citation_id": "E2"},
+        ],
+        "edges": [
+            {"id": "e1", "from": "n1", "to": "n2", "label": "calls", "relation": "call", "outcome": "normal", "citation_id": "E1"},
+        ],
+    })
+    spec3, errs3 = wiki_diagrams.parse_and_validate_ai_diagram(bad_conflate, ev_two, section_id="s1")
+    assert spec3 is None and any(e.startswith("unverified_conflated_operation:") for e in errs3)
+
+    # 4. Honest branching diagram without fabricated DB mutation PASSES cleanly!
+    good_branch = json.dumps({
+        "type": "decision",
+        "title": "Token Check",
+        "nodes": [
+            {"id": "d1", "label": "Check token", "kind": "decision", "citation_id": "E1"},
+            {"id": "ok", "label": "Return ok", "kind": "fn", "citation_id": "E1"},
+            {"id": "er", "label": "Throw missing error", "kind": "error", "citation_id": "E1"},
+        ],
+        "edges": [
+            {"id": "e1", "from": "d1", "to": "ok", "label": "present", "relation": "branch", "outcome": "success", "citation_id": "E1"},
+            {"id": "e2", "from": "d1", "to": "er", "label": "missing", "relation": "branch", "outcome": "failure", "citation_id": "E1"},
+        ],
+    })
+    spec_ok, errs_ok = wiki_diagrams.parse_and_validate_ai_diagram(good_branch, ev_branch, section_id="s1")
+    assert spec_ok is not None and errs_ok == []
+
+
+def test_real_postgres_ai_diagram_persistence_restart_invalidation_and_outage(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import os
+    url = os.environ.get("IMPORTTRAIL_TEST_DATABASE_URL", "").strip()
+    if not url:
+        pytest.skip("IMPORTTRAIL_TEST_DATABASE_URL not set")
+    monkeypatch.setenv("IMPORTTRAIL_DATABASE_URL", url)
+    postgres.close_pool()
+
+    repo_dir = tmp_path / "pg_repo"
+    repo_dir.mkdir()
+    db = _build_tiny_repo(repo_dir)
+    model = "gemini-3.1-flash-lite"
+
+    try:
+        with postgres.connection() as conn:
+            postgres.apply_migrations(conn)
+            with conn.cursor() as cur:
+                for tbl in ("wiki_v2_manifests", "wiki_v2_sections", "wiki_v2_diagrams", "wiki_calls", "wiki_usage"):
+                    cur.execute(f"DELETE FROM {tbl}")
+            conn.commit()
+
+        with open_lexical_index(repo_dir, database_path=db) as idx:
+            plan = wiki_v2.build_detailed_plan(idx)
+            page = next(p for p in plan.pages if p.level == 2)
+            sec = next(s for s in page.sections if s.requires_ai)
+            prev = wiki_v2.preview_detailed(plan, idx, model=model, feature_ids=[page.page_id], include_subfeatures=False)
+            diag = {
+                "type": "decision",
+                "title": "Validate Amount Branches",
+                "purpose": "Shows pass and error return paths.",
+                "nodes": [
+                    {"id": "d1", "label": "amount <= 0?", "kind": "decision", "citation_id": "E1"},
+                    {"id": "ok", "label": "Return order", "kind": "fn", "citation_id": "E1"},
+                    {"id": "er", "label": "Throw invalid amount", "kind": "error", "citation_id": "E1"},
+                ],
+                "edges": [
+                    {"id": "e1", "from": "d1", "to": "ok", "label": "valid", "relation": "branch", "outcome": "success", "citation_id": "E1"},
+                    {"id": "e2", "from": "d1", "to": "er", "label": "invalid", "relation": "branch", "outcome": "failure", "citation_id": "E1"},
+                ],
+            }
+            ai_json = json.dumps({
+                "sections": [{
+                    "section_id": sec.section_id,
+                    "summary": "Validates amount and returns order payload [E1].",
+                    "paragraphs": ["Throws when amount is non-positive, otherwise returns ok [E1]."],
+                    "diagram": diag,
+                }]
+            })
+
+            class _Fake:
+                def generate(self, messages):
+                    return ai_json
+
+            res = wiki_v2.generate_detailed_batch(
+                plan, idx, [sec.section_id],
+                model=model,
+                consent_digest=prev["consent_digest"],
+                visitor="pg-visitor",
+                feature_ids=[page.page_id],
+                include_subfeatures=False,
+                provider=lambda: _Fake(),
+            )
+            assert res["sections"][0]["diagram"] is not None
+            expected_id = res["sections"][0]["diagram"]["id"]
+
+            # Confirm raw source code was NOT stored in PostgreSQL
+            with postgres.connection() as conn:
+                with conn.cursor() as cur:
+                    cur.execute("SELECT spec_json FROM wiki_v2_diagrams WHERE section_id = %s", (sec.section_id,))
+                    raw_spec = str(cur.fetchone()[0])
+            assert "throw new Error('invalid amount')" not in raw_spec
+            assert '"code"' not in raw_spec
+
+        # Simulate full process restart (close pool + reopen index)
+        postgres.close_pool()
+        with open_lexical_index(repo_dir, database_path=db) as idx2:
+            plan2 = wiki_v2.build_detailed_plan(idx2)
+            loaded = wiki_v2.read_detailed_wiki(plan2, idx2, model=model)
+            pg_out = next(p for p in loaded["pages"] if p["page_id"] == page.page_id)
+            sec_out = next(s for s in pg_out["sections"] if s["section_id"] == sec.section_id)
+            hits = [d for d in sec_out["diagrams"] if d["id"] == expected_id]
+            assert len(hits) == 1
+            assert hits[0]["citations"][0]["code"]
+
+            # Cache invalidation on different model
+            inv = wiki_v2.read_detailed_wiki(plan2, idx2, model="other-model")
+            inv_pg = next(p for p in inv["pages"] if p["page_id"] == page.page_id)
+            inv_sec = next(s for s in inv_pg["sections"] if s["section_id"] == sec.section_id)
+            assert all(d["id"] != expected_id for d in inv_sec["diagrams"])
+
+            # Fail closed (503) when database is unavailable
+            postgres.close_pool()
+            monkeypatch.setenv("IMPORTTRAIL_DATABASE_URL", "postgresql://u:hidden@127.0.0.1:1/nope?connect_timeout=1")
+            monkeypatch.setenv("IMPORTTRAIL_DB_TIMEOUT_SECONDS", "1")
+            with pytest.raises(Exception) as exc:
+                wiki_v2.read_detailed_wiki(plan2, idx2, model=model)
+            assert getattr(exc.value, "status_code", None) == 503
+            assert "hidden" not in str(exc.value)
+    finally:
+        postgres.close_pool()
