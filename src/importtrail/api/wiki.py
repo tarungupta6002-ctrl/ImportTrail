@@ -30,10 +30,18 @@ class WikiGenerateRequest(WikiRequest):
 
 class DetailedWikiPreviewRequest(WikiRequest):
     feature_ids: list[str] | None = Field(default=None, max_length=200)
+    include_subfeatures: bool = False
 
 
 class DetailedWikiGenerateRequest(DetailedWikiPreviewRequest):
     section_id: str = Field(min_length=1, max_length=128)
+    consent_digest: str = Field(min_length=1, max_length=64)
+    consent_remote_source: bool = False
+    consent_share: bool = False
+
+
+class DetailedWikiBatchGenerateRequest(DetailedWikiPreviewRequest):
+    section_ids: list[str] = Field(min_length=1, max_length=wiki_v2.MAX_SECTIONS_PER_BATCH)
     consent_digest: str = Field(min_length=1, max_length=64)
     consent_remote_source: bool = False
     consent_share: bool = False
@@ -51,9 +59,9 @@ def wiki_model() -> tuple[str | None, str | None]:
     return model, None
 
 
-def make_provider(model: str) -> LLMProvider:
+def make_provider(model: str, max_output_tokens: int = wiki.MAX_OUTPUT_TOKENS) -> LLMProvider:
     # No transport retry: every request has to pass through the wiki's own budget and pacing.
-    return GeminiProvider(model, max_output_tokens=wiki.MAX_OUTPUT_TOKENS, timeout=45,
+    return GeminiProvider(model, max_output_tokens=max_output_tokens, timeout=45,
                           transport=UrllibTransport(max_retries=0))
 
 
@@ -173,7 +181,10 @@ def create_wiki_router(hold_root: Callable[[str, Request], AbstractContextManage
         return await with_detailed_plan(
             payload.path,
             request,
-            lambda plan, idx: wiki_v2.preview_detailed(plan, idx, model=model, feature_ids=payload.feature_ids),
+            lambda plan, idx: wiki_v2.preview_detailed(
+                plan, idx, model=model, feature_ids=payload.feature_ids,
+                include_subfeatures=payload.include_subfeatures,
+            ),
         )
 
     @router.post("/v2/generate")
@@ -195,7 +206,33 @@ def create_wiki_router(hold_root: Callable[[str, Request], AbstractContextManage
                 consent_digest=payload.consent_digest,
                 visitor=visitor,
                 feature_ids=payload.feature_ids,
-                provider=lambda: make_provider(model),
+                include_subfeatures=payload.include_subfeatures,
+                provider=lambda: make_provider(model, wiki_v2.MAX_OUTPUT_TOKENS),
+            )
+
+        return await with_detailed_plan(payload.path, request, work)
+
+    @router.post("/v2/generate-batch")
+    async def generate_v2_batch(payload: DetailedWikiBatchGenerateRequest, request: Request) -> dict[str, Any]:
+        model, reason = wiki_model()
+        if not model:
+            raise HTTPException(status_code=409, detail=reason)
+        visitor = client_ip_key(request.client.host if request.client else None,
+                                request.headers.get("x-forwarded-for"))
+
+        def work(plan: wiki_v2.DetailedPlan, idx: Any) -> dict[str, Any]:
+            if not payload.consent_remote_source or (plan.key.shared and not payload.consent_share):
+                raise HTTPException(status_code=403, detail="Explicit consent is required.")
+            return wiki_v2.generate_detailed_batch(
+                plan,
+                idx,
+                payload.section_ids,
+                model=model,
+                consent_digest=payload.consent_digest,
+                visitor=visitor,
+                feature_ids=payload.feature_ids,
+                include_subfeatures=payload.include_subfeatures,
+                provider=lambda: make_provider(model, wiki_v2.MAX_BATCH_OUTPUT_TOKENS),
             )
 
         return await with_detailed_plan(payload.path, request, work)

@@ -1021,6 +1021,8 @@ ol.chat-md-list { list-style: decimal; }
 .wiki-v2-root { display: grid; gap: .9rem; margin-top: .75rem; min-width: 0; }
 .wiki-v2-toolbar { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: .6rem; padding: .6rem .75rem; border: 1px solid var(--line-subtle); border-radius: 6px; background: var(--surface-2); }
 .wiki-v2-meta, .wiki-v2-gen-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .45rem; }
+.wiki-v2-sub-toggle { display: inline-flex; align-items: center; gap: .3rem; font-size: .78rem; color: var(--muted); cursor: pointer; }
+.wiki-v2-sub-toggle input[type='checkbox'] { margin: 0; }
 .wiki-v2-progress { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem; padding: .5rem .75rem; border: 1px solid var(--accent); border-radius: 6px; background: var(--accent-soft); font-size: .82rem; }
 .wiki-v2-progress progress { flex: 1 1 10rem; height: 8px; accent-color: var(--accent); }
 .wiki-v2-sidebar { min-width: 0; }

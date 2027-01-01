@@ -1,0 +1,78 @@
+{
+  "suite": "deepwiki_dw5_fresh_holdout",
+  "version": 1,
+  "rules": [
+    "Frozen BEFORE DW-5 live evaluation. Zero cloning, reading, or tuning against these repos prior to approval.",
+    "No overlap with development repos (vyntra, fastify-demo, ai-chatbot, nanoid, p-queue, importtrail-frontend) or previously inspected holdout_dw0 candidates (ni, honojs/examples, zustand, zod, medusa, dub).",
+    "Evaluate equivalent Quick Wiki v1 and Detailed Wiki v2 feature pages under the exact same rubric.",
+    "Report exact request counts, deduplicated tokens, USD cost, factual correctness, citation correctness, diagram correctness, latency, and peak RAM separately.",
+    "Live evaluation requires explicit user approval and targets <= $0.15 maximum ceiling."
+  ],
+  "repositories": [
+    {
+      "id": "fresh-ecommerce",
+      "category": "ecommerce",
+      "repo": "vercel/commerce",
+      "default_branch": "main",
+      "commit": "f7521d57d29f0eb3d23c1399cf9bb299d61fcd21",
+      "size_kb": 11178,
+      "status": "frozen_unseen"
+    },
+    {
+      "id": "fresh-backend-api",
+      "category": "backend_api",
+      "repo": "hagopj13/node-express-boilerplate",
+      "default_branch": "master",
+      "commit": "179ae84efec61b14206d0305d941daed6c6d07f9",
+      "size_kb": 1620,
+      "status": "frozen_unseen"
+    },
+    {
+      "id": "fresh-frontend-app",
+      "category": "frontend_app",
+      "repo": "gothinkster/react-redux-realworld-example-app",
+      "default_branch": "master",
+      "commit": "ee72eba4056392c95a27bc48d385d3f54ba38a18",
+      "size_kb": 540,
+      "status": "frozen_unseen"
+    },
+    {
+      "id": "fresh-fullstack",
+      "category": "fullstack",
+      "repo": "shadcn-ui/taxonomy",
+      "default_branch": "main",
+      "commit": "298a8857c7128a0d121e7f699dfd729f23b3966d",
+      "size_kb": 14600,
+      "status": "frozen_unseen"
+    },
+    {
+      "id": "fresh-js-ts-library",
+      "category": "js_ts_library",
+      "repo": "ianstormtaylor/superstruct",
+      "default_branch": "main",
+      "commit": "e414c8afd3b69f6bc0173b8ee25f71d8e5694f01",
+      "size_kb": 6072,
+      "status": "frozen_unseen"
+    },
+    {
+      "id": "fresh-cli-tool",
+      "category": "cli_tool",
+      "repo": "vercel/serve",
+      "default_branch": "main",
+      "commit": "fdb65e3ab49518711d5f6019e30c0e2f0bb7aebe",
+      "size_kb": 1465,
+      "status": "frozen_unseen"
+    }
+  ],
+  "rubric": {
+    "documentation_depth": "adaptive evidence-backed sections, structured tables, edge cases, error paths",
+    "feature_coverage": "fraction of core files/features assigned without silent drop (missing_core_files == 0)",
+    "explanation_accuracy": "source-verified sentence-level factual grading",
+    "citation_correctness": "valid citation IDs + actual line-level semantic support",
+    "diagram_correctness": "zero fabricated relationships, honest grounding badges, readable mobile & desktop layout",
+    "beginner_friendliness": "clear prose, plain terminology, progressive disclosure",
+    "cost_and_efficiency": "requests (batched vs unbatched), dedup saved tokens, USD cost, latency, cache hit rate",
+    "memory_limit_mib": 512,
+    "target_live_budget_usd": 0.15
+  }
+}

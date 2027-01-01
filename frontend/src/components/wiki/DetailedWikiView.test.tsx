@@ -7,9 +7,10 @@ vi.mock('../../api/wiki', () => ({
   readDetailedWiki: vi.fn(),
   previewDetailedWiki: vi.fn(),
   generateDetailedSection: vi.fn(),
+  generateDetailedBatch: vi.fn(),
 }));
 
-import { generateDetailedSection, previewDetailedWiki, readDetailedWiki } from '../../api/wiki';
+import { generateDetailedBatch, generateDetailedSection, previewDetailedWiki, readDetailedWiki } from '../../api/wiki';
 
 beforeAll(() => {
   if (typeof globalThis.ResizeObserver === 'undefined') {
@@ -150,5 +151,65 @@ describe('DetailedWikiView (Phase DW-4)', () => {
     // Switch to Alpha page -> deterministic API reference table renders.
     fireEvent.click(screen.getByRole('button', { name: /Alpha/i }));
     expect(screen.getByText('/alpha')).toBeInTheDocument();
+  });
+
+  it('defaults includeSubfeatures to false and sends batched requests with dedup savings', async () => {
+    vi.mocked(readDetailedWiki).mockResolvedValue(SAMPLE_WIKI);
+    vi.mocked(previewDetailedWiki).mockResolvedValue({
+      ...SAMPLE_PREVIEW,
+      include_subfeatures: false,
+      unbatched_requests: 3,
+      dedup_saved_tokens: 900,
+      requests: 1,
+      batches: [
+        {
+          batch_id: 'b1-abc',
+          page_id: 'overview',
+          page_title: 'Overview & Architecture',
+          section_ids: ['overview:overview', 'overview:architecture'],
+          section_titles: ['Project overview', 'Architecture overview'],
+          evidence_count: 2,
+          raw_evidence_count: 4,
+          input_tokens_estimate: 600,
+          dedup_saved_tokens: 900,
+          max_output_tokens: 1280,
+          estimated_cost_usd: 0.001,
+          max_cost_usd: 0.0021,
+        },
+      ],
+    });
+    vi.mocked(generateDetailedBatch).mockResolvedValue({
+      sections: [],
+      missing_section_ids: [],
+      ai_calls: 1,
+      cached_count: 0,
+      dedup_saved_tokens: 900,
+    });
+
+    const onIndex = vi.fn().mockResolvedValue({ indexed: true });
+    render(<DetailedWikiView root="/repo" model="gemini-3.1-flash-lite" reason={null} onRunLexicalIndex={onIndex} />);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Load Detailed Wiki' }));
+    await waitFor(() => expect(screen.getByRole('heading', { name: 'Project overview' })).toBeInTheDocument());
+
+    const subToggle = screen.getByRole('checkbox', { name: /Include subfeatures/i });
+    expect(subToggle).not.toBeChecked();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Generate feature' }));
+    await waitFor(() => expect(screen.getByText(/combines 3 sections/i)).toBeInTheDocument());
+    expect(previewDetailedWiki).toHaveBeenLastCalledWith('/repo', ['overview'], false);
+    expect(screen.getByText(/saved 900 dedup tokens/i)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('checkbox', { name: /I approve sending/i }));
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm & Generate' }));
+    await waitFor(() => expect(generateDetailedBatch).toHaveBeenCalledTimes(1));
+    expect(generateDetailedBatch).toHaveBeenCalledWith(
+      '/repo',
+      ['overview:overview', 'overview:architecture'],
+      'digest-123456',
+      false,
+      ['overview'],
+      false,
+    );
   });
 });

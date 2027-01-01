@@ -118,11 +118,16 @@ _CLI_CODE_RE = re.compile(
 )
 _GENERIC_GROUP_NAMES = frozenset(
     {
-        "src", "source", "lib", "app", "server", "client", "packages", "apps",
-        "index", "main", "core", "common", "shared", "utils", "helpers",
-        "route", "page", "layout", "loading", "error", "template", "default",
+        "src", "source", "lib", "libs", "app", "server", "client", "packages", "apps",
+        "modules", "workspaces", "dist", "build", "index", "main", "core", "common",
+        "shared", "utils", "helpers", "route", "page", "layout", "loading", "error",
+        "template", "default",
     }
 )
+_MIDDLEWARE_PATH_RE = re.compile(r"(^|/)middlewares?(/|\.[cm]?[jt]sx?$)", re.I)
+_MAX_WORKSPACE_MANIFESTS = 40
+_WORKSPACE_SCAN_ROOTS = ("packages", "apps", "libs", "modules")
+_PNPM_PKG_LINE_RE = re.compile(r"^\s*-\s*['\"]?([^'\"#\n]+?)['\"]?\s*$")
 
 
 @dataclass(frozen=True, slots=True)
@@ -138,6 +143,7 @@ class ArchetypeProfile:
     schema_files: tuple[str, ...] = ()
     cli_files: tuple[str, ...] = ()
     library_entries: tuple[str, ...] = ()
+    workspace_packages: tuple[str, ...] = ()
 
     @property
     def active_labels(self) -> tuple[str, ...]:
@@ -166,6 +172,7 @@ class ArchetypeProfile:
             "schema_files": list(self.schema_files),
             "cli_files": list(self.cli_files),
             "library_entries": list(self.library_entries),
+            "workspace_packages": list(self.workspace_packages),
         }
 
 
@@ -346,20 +353,111 @@ def _strip_dist_ext(rel_path: str) -> str:
     return rel_path
 
 
+def _read_pnpm_workspace_globs(root: Path) -> list[str]:
+    """Parse ``packages:`` entries from ``pnpm-workspace.yaml`` without external YAML deps."""
+    ws = root / "pnpm-workspace.yaml"
+    if not ws.is_file():
+        return []
+    try:
+        lines = ws.read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return []
+    globs: list[str] = []
+    in_packages = False
+    for raw in lines:
+        stripped = raw.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        if stripped.startswith("packages:"):
+            in_packages = True
+            inline = stripped.split(":", 1)[1].strip()
+            if inline.startswith("[") and inline.endswith("]"):
+                for item in inline[1:-1].split(","):
+                    val = item.strip().strip("'\"")
+                    if val and not val.startswith("!"):
+                        globs.append(val)
+                in_packages = False
+            continue
+        if in_packages:
+            if not raw[0].isspace() and not stripped.startswith("-"):
+                break
+            m = _PNPM_PKG_LINE_RE.match(raw)
+            if m:
+                val = m.group(1).strip()
+                if val and not val.startswith("!"):
+                    globs.append(val)
+    return globs
+
+
+def _discover_workspace_manifests(root: Path, root_pkg: Mapping[str, Any]) -> list[tuple[str, dict[str, Any]]]:
+    """Discover nested workspace ``package.json`` manifests safely within repository bounds."""
+    resolved_root = root.resolve()
+    patterns: list[str] = []
+    raw_ws = root_pkg.get("workspaces")
+    if isinstance(raw_ws, list):
+        patterns.extend(str(p).strip() for p in raw_ws if isinstance(p, str) and not str(p).strip().startswith("!"))
+    elif isinstance(raw_ws, Mapping) and isinstance(raw_ws.get("packages"), list):
+        patterns.extend(
+            str(p).strip() for p in raw_ws["packages"] if isinstance(p, str) and not str(p).strip().startswith("!")
+        )
+    patterns.extend(_read_pnpm_workspace_globs(root))
+    for base in _WORKSPACE_SCAN_ROOTS:
+        patterns.append(f"{base}/*")
+
+    seen_dirs: set[str] = set()
+    manifests: list[tuple[str, dict[str, Any]]] = []
+    for pattern in patterns:
+        if len(manifests) >= _MAX_WORKSPACE_MANIFESTS:
+            break
+        clean = pattern.strip().lstrip("./").replace("\\", "/").strip("/")
+        if not clean or ".." in clean.split("/"):
+            continue
+        try:
+            candidates = sorted(root.glob(f"{clean}/package.json"))
+        except (OSError, ValueError):
+            continue
+        for pkg_file in candidates:
+            if len(manifests) >= _MAX_WORKSPACE_MANIFESTS:
+                break
+            try:
+                resolved_pkg = pkg_file.resolve()
+                if not resolved_pkg.is_relative_to(resolved_root) or not resolved_pkg.is_file():
+                    continue
+                rel_dir = resolved_pkg.parent.relative_to(resolved_root).as_posix()
+            except (OSError, ValueError):
+                continue
+            if rel_dir in ("", ".") or rel_dir in seen_dirs:
+                continue
+            if any(seg in ("node_modules", "dist", "build", ".git", "examples", "fixtures", "test", "tests") for seg in rel_dir.split("/")):
+                continue
+            data = _read_package_json(resolved_pkg.parent)
+            if not data:
+                continue
+            seen_dirs.add(rel_dir)
+            manifests.append((rel_dir, data))
+    return manifests
+
+
 def _resolve_library_entries(
     root: Path,
     export_files: set[str],
     eligible_paths: set[str],
+    *,
+    pkg_dir: Path | None = None,
+    rel_prefix: str = "",
 ) -> tuple[str, ...]:
     """Resolve package.json main/module/types/exports entries to source files.
 
     Handles compiled TypeScript libraries (e.g. ``./dist/index.js`` -> ``source/index.ts``)
-    by reading ``tsconfig.json`` ``outDir`` / ``rootDir`` and falling back to common
-    source roots (``src/``, ``source/``, ``lib/``).
+    and nested workspace packages (e.g. ``packages/core/package.json``) by reading the
+    package's own ``tsconfig.json`` (falling back to root ``tsconfig.json``) ``outDir`` /
+    ``rootDir`` and common source roots (``src/``, ``source/``, ``lib/``).
     """
     if not export_files:
         return ()
-    tsconfig = _read_jsonc(root / "tsconfig.json")
+    tsconfig = _read_jsonc((pkg_dir or root) / "tsconfig.json")
+    if not tsconfig and pkg_dir is not None and pkg_dir != root:
+        tsconfig = _read_jsonc(root / "tsconfig.json")
     compiler = tsconfig.get("compilerOptions") if isinstance(tsconfig.get("compilerOptions"), Mapping) else {}
     out_dir = str(compiler.get("outDir", "")).strip().strip("./").replace("\\", "/").strip("/")
     root_dir = str(compiler.get("rootDir", "")).strip().strip("./").replace("\\", "/").strip("/")
@@ -371,10 +469,12 @@ def _resolve_library_entries(
     ]
     source_roots = list(dict.fromkeys([d for d in (root_dir, *include_dirs, *_SOURCE_ROOT_DIRS, "") if d is not None]))
     resolved: set[str] = set()
+    prefix = f"{rel_prefix}/" if rel_prefix else ""
 
     def _match_stem(stem_path: str) -> str | None:
+        full_stem = f"{prefix}{stem_path}" if prefix else stem_path
         for ext in _SOURCE_EXT_CANDIDATES:
-            cand = stem_path + ext
+            cand = full_stem + ext
             if cand in eligible_paths:
                 return cand
         return None
@@ -383,8 +483,9 @@ def _resolve_library_entries(
         entry = raw.strip().lstrip("./").replace("\\", "/")
         if not entry or entry.startswith(".") or "*" in entry:
             continue
-        if entry in eligible_paths:
-            resolved.add(entry)
+        prefixed_entry = f"{prefix}{entry}" if prefix else entry
+        if prefixed_entry in eligible_paths:
+            resolved.add(prefixed_entry)
             continue
         stem_entry = _strip_dist_ext(entry)
         hit = _match_stem(stem_entry)
@@ -498,9 +599,35 @@ def classify_file_layer(
     return "logic"
 
 
-def _feature_key_for_path(path: str) -> str:
-    """Derive a generic, role-free grouping token for a file path."""
-    parts = [p for p in PurePosixPath(path.replace("\\", "/")).parts]
+def _feature_key_for_path(path: str, workspace_packages: frozenset[str] = frozenset()) -> str:
+    """Derive a generic, role-free grouping token for a file path (monorepo-aware)."""
+    posix = path.replace("\\", "/")
+    # Strip a matched workspace prefix when deeper subfeature folders exist beneath src/lib;
+    # otherwise group directly by the workspace package name so sibling packages stay distinct.
+    if workspace_packages:
+        for ws_dir in sorted(workspace_packages, key=len, reverse=True):
+            ws_prefix = ws_dir + "/"
+            if posix.startswith(ws_prefix):
+                inner = posix[len(ws_prefix):]
+                inner_parts = PurePosixPath(inner).parts
+                inner_folders = [
+                    p for p in inner_parts[:-1]
+                    if p.lower() not in _GENERIC_GROUP_NAMES and not p.startswith("(")
+                ]
+                skip_ws_containers = (
+                    "api", "routes", "router", "pages", "components", "services",
+                    "plugins", "plugin", "hooks", "modules", "features", "v1", "v2", "v3",
+                    "v4", "classic", "mini", "internal", "external", "app", "apps",
+                )
+                for seg in inner_folders:
+                    clean = seg.strip("()[]").lower()
+                    if clean and clean not in skip_ws_containers:
+                        return _singular_key(clean)
+                pkg_name = PurePosixPath(ws_dir).name.strip("()[]").lower()
+                if pkg_name and pkg_name not in _GENERIC_GROUP_NAMES:
+                    return _singular_key(pkg_name)
+                break
+    parts = [p for p in PurePosixPath(posix).parts]
     folders = [p for p in parts[:-1] if p.lower() not in _GENERIC_GROUP_NAMES and not p.startswith("(")]
     skip_containers = (
         "api", "routes", "router", "pages", "components", "services",
@@ -678,8 +805,14 @@ def discover_repository(index: SQLiteIndex) -> DiscoveryReport:
     root = Path(index.metadata.repository_root)
     fresh, _ = _fresh_paths(root, indexed_files)
     pkg = _read_package_json(root)
+    ws_manifests = _discover_workspace_manifests(root, pkg)
+    ws_pkg_names = tuple(sorted(rel for rel, _data in ws_manifests))
+    ws_pkg_set = frozenset(ws_pkg_names)
     bin_files = _package_bin_files(pkg)
     export_files = _package_export_files(pkg)
+    for rel_dir, ws_pkg in ws_manifests:
+        for b in _package_bin_files(ws_pkg):
+            bin_files.add(f"{rel_dir}/{b}")
     scripts = package_scripts(root)
 
     # Read production sources (bounded per file for 512 MiB safety).
@@ -748,14 +881,37 @@ def discover_repository(index: SQLiteIndex) -> DiscoveryReport:
     for path in schema_sources:
         file_layers[path] = "data"
 
-    # Build archetypes purely from observed evidence.
+    # Build archetypes purely from observed evidence (root + workspace manifests).
     cli_files = tuple(sorted(p for p, layer in file_layers.items() if layer == "cli"))
     schema_files = tuple(sorted(set(schema_sources) | {p for p, r in file_roles.items() if r == "schema"}))
     ui_present = any(layer == "ui" for layer in file_layers.values())
-    lib_entries = _resolve_library_entries(root, export_files, eligible_paths)
+    lib_entry_set = set(_resolve_library_entries(root, export_files, eligible_paths))
+    ws_export_present = False
+    for rel_dir, ws_pkg in ws_manifests:
+        ws_exports = _package_export_files(ws_pkg)
+        if ws_exports:
+            ws_export_present = True
+            lib_entry_set.update(
+                _resolve_library_entries(
+                    root, ws_exports, eligible_paths, pkg_dir=root / rel_dir, rel_prefix=rel_dir
+                )
+            )
+    lib_entries = tuple(sorted(lib_entry_set))
     has_lib_exports = bool(lib_entries) or (
-        bool(export_files) and not pkg.get("private") and not routes and not ui_present
+        (bool(export_files) or ws_export_present) and not pkg.get("private") and not routes and not ui_present
+    ) or (
+        ws_export_present and not routes and not ui_present
     )
+
+    # In pure libraries (no HTTP routes, no UI components), `middleware/` modules are
+    # core library composition APIs rather than server infrastructure boilerplate.
+    if has_lib_exports and not routes and not ui_present:
+        for path in sorted(eligible_paths):
+            if file_roles.get(path) == "infra" and _MIDDLEWARE_PATH_RE.search(path):
+                if not is_tool_config(path) and not _is_type_only_path(path):
+                    file_roles[path] = "core"
+                    file_layers[path] = "logic"
+
     entry_candidates = sorted(
         (p for p in eligible_paths if not imports_in.get(p) and p not in scripts and file_roles[p] == "core"),
         key=lambda p: (p.count("/"), p),
@@ -770,6 +926,7 @@ def discover_repository(index: SQLiteIndex) -> DiscoveryReport:
         schema_files=schema_files,
         cli_files=cli_files,
         library_entries=lib_entries,
+        workspace_packages=ws_pkg_names,
     )
 
     # Cross-layer evidence edges (import + call + HTTP route call + schema ref).
@@ -831,7 +988,7 @@ def discover_repository(index: SQLiteIndex) -> DiscoveryReport:
         if file_roles[path] == "infra" and path not in route_files:
             raw_groups["infrastructure"].append(path)
             continue
-        key = _feature_key_for_path(path)
+        key = _feature_key_for_path(path, ws_pkg_set)
         raw_groups[key].append(path)
 
     # Attach a schema file to a feature ONLY when a single feature references it;
@@ -839,7 +996,7 @@ def discover_repository(index: SQLiteIndex) -> DiscoveryReport:
     for schema_path in sorted(schema_sources):
         ref_keys = sorted(
             {
-                _feature_key_for_path(e.source)
+                _feature_key_for_path(e.source, ws_pkg_set)
                 for e in cross_edges
                 if e.kind == "schema_ref" and e.target == schema_path and file_roles.get(e.source) == "core"
             }
@@ -849,8 +1006,9 @@ def discover_repository(index: SQLiteIndex) -> DiscoveryReport:
 
     # Anti-fragmentation rollup for large repositories (>12 groups):
     # Fold orphan 1-file non-route, non-schema, non-entry modules into either:
-    #   1. Their single dominant importing/imported multi-file/route feature, OR
-    #   2. A shared layer bucket ("shared-pages" / "core-utilities" / "shared-modules").
+    #   1. Their dominant connected multi-file/route feature weighted by call/route/schema/import edges, OR
+    #   2. A shared layer bucket ("shared-pages" / "core-utilities" / "shared-utilities").
+    _edge_weight = {"call": 3, "http_route": 2, "schema_ref": 2, "import": 1}
     if len(raw_groups) > _ROLLUP_MIN_GROUPS:
         protected_paths = set(bin_files) | set(lib_entries) | route_files | set(schema_sources)
         multi_keys = {
@@ -866,19 +1024,24 @@ def discover_repository(index: SQLiteIndex) -> DiscoveryReport:
                     rolled[key].extend(members)
                     continue
                 path = members[0]
-                # Count connected multi-file/route feature groups via verified cross_edges.
-                neighbor_counts: dict[str, int] = defaultdict(int)
+                # Weight verified call edges highest, then route/schema, then plain imports.
+                neighbor_weights: dict[str, int] = defaultdict(int)
                 for edge in cross_edges:
                     other = edge.target if edge.source == path else (edge.source if edge.target == path else None)
                     if not other or other not in eligible_paths or file_roles.get(other) == "infra":
                         continue
-                    other_key = _feature_key_for_path(other)
+                    other_key = _feature_key_for_path(other, ws_pkg_set)
                     if other_key in multi_keys and other_key != key:
-                        neighbor_counts[other_key] += 1
-                if len(neighbor_counts) == 1:
-                    owner_key = next(iter(neighbor_counts))
-                    rolled[owner_key].extend(members)
-                elif len(neighbor_counts) >= 3:
+                        neighbor_weights[other_key] += _edge_weight.get(edge.kind, 1)
+                total_w = sum(neighbor_weights.values())
+                top_key, top_w = (
+                    max(neighbor_weights.items(), key=lambda kv: (kv[1], kv[0]))
+                    if neighbor_weights
+                    else ("", 0)
+                )
+                if len(neighbor_weights) == 1 or (total_w > 0 and top_w / total_w >= 0.65 and len(neighbor_weights) <= 3):
+                    rolled[top_key].extend(members)
+                elif len(neighbor_weights) >= 3:
                     rolled["shared-utilities"].extend(members)
                 elif file_layers.get(path) == "ui":
                     rolled["shared-pages"].extend(members)

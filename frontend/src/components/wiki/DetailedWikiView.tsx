@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { AnswerCitation } from '../../api/types';
 import {
+  generateDetailedBatch,
   generateDetailedSection,
   previewDetailedWiki,
   readDetailedWiki,
@@ -32,6 +33,7 @@ export function DetailedWikiView({ root, model, reason, onRunLexicalIndex, onSel
   const [wiki, setWiki] = useState<DetailedWiki | null>(null);
   const [pageId, setPageId] = useState('overview');
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [includeSubfeatures, setIncludeSubfeatures] = useState(false);
   const [preview, setPreview] = useState<DetailedWikiPreview | null>(null);
   const [agreed, setAgreed] = useState(false);
   const [busy, setBusy] = useState('');
@@ -40,6 +42,7 @@ export function DetailedWikiView({ root, model, reason, onRunLexicalIndex, onSel
   const [source, setSource] = useState<{ citation: WikiCitation; excerpts: WikiCitation[] } | null>(null);
   const cancelRef = useRef(false);
   const liveRef = useRef(true);
+  const subRef = useRef(false);
 
   useEffect(() => {
     liveRef.current = true;
@@ -107,11 +110,12 @@ export function DetailedWikiView({ root, model, reason, onRunLexicalIndex, onSel
         setBusy('');
         return;
       }
-      const next = await previewDetailedWiki(root, featureIds);
+      const next = await previewDetailedWiki(root, featureIds, includeSubfeatures);
       if (liveRef.current) {
         setPreview(next);
-        // Save scope in dataset via ref/state by storing featureIds on preview call.
+        // Save scope so multi-batch resumable generation uses the exact approved digest.
         scopeRef.current = featureIds;
+        subRef.current = includeSubfeatures;
       }
     } catch (err) {
       if (liveRef.current) setError(err instanceof Error ? err.message : 'Preview failed.');
@@ -125,23 +129,42 @@ export function DetailedWikiView({ root, model, reason, onRunLexicalIndex, onSel
     cancelRef.current = false;
     setPreview(null);
     setError('');
-    const total = approved.sections.length;
+    const batches = approved.batches && approved.batches.length > 0 ? approved.batches : null;
+    const total = batches ? batches.length : approved.sections.length;
     setProgress({ done: 0, total });
-    setBusy(`Generating 0/${total} sections…`);
+    setBusy(`Generating 0/${total} ${batches ? 'batch(es)' : 'sections'}…`);
     let done = 0;
     try {
-      for (const item of approved.sections) {
-        if (!liveRef.current || cancelRef.current) break;
-        setBusy(`Generating ${done + 1}/${total}: ${item.section_title}…`);
-        await generateDetailedSection(
-          root,
-          item.section_id,
-          approved.consent_digest,
-          approved.shared,
-          scopeRef.current,
-        );
-        done += 1;
-        if (liveRef.current) setProgress({ done, total });
+      if (batches) {
+        for (const batch of batches) {
+          if (!liveRef.current || cancelRef.current) break;
+          setBusy(`Generating batch ${done + 1}/${total}: ${batch.page_title} (${batch.section_ids.length} sections)…`);
+          await generateDetailedBatch(
+            root,
+            batch.section_ids,
+            approved.consent_digest,
+            approved.shared,
+            scopeRef.current,
+            subRef.current,
+          );
+          done += 1;
+          if (liveRef.current) setProgress({ done, total });
+        }
+      } else {
+        for (const item of approved.sections) {
+          if (!liveRef.current || cancelRef.current) break;
+          setBusy(`Generating ${done + 1}/${total}: ${item.section_title}…`);
+          await generateDetailedSection(
+            root,
+            item.section_id,
+            approved.consent_digest,
+            approved.shared,
+            scopeRef.current,
+            subRef.current,
+          );
+          done += 1;
+          if (liveRef.current) setProgress({ done, total });
+        }
       }
       if (liveRef.current) {
         const refreshed = await readDetailedWiki(root);
@@ -185,6 +208,15 @@ export function DetailedWikiView({ root, model, reason, onRunLexicalIndex, onSel
         </div>
         {wiki && model && (
           <div className="wiki-v2-gen-actions">
+            <label className="wiki-v2-sub-toggle" title="Include child subfeatures in generation preview (off by default to minimize requests)">
+              <input
+                type="checkbox"
+                checked={includeSubfeatures}
+                disabled={Boolean(busy)}
+                onChange={(e) => setIncludeSubfeatures(e.target.checked)}
+              />
+              Include subfeatures
+            </label>
             <button type="button" className="button button-ghost" disabled={Boolean(busy) || !activePage} onClick={() => openPreview('current')}>
               Generate feature
             </button>
@@ -219,9 +251,16 @@ export function DetailedWikiView({ root, model, reason, onRunLexicalIndex, onSel
         <section className="wiki-consent" aria-label="Detailed Wiki consent preview">
           <h4>Review evidence &amp; cost before sharing with {preview.model}</h4>
           <p>
-            <strong>{preview.requests}</strong> requests · <strong>{preview.reused}</strong> cached &amp; reused ·{' '}
-            ~<strong>{preview.input_tokens_estimate.toLocaleString()}</strong> input tokens ·{' '}
-            max <strong>{preview.max_output_tokens.toLocaleString()}</strong> output tokens ·{' '}
+            <strong>{preview.requests}</strong> batched request(s)
+            {preview.unbatched_requests && preview.unbatched_requests > preview.requests
+              ? ` (combines ${preview.unbatched_requests} sections)`
+              : ''}
+            {' '}· <strong>{preview.reused}</strong> cached &amp; reused ·{' '}
+            ~<strong>{preview.input_tokens_estimate.toLocaleString()}</strong> input tokens
+            {preview.dedup_saved_tokens && preview.dedup_saved_tokens > 0
+              ? ` (saved ${preview.dedup_saved_tokens.toLocaleString()} dedup tokens)`
+              : ''}
+            {' '}· max <strong>{preview.max_output_tokens.toLocaleString()}</strong> output tokens ·{' '}
             est. <strong>${preview.estimated_cost_usd.toFixed(4)}</strong> (max <strong>${preview.max_cost_usd.toFixed(4)}</strong>).
           </p>
           <p className="wiki-note">

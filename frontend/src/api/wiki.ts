@@ -160,19 +160,40 @@ export interface DetailedWikiPreviewItem {
   evidence: WikiCitation[];
   cache_key: string;
 }
+export interface DetailedWikiBatchPreview {
+  batch_id: string;
+  page_id: string;
+  page_title: string;
+  section_ids: string[];
+  section_titles: string[];
+  evidence_count: number;
+  raw_evidence_count: number;
+  input_tokens_estimate: number;
+  dedup_saved_tokens: number;
+  max_output_tokens: number;
+  estimated_cost_usd: number;
+  max_cost_usd: number;
+}
 export interface DetailedWikiPreview {
   mode: 'detailed';
   commit: string;
   model: string;
   shared: boolean;
+  include_subfeatures?: boolean;
   consent_digest: string;
   sections: DetailedWikiPreviewItem[];
+  batches?: DetailedWikiBatchPreview[];
   reused: number;
   requests: number;
+  unbatched_requests?: number;
   input_tokens_estimate: number;
+  unbatched_input_tokens_estimate?: number;
+  dedup_saved_tokens?: number;
   max_output_tokens: number;
+  unbatched_max_output_tokens?: number;
   estimated_cost_usd: number;
   max_cost_usd: number;
+  unbatched_max_cost_usd?: number;
 }
 export interface WikiPreview {
   commit: string; model: string; shared: boolean; consent_digest: string;
@@ -215,9 +236,15 @@ export const generateWikiPage = (path: string, pageId: string, consentDigest: st
   });
 
 export const readDetailedWiki = (path: string) => request<DetailedWiki>('/api/wiki/v2', { path });
-export const previewDetailedWiki = (path: string, featureIds?: string[] | null) =>
+export const previewDetailedWiki = (
+  path: string,
+  featureIds?: string[] | null,
+  includeSubfeatures = false,
+) =>
   request<DetailedWikiPreview>('/api/wiki/v2/preview', {
-    path, feature_ids: featureIds && featureIds.length > 0 ? featureIds : null,
+    path,
+    feature_ids: featureIds && featureIds.length > 0 ? featureIds : null,
+    include_subfeatures: includeSubfeatures,
   });
 export const generateDetailedSection = (
   path: string,
@@ -225,6 +252,7 @@ export const generateDetailedSection = (
   consentDigest: string,
   share: boolean,
   featureIds?: string[] | null,
+  includeSubfeatures = false,
 ) =>
   request<{ section_id: string; cached: boolean; content: DetailedSectionContent; diagram: DiagramIR | null }>(
     '/api/wiki/v2/generate',
@@ -232,8 +260,33 @@ export const generateDetailedSection = (
       path,
       section_id: sectionId,
       feature_ids: featureIds && featureIds.length > 0 ? featureIds : null,
+      include_subfeatures: includeSubfeatures,
       consent_digest: consentDigest,
       consent_remote_source: true,
       consent_share: share,
     },
   );
+export const generateDetailedBatch = (
+  path: string,
+  sectionIds: string[],
+  consentDigest: string,
+  share: boolean,
+  featureIds?: string[] | null,
+  includeSubfeatures = false,
+) =>
+  request<{
+    sections: { section_id: string; cached: boolean; content: DetailedSectionContent; diagram: DiagramIR | null }[];
+    missing_section_ids: string[];
+    ai_calls: number;
+    cached_count: number;
+    dedup_saved_tokens: number;
+    coalesced?: boolean;
+  }>('/api/wiki/v2/generate-batch', {
+    path,
+    section_ids: sectionIds,
+    feature_ids: featureIds && featureIds.length > 0 ? featureIds : null,
+    include_subfeatures: includeSubfeatures,
+    consent_digest: consentDigest,
+    consent_remote_source: true,
+    consent_share: share,
+  });
