@@ -46,6 +46,8 @@ LayerName = Literal["ui", "http", "logic", "data", "infra", "cli"]
 EdgeKind = Literal["import", "call", "http_route", "schema_ref", "reexport", "middleware"]
 
 _SUBFEATURE_SPLIT_FILES = 10
+_MIN_SUBFEATURE_FILES = 2
+_ROLLUP_MIN_GROUPS = 12
 _PRIMARY_TIER_LIMIT = 18
 _MAX_SOURCE_READ_CHARS = 180_000
 _MAX_SHARED_OWNERS = 8
@@ -56,6 +58,7 @@ _TEST_RE = re.compile(
     re.I,
 )
 _FIXTURE_RE = re.compile(r"(^|/)(fixtures?|__fixtures__|mocks?|seeds?|testdata|samples?)/", re.I)
+_SCRATCH_RE = re.compile(r"(^|/)(scratch|tmp|temp|backups?)/", re.I)
 _BENCH_RE = re.compile(r"(^|/)(bench|benchmarks?|perf)/|(^|/)bench(mark)?\.[cm]?[jt]sx?$|\.bench\.", re.I)
 _GENERATED_NAME_RE = re.compile(r"\.(generated|gen|pb|bundle|min)\.[a-z]+$", re.I)
 _GENERATED_HEADER_RE = re.compile(
@@ -65,10 +68,34 @@ _GENERATED_HEADER_RE = re.compile(
 _SCHEMA_SUFFIXES = (".prisma", ".graphql", ".gql", ".sql")
 _SCHEMA_NAME_RE = re.compile(r"(^|/)(models?|entities|schemas?|dto|types|db/schema)/|\.(entity|model|schema)\.", re.I)
 _INFRA_RE = re.compile(
-    r"(^|/)(middlewares?|config|configs?|env|logger|logging|telemetry|metrics|bootstrap|plugins?|utils?|helpers?|common|shared|lib/db|database|adapters?|clients?|connectors?|errors?|exceptions?)/"
+    r"(^|/)(middlewares?|config|configs?|env|logger|logging|telemetry|metrics|bootstrap|utils?|helpers?|common|shared|lib/db|database|adapters?|clients?|connectors?|errors?|exceptions?)/"
     r"|\.(middleware|config|plugin|logger|error|exception)\.",
     re.I,
 )
+_INFRA_BASENAME_RE = re.compile(
+    r"^(?:middleware|utils?|helpers?|constants?|policy-constants?|config|env|logger|logging|rate[-_]?limit|errors?|exceptions?|prisma|db)$",
+    re.I,
+)
+_PLUGIN_DIR_RE = re.compile(r"(^|/)plugins?/", re.I)
+_PLUGIN_INFRA_SUBDIR_RE = re.compile(
+    r"(^|/)plugins?/(?:external|vendor|third[-_]?party|core|global|system|shared|infra|middleware)/",
+    re.I,
+)
+_PLUGIN_DOMAIN_HINT_RE = re.compile(
+    r"\b(?:repository|repo|service|manager|authorization|auth|password|session|user|account|role|"
+    r"CREATE\s+TABLE|SELECT\s+.+\s+FROM|INSERT\s+INTO|UPDATE\s+\w+\s+SET|DELETE\s+FROM|"
+    r"knex|prisma|drizzle|sequelize|typeorm|mongoose|sql)\b",
+    re.I,
+)
+_PLUGIN_WRAPPER_RE = re.compile(
+    r"from\s+['\"](?:@fastify/|fastify-|express-|koa-|hono/|helmet|cors|morgan|compression|cookie-parser)",
+    re.I,
+)
+_JSON_COMMENT_RE = re.compile(r"//[^\n]*|/\*[\s\S]*?\*/")
+_JSON_TRAILING_COMMA_RE = re.compile(r",\s*([}\]])")
+_COMPILED_OUT_DIRS = ("dist", "build", "out", "cjs", "esm", "lib")
+_SOURCE_ROOT_DIRS = ("src", "source", "lib")
+_SOURCE_EXT_CANDIDATES = (".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs")
 _UI_SUFFIXES = (".tsx", ".jsx", ".vue", ".svelte")
 _UI_RE = re.compile(r"(^|/)(components?|pages?|views?|screens?|layouts?|hooks?|widgets?|ui)/", re.I)
 _HTTP_RE = re.compile(r"(^|/)(routes?|routers?|controllers?|api|handlers?|endpoints?|resolvers?)/", re.I)
@@ -298,6 +325,119 @@ def _package_export_files(pkg: Mapping[str, Any]) -> set[str]:
     return found
 
 
+def _read_jsonc(path: Path) -> dict[str, Any]:
+    """Read a JSON or JSONC config file safely without executing anything."""
+    if not path.is_file():
+        return {}
+    try:
+        raw = path.read_text(encoding="utf-8", errors="replace")
+        cleaned = _JSON_TRAILING_COMMA_RE.sub(r"\1", _JSON_COMMENT_RE.sub("", raw))
+        data = json.loads(cleaned)
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _strip_dist_ext(rel_path: str) -> str:
+    lower = rel_path.lower()
+    for suffix in (".d.mts", ".d.cts", ".d.ts", ".mjs", ".cjs", ".mts", ".cts", ".tsx", ".jsx", ".ts", ".js"):
+        if lower.endswith(suffix):
+            return rel_path[: -len(suffix)]
+    return rel_path
+
+
+def _resolve_library_entries(
+    root: Path,
+    export_files: set[str],
+    eligible_paths: set[str],
+) -> tuple[str, ...]:
+    """Resolve package.json main/module/types/exports entries to source files.
+
+    Handles compiled TypeScript libraries (e.g. ``./dist/index.js`` -> ``source/index.ts``)
+    by reading ``tsconfig.json`` ``outDir`` / ``rootDir`` and falling back to common
+    source roots (``src/``, ``source/``, ``lib/``).
+    """
+    if not export_files:
+        return ()
+    tsconfig = _read_jsonc(root / "tsconfig.json")
+    compiler = tsconfig.get("compilerOptions") if isinstance(tsconfig.get("compilerOptions"), Mapping) else {}
+    out_dir = str(compiler.get("outDir", "")).strip().strip("./").replace("\\", "/").strip("/")
+    root_dir = str(compiler.get("rootDir", "")).strip().strip("./").replace("\\", "/").strip("/")
+    includes = tsconfig.get("include") if isinstance(tsconfig.get("include"), list) else []
+    include_dirs = [
+        str(item).strip().strip("./").replace("\\", "/").split("*", 1)[0].strip("/")
+        for item in includes
+        if isinstance(item, str)
+    ]
+    source_roots = list(dict.fromkeys([d for d in (root_dir, *include_dirs, *_SOURCE_ROOT_DIRS, "") if d is not None]))
+    resolved: set[str] = set()
+
+    def _match_stem(stem_path: str) -> str | None:
+        for ext in _SOURCE_EXT_CANDIDATES:
+            cand = stem_path + ext
+            if cand in eligible_paths:
+                return cand
+        return None
+
+    for raw in export_files:
+        entry = raw.strip().lstrip("./").replace("\\", "/")
+        if not entry or entry.startswith(".") or "*" in entry:
+            continue
+        if entry in eligible_paths:
+            resolved.add(entry)
+            continue
+        stem_entry = _strip_dist_ext(entry)
+        hit = _match_stem(stem_entry)
+        if hit:
+            resolved.add(hit)
+            continue
+        # Map configured outDir -> rootDir / include dirs.
+        relative_tail = ""
+        if out_dir and stem_entry.startswith(out_dir + "/"):
+            relative_tail = stem_entry[len(out_dir) + 1 :]
+        else:
+            for build_dir in _COMPILED_OUT_DIRS:
+                if stem_entry.startswith(build_dir + "/"):
+                    relative_tail = stem_entry[len(build_dir) + 1 :]
+                    break
+        if relative_tail:
+            for sroot in source_roots:
+                candidate_stem = f"{sroot}/{relative_tail}" if sroot else relative_tail
+                hit = _match_stem(candidate_stem)
+                if hit:
+                    resolved.add(hit)
+                    break
+    return tuple(sorted(resolved))
+
+
+def _singular_key(raw: str) -> str:
+    """Clean singular token without mangling words ending in 'ses'/'xes'/'zes'."""
+    word = raw.strip("()[]").lower()
+    if word.endswith(("sses", "shes", "ches", "xes", "zes")) and len(word) > 4:
+        return word[:-2]
+    if word.endswith("ies") and len(word) > 4:
+        return word[:-3] + "y"
+    return stem(word)
+
+
+def _is_domain_plugin(path: str, text: str) -> bool:
+    """Distinguish generic domain/app plugins from pure framework/vendor plugins."""
+    if _PLUGIN_INFRA_SUBDIR_RE.search(path):
+        return False
+    # Explicit non-external wrapper folder (e.g. plugins/app/...) with domain code.
+    if text and _PLUGIN_DOMAIN_HINT_RE.search(text):
+        return True
+    # Pure framework wrapper registering an external middleware plugin with no domain hint.
+    if text and _PLUGIN_WRAPPER_RE.search(text) and not _PLUGIN_DOMAIN_HINT_RE.search(text):
+        return False
+    # Nested directory inside plugins/ that isn't marked external (e.g. plugins/app/tasks/...).
+    parts = PurePosixPath(path.replace("\\", "/")).parts
+    for idx, seg in enumerate(parts):
+        if seg.lower() in ("plugin", "plugins") and idx + 2 < len(parts):
+            return True
+    return False
+
+
 def classify_file_role(path: str, text: str = "", *, bin_files: set[str] | None = None) -> FileRole:
     """Classify a repository file generically without repo-specific hardcoding."""
     posix = path.replace("\\", "/")
@@ -308,6 +448,8 @@ def classify_file_role(path: str, text: str = "", *, bin_files: set[str] | None 
         return "fixture"
     if _TEST_RE.search(posix):
         return "test"
+    if _SCRATCH_RE.search(posix):
+        return "example"
     if _GENERATED_NAME_RE.search(posix) or (text and _GENERATED_HEADER_RE.search(text[:500])):
         return "generated"
     if side_folder(posix):
@@ -320,6 +462,11 @@ def classify_file_role(path: str, text: str = "", *, bin_files: set[str] | None 
         return "docs" if lower.endswith((".md", ".mdx", ".txt")) else "example"
     if bin_files and posix in bin_files:
         return "core"
+    name_stem = PurePosixPath(posix).name.rsplit(".", 1)[0]
+    if _INFRA_BASENAME_RE.match(name_stem) and not _HTTP_RE.search(posix) and not lower.endswith(_UI_SUFFIXES):
+        return "infra"
+    if _PLUGIN_DIR_RE.search(posix):
+        return "core" if _is_domain_plugin(posix, text) else "infra"
     if _INFRA_RE.search(posix):
         return "infra"
     return "core"
@@ -355,14 +502,19 @@ def _feature_key_for_path(path: str) -> str:
     """Derive a generic, role-free grouping token for a file path."""
     parts = [p for p in PurePosixPath(path.replace("\\", "/")).parts]
     folders = [p for p in parts[:-1] if p.lower() not in _GENERIC_GROUP_NAMES and not p.startswith("(")]
+    skip_containers = (
+        "api", "routes", "router", "pages", "components", "services",
+        "plugins", "plugin", "hooks", "modules", "features", "v1", "v2", "v3",
+        "internal", "external", "app", "apps",
+    )
     if folders:
-        # Prefer the first non-generic folder under src/app/lib (e.g., features/cart -> cart, routes/api/auth -> auth).
+        # Prefer the first non-generic folder under src/app/lib/plugins (e.g. plugins/app/tasks -> task).
         for seg in folders:
             clean = seg.strip("()[]").lower()
-            if clean and clean not in ("api", "routes", "router", "pages", "components", "services", "plugins", "hooks", "modules", "features", "v1", "v2", "v3"):
-                return stem(clean)
-        return stem(folders[0].strip("()[]"))
-    base = file_stem(path)
+            if clean and clean not in skip_containers:
+                return _singular_key(clean)
+        return _singular_key(folders[0].strip("()[]"))
+    base = _singular_key(file_stem(path))
     if base and base not in _GENERIC_GROUP_NAMES:
         return base
     return "core"
@@ -378,31 +530,41 @@ def _split_subfeatures(
     tier: Literal["primary", "secondary"],
     page_group: int,
 ) -> tuple[FeatureNode, ...]:
-    """Deterministically split an oversized feature (>10 files) into subfeatures."""
+    """Deterministically split an oversized feature (>10 files) into non-fragmented subfeatures."""
     if len(paths) <= _SUBFEATURE_SPLIT_FILES:
         return ()
     buckets: dict[str, list[str]] = defaultdict(list)
-    # Use deepest meaningful folder or layer when folders are flat.
     for path in sorted(paths):
         parts = [p for p in PurePosixPath(path).parts[:-1] if p.lower() not in _GENERIC_GROUP_NAMES]
         if len(parts) >= 2:
-            sub_key = stem(parts[-1].strip("()[]")) or parts[-1].lower()
+            sub_key = _singular_key(parts[-1]) or parts[-1].lower()
         elif parts:
-            sub_key = stem(parts[0].strip("()[]")) or parts[0].lower()
+            sub_key = _singular_key(parts[0]) or parts[0].lower()
         else:
             sub_key = file_layers.get(path, "logic")
         buckets[sub_key].append(path)
 
+    # Merge tiny single-file buckets into a single "general" bucket to avoid fragmentation.
+    tiny = [k for k, v in buckets.items() if len(v) < _MIN_SUBFEATURE_FILES]
+    if len(tiny) >= 2 or (tiny and len(buckets) - len(tiny) >= 1):
+        merged: dict[str, list[str]] = {k: v for k, v in buckets.items() if len(v) >= _MIN_SUBFEATURE_FILES}
+        general_files = sorted(f for k in tiny for f in buckets[k])
+        if general_files:
+            merged["general"] = general_files
+        buckets = merged
+
     # If everything fell into 1 bucket, group by architectural layer.
     if len(buckets) <= 1:
-        buckets = defaultdict(list)
+        layer_buckets: dict[str, list[str]] = defaultdict(list)
         for path in sorted(paths):
-            buckets[file_layers.get(path, "logic")].append(path)
+            layer_buckets[file_layers.get(path, "logic")].append(path)
+        if sum(1 for v in layer_buckets.values() if len(v) >= _MIN_SUBFEATURE_FILES) >= 2:
+            buckets = layer_buckets
 
     if len(buckets) <= 1:
-        # Final fallback: weakly connected components inside the feature.
+        # Final fallback: weakly connected components with >= 2 files inside the feature.
         seen: set[str] = set()
-        comp_idx = 1
+        comps: list[list[str]] = []
         path_set = set(paths)
         for start in sorted(paths):
             if start in seen:
@@ -418,8 +580,19 @@ def _split_subfeatures(
                 for nxt in imports_map.get(cur, ()):
                     if nxt in path_set and nxt not in seen:
                         queue.append(nxt)
-            buckets[f"part-{comp_idx}"] = sorted(comp)
-            comp_idx += 1
+            comps.append(sorted(comp))
+        if sum(1 for c in comps if len(c) >= _MIN_SUBFEATURE_FILES) >= 2:
+            buckets = {}
+            misc: list[str] = []
+            idx = 1
+            for comp in comps:
+                if len(comp) >= _MIN_SUBFEATURE_FILES:
+                    buckets[f"part-{idx}"] = comp
+                    idx += 1
+                else:
+                    misc.extend(comp)
+            if misc:
+                buckets["general"] = sorted(misc)
 
     if len(buckets) <= 1:
         return ()
@@ -543,7 +716,10 @@ def discover_repository(index: SQLiteIndex) -> DiscoveryReport:
     cli_files = tuple(sorted(p for p, layer in file_layers.items() if layer == "cli"))
     schema_files = tuple(sorted(set(schema_sources) | {p for p, r in file_roles.items() if r == "schema"}))
     ui_present = any(layer == "ui" for layer in file_layers.values())
-    lib_entries = tuple(sorted(p for p in export_files if p in eligible_paths or p.replace(".js", ".ts") in eligible_paths))
+    lib_entries = _resolve_library_entries(root, export_files, eligible_paths)
+    has_lib_exports = bool(lib_entries) or (
+        bool(export_files) and not pkg.get("private") and not routes and not ui_present
+    )
     entry_candidates = sorted(
         (p for p in eligible_paths if not imports_in.get(p) and p not in scripts and file_roles[p] == "core"),
         key=lambda p: (p.count("/"), p),
@@ -553,7 +729,7 @@ def discover_repository(index: SQLiteIndex) -> DiscoveryReport:
         has_ui_components=ui_present,
         has_data_schemas=bool(schema_files),
         has_cli_entries=bool(cli_files or bin_files),
-        has_library_exports=bool(lib_entries),
+        has_library_exports=has_lib_exports,
         entry_files=tuple(entry_candidates),
         schema_files=schema_files,
         cli_files=cli_files,
@@ -603,7 +779,10 @@ def discover_repository(index: SQLiteIndex) -> DiscoveryReport:
                     add_edge("http_route", path, matched.handler, detail=matched.label)
 
     if schema_entities:
+        # Only production core/schema files (never tool configs or infra) count as schema references.
         for path, text in sorted(sources.items()):
+            if file_roles.get(path) not in ("core", "schema"):
+                continue
             for schema_path, names in schema_entities.items():
                 if any(re.search(rf"\b{re.escape(name)}\b", text) for name in names[:40]):
                     add_edge("schema_ref", path, schema_path, detail="schema")
@@ -619,14 +798,59 @@ def discover_repository(index: SQLiteIndex) -> DiscoveryReport:
         key = _feature_key_for_path(path)
         raw_groups[key].append(path)
 
-    # Also attach schema files to the dominant feature that references them (or Data Layer).
+    # Attach a schema file to a feature ONLY when a single feature references it;
+    # shared/global schemas (0 or 2+ referencing features) belong in "data-schema".
     for schema_path in sorted(schema_sources):
-        referrers = [e.source for e in cross_edges if e.kind == "schema_ref" and e.target == schema_path]
-        if referrers:
-            key = _feature_key_for_path(sorted(referrers)[0])
-        else:
-            key = "data-schema"
+        ref_keys = sorted(
+            {
+                _feature_key_for_path(e.source)
+                for e in cross_edges
+                if e.kind == "schema_ref" and e.target == schema_path and file_roles.get(e.source) == "core"
+            }
+        )
+        key = ref_keys[0] if len(ref_keys) == 1 else "data-schema"
         raw_groups[key].append(schema_path)
+
+    # Anti-fragmentation rollup for large repositories (>12 groups):
+    # Fold orphan 1-file non-route, non-schema, non-entry modules into either:
+    #   1. Their single dominant importing/imported multi-file/route feature, OR
+    #   2. A shared layer bucket ("shared-pages" / "core-utilities" / "shared-modules").
+    if len(raw_groups) > _ROLLUP_MIN_GROUPS:
+        protected_paths = set(bin_files) | set(lib_entries) | route_files | set(schema_sources)
+        multi_keys = {
+            k for k, members in raw_groups.items()
+            if len(members) >= 2 or any(m in protected_paths for m in members)
+        }
+        # Only roll up 1-file orphans when the repo actually has multi-file or route-backed
+        # features; never collapse a repo of 25 standalone single-file modules into one blob.
+        if len(multi_keys) >= 2:
+            rolled: dict[str, list[str]] = defaultdict(list)
+            for key, members in sorted(raw_groups.items()):
+                if key in multi_keys or key == "infrastructure" or key == "data-schema":
+                    rolled[key].extend(members)
+                    continue
+                path = members[0]
+                # Count connected multi-file/route feature groups via verified cross_edges.
+                neighbor_counts: dict[str, int] = defaultdict(int)
+                for edge in cross_edges:
+                    other = edge.target if edge.source == path else (edge.source if edge.target == path else None)
+                    if not other or other not in eligible_paths or file_roles.get(other) == "infra":
+                        continue
+                    other_key = _feature_key_for_path(other)
+                    if other_key in multi_keys and other_key != key:
+                        neighbor_counts[other_key] += 1
+                if len(neighbor_counts) == 1:
+                    owner_key = next(iter(neighbor_counts))
+                    rolled[owner_key].extend(members)
+                elif len(neighbor_counts) >= 3:
+                    rolled["shared-utilities"].extend(members)
+                elif file_layers.get(path) == "ui":
+                    rolled["shared-pages"].extend(members)
+                elif file_layers.get(path) == "data":
+                    rolled["data-schema"].extend(members)
+                else:
+                    rolled["core-utilities"].extend(members)
+            raw_groups = rolled
 
     primary_owner: dict[str, str] = {}
     feature_map_files: dict[str, set[str]] = {}

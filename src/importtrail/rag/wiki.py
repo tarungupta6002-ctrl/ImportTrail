@@ -208,7 +208,7 @@ def _current(raw: str) -> dict[str, Any] | None:
 
 
 def purge(repo: str) -> None:
-    """Forget everything cached for a repository."""
+    """Forget everything cached for a repository (Quick Wiki + Detailed Wiki v2)."""
     if _pg.is_postgres_configured():
         try:
             _pg.purge_wiki_repo(repo)
@@ -218,6 +218,12 @@ def purge(repo: str) -> None:
         if not _pg.is_postgres_configured():
             db.execute("DELETE FROM pages WHERE repo=?", (repo,))
             db.execute("DELETE FROM public_repos WHERE repo=?", (repo,))
+            for tbl in ("wiki_v2_manifests", "wiki_v2_sections", "wiki_v2_diagrams"):
+                exists = db.execute(
+                    "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (tbl,)
+                ).fetchone()
+                if exists:
+                    db.execute(f"DELETE FROM {tbl} WHERE repo=?", (repo,))
         db.execute("DELETE FROM plans WHERE repo=?", (repo,))
 
 

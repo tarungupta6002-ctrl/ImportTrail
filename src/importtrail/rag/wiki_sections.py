@@ -350,18 +350,102 @@ def build_section_payload(
     )
 
 
+def extract_symbol_edges(
+    index: SQLiteIndex,
+) -> tuple[set[tuple[str, str, str]], set[tuple[str, str, str, str]]]:
+    """Extract AST-verified intra-file and cross-file symbol call edges from SQLite.
+
+    Returns ``(intra_file_edges, cross_file_edges)`` where:
+    - ``intra_file_edges`` contains ``(path, caller_symbol, callee_symbol)``
+    - ``cross_file_edges`` contains ``(src_path, caller_symbol, tgt_path, callee_symbol)``
+    """
+    with index.snapshot():
+        chunks = {c.id: c for c in index.list_chunks()}
+        try:
+            call_rows = index.list_all_chunk_calls()
+        except Exception:
+            call_rows = []
+    intra: set[tuple[str, str, str]] = set()
+    cross: set[tuple[str, str, str, str]] = set()
+    for row in call_rows:
+        caller = chunks.get(str(row["caller_chunk_id"]))
+        callee = chunks.get(str(row["callee_chunk_id"]))
+        if not caller or not callee or not caller.name or not callee.name:
+            continue
+        if caller.path == callee.path:
+            intra.add((caller.path, caller.name.lower(), callee.name.lower()))
+        else:
+            cross.add((caller.path, caller.name.lower(), callee.path, callee.name.lower()))
+    return intra, cross
+
+
+def _strip_own_declaration(code: str, symbol: str) -> str:
+    """Remove declaration lines for ``symbol`` so mere definition does not look like a call."""
+    escaped = re.escape(symbol)
+    decl_re = re.compile(
+        rf"^\s*(?:export\s+)?(?:default\s+)?(?:async\s+)?"
+        rf"(?:function\*?|class|def|const|let|var)\s+{escaped}\b",
+        re.I,
+    )
+    return "\n".join(line for line in code.splitlines() if not decl_re.match(line))
+
+
+def _code_proves_call_or_ref(code: str, src_symbol: str, tgt_symbol: str) -> bool:
+    """Check whether ``code`` shows an actual execution/reference from ``src`` to ``tgt``.
+
+    Two unrelated declarations merely sitting in the same file/excerpt MUST return False.
+    """
+    if not tgt_symbol:
+        return False
+    # If the caller is explicitly cited, inspect only text outside target's own declaration line.
+    body = _strip_own_declaration(code, tgt_symbol)
+    # Reject when target symbol only appears as a separate top-level declaration after caller closed.
+    escaped = re.escape(tgt_symbol)
+    exec_re = re.compile(
+        rf"(?:\bnew\s+{escaped}\b|\bawait\s+{escaped}\s*\(|"
+        rf"(?:this|self)\s*\.\s*{escaped}\s*\(|\.\s*{escaped}\s*\(|"
+        rf"(?<![.\w$]){escaped}\s*\(|"
+        rf"\breturn\s+[^;\n]*\b{escaped}\b)",
+        re.I,
+    )
+    if src_symbol:
+        src_esc = re.escape(src_symbol)
+        # Try to scope search to the caller's own block when both declarations appear in one excerpt.
+        src_match = re.search(
+            rf"(?:function\*?|class|def|const|let|var)\s+{src_esc}\b[^{{:]*[\{{:]",
+            code,
+            re.I,
+        )
+        if src_match:
+            start_pos = src_match.end()
+            # Slice until the next top-level declaration (if any) in the excerpt.
+            next_decl = re.search(
+                r"\n(?:export\s+)?(?:default\s+)?(?:async\s+)?(?:function\*?|class|def)\s+[A-Za-z_$]",
+                code[start_pos:],
+            )
+            scoped = code[start_pos : start_pos + next_decl.start()] if next_decl else code[start_pos:]
+            return bool(exec_re.search(_strip_own_declaration(scoped, tgt_symbol)))
+    return bool(exec_re.search(body))
+
+
 def validate_diagram_spec(
     spec: Mapping[str, Any],
     evidence: Iterable[Mapping[str, Any]],
     verified_edges: Iterable[CrossLayerEdge],
+    *,
+    verified_symbol_edges: Iterable[tuple[str, str, str]] | None = None,
+    verified_cross_symbol_edges: Iterable[tuple[str, str, str, str]] | None = None,
 ) -> tuple[bool, list[str]]:
     """Validate a diagram IR strictly: verify ACTUAL relationships between nodes, not just names.
 
-    Every edge ``(from, to)`` must be backed by either:
-    1. A real verified ``CrossLayerEdge`` (import/call/http_route/schema_ref/reexport/middleware)
-       between the two nodes' cited files, OR
-    2. Both nodes citing the same excerpt (intra-function flow/branch/state transition) whose
-       code actually mentions both node symbols/labels.
+    Every edge ``(from, to)`` must be backed by:
+    1. **Cross-file edge:** a real directed ``CrossLayerEdge`` ``(src_path, tgt_path)`` (reversed
+       only when ``edge.get("bidirectional")`` is true). When ``edge.get("kind") == "call"`` and
+       ``verified_cross_symbol_edges`` is supplied, the symbol-level call must also exist.
+    2. **Same-file edge:** either an AST-verified call tuple ``(path, src_sym, tgt_sym)`` in
+       ``verified_symbol_edges``, OR proof inside the caller's own code block (excluding target's
+       own declaration line) that it actually invokes/references ``tgt_sym``.
+       Two unrelated symbols merely co-occurring in the same file are REJECTED.
     """
     errors: list[str] = []
     dtype = str(spec.get("type", ""))
@@ -390,10 +474,15 @@ def validate_diagram_spec(
             continue
         node_by_id[nid] = node
 
-    # Index verified file-pair relationships in both directions for deterministic check.
-    edge_pairs: set[tuple[str, str]] = set()
-    for e in verified_edges:
-        edge_pairs.add((e.source, e.target))
+    # Index directed file-pair relationships.
+    edge_pairs: set[tuple[str, str]] = {(e.source, e.target) for e in verified_edges}
+    intra_sym_set = {
+        (p, s.lower(), t.lower()) for p, s, t in (verified_symbol_edges or ())
+    }
+    cross_sym_set = {
+        (sp, ss.lower(), tp, ts.lower()) for sp, ss, tp, ts in (verified_cross_symbol_edges or ())
+    }
+    has_cross_sym_index = verified_cross_symbol_edges is not None
 
     for edge in edges:
         if not isinstance(edge, Mapping):
@@ -407,23 +496,49 @@ def validate_diagram_spec(
         if cid not in ev_by_id:
             errors.append(f"edge_missing_valid_citation:{src_id}->{tgt_id}")
             continue
-        src_ev = ev_by_id[str(node_by_id[src_id]["citation_id"])]
-        tgt_ev = ev_by_id[str(node_by_id[tgt_id]["citation_id"])]
+        src_node, tgt_node = node_by_id[src_id], node_by_id[tgt_id]
+        src_ev = ev_by_id[str(src_node["citation_id"])]
+        tgt_ev = ev_by_id[str(tgt_node["citation_id"])]
         src_path, tgt_path = str(src_ev.get("path", "")), str(tgt_ev.get("path", ""))
+        src_sym = str(src_node.get("symbol") or "").strip().lower()
+        tgt_sym = str(tgt_node.get("symbol") or "").strip().lower()
+        bidirectional = bool(edge.get("bidirectional", False))
+        edge_kind = str(edge.get("kind") or "").strip().lower()
 
-        # Same-file / same-excerpt intra-function flow must cite an excerpt containing the relationship.
         if src_path == tgt_path:
-            edge_ev = ev_by_id[cid]
-            code_low = str(edge_ev.get("code", "")).lower()
-            src_sym = str(node_by_id[src_id].get("symbol") or "").strip().lower()
-            tgt_sym = str(node_by_id[tgt_id].get("symbol") or "").strip().lower()
-            if src_sym and tgt_sym and (src_sym not in code_low or tgt_sym not in code_low):
-                # Allow if edge explicitly cites caller while target symbol appears in code.
-                if tgt_sym not in code_low:
-                    errors.append(f"ungrounded_intra_file_edge:{src_id}->{tgt_id}")
+            # Intra-file: require AST call proof OR scoped invocation inside caller's own block.
+            if src_sym and tgt_sym and src_sym != tgt_sym:
+                ast_proven = (src_path, src_sym, tgt_sym) in intra_sym_set or (
+                    bidirectional and (src_path, tgt_sym, src_sym) in intra_sym_set
+                )
+                if not ast_proven:
+                    edge_ev = ev_by_id[cid]
+                    src_code = str(src_ev.get("code", ""))
+                    edge_code = str(edge_ev.get("code", ""))
+                    # Prefer checking the caller's own cited excerpt first, then the edge citation.
+                    code_proven = _code_proves_call_or_ref(src_code, src_sym, tgt_sym) or (
+                        edge_ev["id"] != src_ev["id"]
+                        and _code_proves_call_or_ref(edge_code, src_sym, tgt_sym)
+                    )
+                    if not code_proven:
+                        errors.append(f"unverified_intra_file_edge:{src_id}->{tgt_id}")
+            elif not src_sym and not tgt_sym:
+                # Non-symbol intra-file step/decision node must share the cited excerpt.
+                if str(src_node["citation_id"]) != str(tgt_node["citation_id"]) and str(edge["citation_id"]) != str(src_node["citation_id"]):
+                    errors.append(f"unverified_intra_file_edge:{src_id}->{tgt_id}")
         else:
-            # Cross-file edge MUST match an actual verified static relationship!
-            if (src_path, tgt_path) not in edge_pairs and (tgt_path, src_path) not in edge_pairs:
+            # Cross-file edge MUST match the actual directed static relationship!
+            directed_ok = (src_path, tgt_path) in edge_pairs or (
+                bidirectional and (tgt_path, src_path) in edge_pairs
+            )
+            if not directed_ok:
                 errors.append(f"unverified_cross_file_edge:{src_path}->{tgt_path}")
+                continue
+            if edge_kind == "call" and has_cross_sym_index and src_sym and tgt_sym:
+                sym_ok = (src_path, src_sym, tgt_path, tgt_sym) in cross_sym_set or (
+                    bidirectional and (tgt_path, tgt_sym, src_path, src_sym) in cross_sym_set
+                )
+                if not sym_ok:
+                    errors.append(f"unverified_cross_file_call:{src_path}:{src_sym}->{tgt_path}:{tgt_sym}")
 
     return len(errors) == 0, errors

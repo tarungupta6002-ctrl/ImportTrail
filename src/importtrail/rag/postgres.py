@@ -31,6 +31,7 @@ _MIGRATIONS_DIR = Path(__file__).with_name("migrations")
 _CHAT_LOCK_KEY = 4_815_162_342  # advisory lock ID for atomic chat quota updates
 _WIKI_LOCK_KEY = 4_815_162_343  # advisory lock ID for atomic wiki budget/RPM updates
 _MIGRATE_LOCK_KEY = 4_815_162_344
+_WIKI_V2_LOCK_KEY = 4_815_162_345  # advisory lock ID for atomic Detailed Wiki v2 cache updates
 _USAGE_RETENTION_DAYS = 30
 _DEFAULT_WIKI_RETENTION_DAYS = 90
 _POOL_LOCK = threading.Lock()
@@ -475,13 +476,19 @@ def list_wiki_pages(*, repo: str, commit_sha: str | None = None, descending: boo
 
 
 def purge_wiki_repo(repo: str) -> None:
-    """Delete all cached Wiki pages and public-check state for ``repo``."""
+    """Delete all cached Wiki pages (v1 + v2) and public-check state for ``repo``."""
     try:
         with connection() as conn:
             with conn.transaction():
                 with conn.cursor() as cur:
                     cur.execute("DELETE FROM wiki_pages WHERE repo = %s", (repo,))
                     cur.execute("DELETE FROM wiki_public_repos WHERE repo = %s", (repo,))
+                    # Clean Detailed Wiki v2 cache rows if migration v2 has been applied.
+                    cur.execute("SELECT to_regclass('wiki_v2_manifests') IS NOT NULL")
+                    if cur.fetchone()[0]:
+                        cur.execute("DELETE FROM wiki_v2_manifests WHERE repo = %s", (repo,))
+                        cur.execute("DELETE FROM wiki_v2_sections WHERE repo = %s", (repo,))
+                        cur.execute("DELETE FROM wiki_v2_diagrams WHERE repo = %s", (repo,))
     except PostgresUnavailableError:
         raise
     except Exception as exc:
@@ -547,16 +554,412 @@ def cleanup_stale_rows(*, today: str | None = None, now: float | None = None) ->
                     p_del = cur.rowcount
                     cur.execute("DELETE FROM wiki_public_repos WHERE checked_at < %s", (public_cutoff,))
                     r_del = cur.rowcount
+                    v2_m_del = v2_s_del = v2_d_del = 0
+                    cur.execute("SELECT to_regclass('wiki_v2_manifests') IS NOT NULL")
+                    if cur.fetchone()[0]:
+                        cur.execute("DELETE FROM wiki_v2_manifests WHERE last_accessed_at < %s", (wiki_cutoff,))
+                        v2_m_del = cur.rowcount
+                        cur.execute("DELETE FROM wiki_v2_sections WHERE last_accessed_at < %s", (wiki_cutoff,))
+                        v2_s_del = cur.rowcount
+                        cur.execute("DELETE FROM wiki_v2_diagrams WHERE last_accessed_at < %s", (wiki_cutoff,))
+                        v2_d_del = cur.rowcount
         return {
             "chat_daily_quotas": int(q_del),
             "wiki_calls": int(c_del),
             "wiki_usage": int(u_del),
             "wiki_pages": int(p_del),
             "wiki_public_repos": int(r_del),
+            "wiki_v2_manifests": int(v2_m_del),
+            "wiki_v2_sections": int(v2_s_del),
+            "wiki_v2_diagrams": int(v2_d_del),
         }
     except PostgresUnavailableError:
         raise
     except Exception as exc:
         raise PostgresUnavailableError(
             _safe_error_message("Persistent PostgreSQL cleanup failed", exc)
+        ) from None
+
+
+# --- Detailed Wiki v2 incremental cache (manifest / section / diagram) -------------------------
+
+
+def _enforce_wiki_v2_limits_pg(
+    cur: Any,
+    *,
+    repo: str,
+    cutoff: float,
+    max_repo_bytes: int,
+    max_total_bytes: int,
+) -> None:
+    """Prune expired rows, then LRU-evict per-repo and globally across all 3 v2 tables."""
+    for table in ("wiki_v2_manifests", "wiki_v2_sections", "wiki_v2_diagrams"):
+        cur.execute(f"DELETE FROM {table} WHERE last_accessed_at < %s", (cutoff,))
+
+    def _evict_scope(where_sql: str, params: tuple[Any, ...], limit_bytes: int) -> None:
+        cur.execute(
+            f"""SELECT COALESCE((SELECT SUM(byte_size) FROM wiki_v2_manifests {where_sql}), 0)
+                     + COALESCE((SELECT SUM(byte_size) FROM wiki_v2_sections {where_sql}), 0)
+                     + COALESCE((SELECT SUM(byte_size) FROM wiki_v2_diagrams {where_sql}), 0)""",
+            params * 3,
+        )
+        total = int(cur.fetchone()[0])
+        if total <= limit_bytes:
+            return
+        cur.execute(
+            f"""SELECT tbl, k1, k2, k3, k4, byte_size, last_accessed_at FROM (
+                    SELECT 'm' AS tbl, repo AS k1, commit_sha AS k2, discovery_version AS k3, '' AS k4, byte_size, last_accessed_at
+                    FROM wiki_v2_manifests {where_sql}
+                    UNION ALL
+                    SELECT 's' AS tbl, repo AS k1, commit_sha AS k2, section_id AS k3, '' AS k4, byte_size, last_accessed_at
+                    FROM wiki_v2_sections {where_sql}
+                    UNION ALL
+                    SELECT 'd' AS tbl, repo AS k1, commit_sha AS k2, section_id AS k3, diagram_type AS k4, byte_size, last_accessed_at
+                    FROM wiki_v2_diagrams {where_sql}
+                ) AS entries
+                ORDER BY last_accessed_at ASC""",
+            params * 3,
+        )
+        for tbl, k1, k2, k3, k4, size, _ts in cur.fetchall():
+            if total <= limit_bytes:
+                break
+            if tbl == "m":
+                cur.execute(
+                    "DELETE FROM wiki_v2_manifests WHERE repo = %s AND commit_sha = %s AND discovery_version = %s",
+                    (k1, k2, k3),
+                )
+            elif tbl == "s":
+                cur.execute(
+                    "DELETE FROM wiki_v2_sections WHERE repo = %s AND commit_sha = %s AND section_id = %s",
+                    (k1, k2, k3),
+                )
+            else:
+                cur.execute(
+                    "DELETE FROM wiki_v2_diagrams WHERE repo = %s AND commit_sha = %s AND section_id = %s AND diagram_type = %s",
+                    (k1, k2, k3, k4),
+                )
+            total -= int(size)
+
+    _evict_scope("WHERE repo = %s", (repo,), max_repo_bytes)
+    _evict_scope("", (), max_total_bytes)
+
+
+def store_wiki_v2_manifest(
+    *,
+    repo: str,
+    commit_sha: str,
+    discovery_version: str,
+    resolver: str,
+    fingerprint: str,
+    body: dict[str, Any],
+    max_item_bytes: int,
+    max_repo_bytes: int,
+    max_total_bytes: int,
+    retention_seconds: float,
+) -> None:
+    payload = json.dumps(body, ensure_ascii=False)
+    size = len(payload.encode("utf-8"))
+    if size > max_item_bytes:
+        raise ValueError(f"Manifest exceeds max item size ({size} > {max_item_bytes} bytes).")
+    now = time.time()
+    try:
+        with connection() as conn:
+            with conn.transaction():
+                with conn.cursor() as cur:
+                    cur.execute("SELECT pg_advisory_xact_lock(%s)", (_WIKI_V2_LOCK_KEY,))
+                    cur.execute(
+                        """INSERT INTO wiki_v2_manifests
+                           (repo, commit_sha, discovery_version, resolver, fingerprint, body, byte_size, created_at, last_accessed_at)
+                           VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
+                           ON CONFLICT (repo, commit_sha, discovery_version)
+                           DO UPDATE SET resolver = EXCLUDED.resolver,
+                                         fingerprint = EXCLUDED.fingerprint,
+                                         body = EXCLUDED.body,
+                                         byte_size = EXCLUDED.byte_size,
+                                         last_accessed_at = EXCLUDED.last_accessed_at""",
+                        (repo, commit_sha, discovery_version, resolver, fingerprint, payload, size, now, now),
+                    )
+                    _enforce_wiki_v2_limits_pg(
+                        cur,
+                        repo=repo,
+                        cutoff=now - retention_seconds,
+                        max_repo_bytes=max_repo_bytes,
+                        max_total_bytes=max_total_bytes,
+                    )
+    except PostgresUnavailableError:
+        raise
+    except Exception as exc:
+        raise PostgresUnavailableError(
+            _safe_error_message("Persistent PostgreSQL Wiki v2 manifest write failed", exc)
+        ) from None
+
+
+def get_wiki_v2_manifest(
+    *,
+    repo: str,
+    commit_sha: str,
+    discovery_version: str,
+    fingerprint: str,
+    resolver: str,
+) -> tuple[dict[str, Any], str] | None:
+    """Return ``(body, matched_commit_sha)`` matching ``repo``, ``fingerprint``, and ``resolver``."""
+    now = time.time()
+    try:
+        with connection() as conn:
+            with conn.transaction():
+                with conn.cursor() as cur:
+                    cur.execute(
+                        """SELECT body, commit_sha FROM wiki_v2_manifests
+                           WHERE repo = %s AND discovery_version = %s AND fingerprint = %s AND resolver = %s
+                           ORDER BY (commit_sha = %s) DESC, created_at DESC
+                           LIMIT 1""",
+                        (repo, discovery_version, fingerprint, resolver, commit_sha),
+                    )
+                    row = cur.fetchone()
+                    if row is None:
+                        return None
+                    cur.execute(
+                        "UPDATE wiki_v2_manifests SET last_accessed_at = %s WHERE repo = %s AND commit_sha = %s AND discovery_version = %s",
+                        (now, repo, str(row[1]), discovery_version),
+                    )
+                    return json.loads(row[0]), str(row[1])
+    except PostgresUnavailableError:
+        raise
+    except Exception as exc:
+        raise PostgresUnavailableError(
+            _safe_error_message("Persistent PostgreSQL Wiki v2 manifest read failed", exc)
+        ) from None
+
+
+def store_wiki_v2_section(
+    *,
+    repo: str,
+    commit_sha: str,
+    feature_id: str,
+    section_id: str,
+    cache_key: str,
+    model: str,
+    resolver: str,
+    prompt_version: str,
+    body: dict[str, Any],
+    max_item_bytes: int,
+    max_repo_bytes: int,
+    max_total_bytes: int,
+    retention_seconds: float,
+) -> None:
+    sanitized = strip_citation_code(body)
+    payload = json.dumps(sanitized, ensure_ascii=False)
+    size = len(payload.encode("utf-8"))
+    if size > max_item_bytes:
+        raise ValueError(f"Section exceeds max item size ({size} > {max_item_bytes} bytes).")
+    now = time.time()
+    try:
+        with connection() as conn:
+            with conn.transaction():
+                with conn.cursor() as cur:
+                    cur.execute("SELECT pg_advisory_xact_lock(%s)", (_WIKI_V2_LOCK_KEY,))
+                    cur.execute(
+                        """INSERT INTO wiki_v2_sections
+                           (repo, commit_sha, feature_id, section_id, cache_key, model, resolver, prompt_version, body, byte_size, created_at, last_accessed_at)
+                           VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                           ON CONFLICT (repo, commit_sha, section_id)
+                           DO UPDATE SET feature_id = EXCLUDED.feature_id,
+                                         cache_key = EXCLUDED.cache_key,
+                                         model = EXCLUDED.model,
+                                         resolver = EXCLUDED.resolver,
+                                         prompt_version = EXCLUDED.prompt_version,
+                                         body = EXCLUDED.body,
+                                         byte_size = EXCLUDED.byte_size,
+                                         last_accessed_at = EXCLUDED.last_accessed_at""",
+                        (repo, commit_sha, feature_id, section_id, cache_key, model, resolver, prompt_version, payload, size, now, now),
+                    )
+                    _enforce_wiki_v2_limits_pg(
+                        cur,
+                        repo=repo,
+                        cutoff=now - retention_seconds,
+                        max_repo_bytes=max_repo_bytes,
+                        max_total_bytes=max_total_bytes,
+                    )
+    except PostgresUnavailableError:
+        raise
+    except Exception as exc:
+        raise PostgresUnavailableError(
+            _safe_error_message("Persistent PostgreSQL Wiki v2 section write failed", exc)
+        ) from None
+
+
+def get_wiki_v2_section(
+    *,
+    repo: str,
+    commit_sha: str,
+    section_id: str,
+    cache_key: str,
+) -> tuple[dict[str, Any], str, str, str] | None:
+    """Return ``(body, model, resolver, matched_commit_sha)`` for exact ``(repo, cache_key)``."""
+    now = time.time()
+    try:
+        with connection() as conn:
+            with conn.transaction():
+                with conn.cursor() as cur:
+                    cur.execute(
+                        """SELECT body, model, resolver, commit_sha, section_id FROM wiki_v2_sections
+                           WHERE repo = %s AND cache_key = %s
+                           ORDER BY (commit_sha = %s) DESC, created_at DESC
+                           LIMIT 1""",
+                        (repo, cache_key, commit_sha),
+                    )
+                    row = cur.fetchone()
+                    if row is None:
+                        return None
+                    cur.execute(
+                        "UPDATE wiki_v2_sections SET last_accessed_at = %s WHERE repo = %s AND commit_sha = %s AND section_id = %s",
+                        (now, repo, str(row[3]), str(row[4])),
+                    )
+                    return json.loads(row[0]), str(row[1]), str(row[2]), str(row[3])
+    except PostgresUnavailableError:
+        raise
+    except Exception as exc:
+        raise PostgresUnavailableError(
+            _safe_error_message("Persistent PostgreSQL Wiki v2 section read failed", exc)
+        ) from None
+
+
+def store_wiki_v2_diagram(
+    *,
+    repo: str,
+    commit_sha: str,
+    section_id: str,
+    diagram_type: str,
+    cache_key: str,
+    model: str,
+    resolver: str,
+    prompt_version: str,
+    spec: dict[str, Any],
+    max_item_bytes: int,
+    max_repo_bytes: int,
+    max_total_bytes: int,
+    retention_seconds: float,
+) -> None:
+    sanitized = strip_citation_code(spec)
+    payload = json.dumps(sanitized, ensure_ascii=False)
+    size = len(payload.encode("utf-8"))
+    if size > max_item_bytes:
+        raise ValueError(f"Diagram exceeds max item size ({size} > {max_item_bytes} bytes).")
+    now = time.time()
+    try:
+        with connection() as conn:
+            with conn.transaction():
+                with conn.cursor() as cur:
+                    cur.execute("SELECT pg_advisory_xact_lock(%s)", (_WIKI_V2_LOCK_KEY,))
+                    cur.execute(
+                        """INSERT INTO wiki_v2_diagrams
+                           (repo, commit_sha, section_id, diagram_type, cache_key, model, resolver, prompt_version, spec_json, byte_size, created_at, last_accessed_at)
+                           VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                           ON CONFLICT (repo, commit_sha, section_id, diagram_type)
+                           DO UPDATE SET cache_key = EXCLUDED.cache_key,
+                                         model = EXCLUDED.model,
+                                         resolver = EXCLUDED.resolver,
+                                         prompt_version = EXCLUDED.prompt_version,
+                                         spec_json = EXCLUDED.spec_json,
+                                         byte_size = EXCLUDED.byte_size,
+                                         last_accessed_at = EXCLUDED.last_accessed_at""",
+                        (repo, commit_sha, section_id, diagram_type, cache_key, model, resolver, prompt_version, payload, size, now, now),
+                    )
+                    _enforce_wiki_v2_limits_pg(
+                        cur,
+                        repo=repo,
+                        cutoff=now - retention_seconds,
+                        max_repo_bytes=max_repo_bytes,
+                        max_total_bytes=max_total_bytes,
+                    )
+    except PostgresUnavailableError:
+        raise
+    except Exception as exc:
+        raise PostgresUnavailableError(
+            _safe_error_message("Persistent PostgreSQL Wiki v2 diagram write failed", exc)
+        ) from None
+
+
+def get_wiki_v2_diagram(
+    *,
+    repo: str,
+    commit_sha: str,
+    section_id: str,
+    diagram_type: str,
+    cache_key: str,
+) -> tuple[dict[str, Any], str, str, str] | None:
+    """Return ``(spec, model, resolver, matched_commit_sha)`` for exact ``(repo, cache_key)``."""
+    now = time.time()
+    try:
+        with connection() as conn:
+            with conn.transaction():
+                with conn.cursor() as cur:
+                    cur.execute(
+                        """SELECT spec_json, model, resolver, commit_sha, section_id FROM wiki_v2_diagrams
+                           WHERE repo = %s AND diagram_type = %s AND cache_key = %s
+                           ORDER BY (commit_sha = %s) DESC, created_at DESC
+                           LIMIT 1""",
+                        (repo, diagram_type, cache_key, commit_sha),
+                    )
+                    row = cur.fetchone()
+                    if row is None:
+                        return None
+                    cur.execute(
+                        "UPDATE wiki_v2_diagrams SET last_accessed_at = %s WHERE repo = %s AND commit_sha = %s AND section_id = %s AND diagram_type = %s",
+                        (now, repo, str(row[3]), str(row[4]), diagram_type),
+                    )
+                    return json.loads(row[0]), str(row[1]), str(row[2]), str(row[3])
+    except PostgresUnavailableError:
+        raise
+    except Exception as exc:
+        raise PostgresUnavailableError(
+            _safe_error_message("Persistent PostgreSQL Wiki v2 diagram read failed", exc)
+        ) from None
+
+
+def purge_wiki_v2_repo(repo: str) -> dict[str, int]:
+    """Delete all Detailed Wiki v2 cached rows for ``repo``."""
+    try:
+        with connection() as conn:
+            with conn.transaction():
+                with conn.cursor() as cur:
+                    cur.execute("DELETE FROM wiki_v2_manifests WHERE repo = %s", (repo,))
+                    m_del = cur.rowcount
+                    cur.execute("DELETE FROM wiki_v2_sections WHERE repo = %s", (repo,))
+                    s_del = cur.rowcount
+                    cur.execute("DELETE FROM wiki_v2_diagrams WHERE repo = %s", (repo,))
+                    d_del = cur.rowcount
+        return {"manifests": int(m_del), "sections": int(s_del), "diagrams": int(d_del)}
+    except PostgresUnavailableError:
+        raise
+    except Exception as exc:
+        raise PostgresUnavailableError(
+            _safe_error_message("Persistent PostgreSQL Wiki v2 purge failed", exc)
+        ) from None
+
+
+def wiki_v2_storage_stats(*, repo: str | None = None) -> dict[str, int]:
+    """Return row counts and total UTF-8 byte usage for Detailed Wiki v2 tables."""
+    where = "WHERE repo = %s" if repo is not None else ""
+    params = (repo,) if repo is not None else ()
+    try:
+        with connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute(f"SELECT COUNT(*), COALESCE(SUM(byte_size), 0) FROM wiki_v2_manifests {where}", params)
+                mc, mb = cur.fetchone()
+                cur.execute(f"SELECT COUNT(*), COALESCE(SUM(byte_size), 0) FROM wiki_v2_sections {where}", params)
+                sc, sb = cur.fetchone()
+                cur.execute(f"SELECT COUNT(*), COALESCE(SUM(byte_size), 0) FROM wiki_v2_diagrams {where}", params)
+                dc, db = cur.fetchone()
+        return {
+            "manifests": int(mc),
+            "sections": int(sc),
+            "diagrams": int(dc),
+            "total_bytes": int(mb) + int(sb) + int(db),
+        }
+    except PostgresUnavailableError:
+        raise
+    except Exception as exc:
+        raise PostgresUnavailableError(
+            _safe_error_message("Persistent PostgreSQL Wiki v2 stats failed", exc)
         ) from None
