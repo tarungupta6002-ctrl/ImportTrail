@@ -1007,6 +1007,41 @@ ol.chat-md-list { list-style: decimal; }
 .wiki-diag-mobile .diag-step-arrow { color: var(--muted); }
 .wiki-diag-dialog { width: min(96vw, 1280px); max-height: 92dvh; margin: auto; padding: 0; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); color: var(--text); }
 .wiki-diag-dialog::backdrop { background: #00000070; }
+
+/* Phase DW-4 Detailed Wiki & ER field-kind badges */
+.wiki-header-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
+.wiki-mode-toggle, .wiki-diag-mode-toggle { display: inline-flex; border: 1px solid var(--line); border-radius: 6px; padding: 2px; gap: 2px; background: var(--surface-2); }
+.wiki-mode-toggle .button, .wiki-diag-mode-toggle .button { padding: .2rem .55rem; font-size: .74rem; min-height: 26px; }
+.wiki-diag-purpose { display: grid; gap: .12rem; padding: .45rem .75rem; border-bottom: 1px solid var(--line-subtle); background: var(--surface); font-size: .8rem; color: var(--text); }
+.wiki-diag-purpose small { color: var(--muted); font-size: .74rem; }
+.wiki-node-sub { font-size: .64rem; color: var(--muted); line-height: 1.25; }
+.wiki-node-mods { font-size: .6rem; font-family: ui-monospace, monospace; color: var(--interactive); line-height: 1.2; }
+.wiki-er-key.rel { background: color-mix(in srgb, var(--accent) 18%, transparent); color: var(--accent); }
+.wiki-er-key.enum { background: color-mix(in srgb, var(--diag-success) 18%, transparent); color: var(--diag-success); }
+.wiki-v2-root { display: grid; gap: .9rem; margin-top: .75rem; min-width: 0; }
+.wiki-v2-toolbar { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: .6rem; padding: .6rem .75rem; border: 1px solid var(--line-subtle); border-radius: 6px; background: var(--surface-2); }
+.wiki-v2-meta, .wiki-v2-gen-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .45rem; }
+.wiki-v2-progress { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem; padding: .5rem .75rem; border: 1px solid var(--accent); border-radius: 6px; background: var(--accent-soft); font-size: .82rem; }
+.wiki-v2-progress progress { flex: 1 1 10rem; height: 8px; accent-color: var(--accent); }
+.wiki-v2-sidebar { min-width: 0; }
+.wiki-v2-mobile-select { display: none; width: 100%; margin-bottom: .5rem; }
+.wiki-v2-domain ul { list-style: none; margin: 0; padding: 0; }
+.wiki-v2-tree-row { display: flex; align-items: flex-start; gap: .25rem; }
+.wiki-v2-tree-row input[type='checkbox'] { margin-top: .42rem; flex-shrink: 0; }
+.wiki-v2-caret { border: 0; background: transparent; color: var(--muted); cursor: pointer; padding: .3rem .15rem; width: auto !important; flex-shrink: 0; }
+.wiki-toc-sub { padding-left: .75rem; font-size: .78rem; }
+.wiki-v2-table-wrap { overflow-x: auto; border: 1px solid var(--line-subtle); border-radius: 6px; margin: .5rem 0 1rem; }
+.wiki-v2-table { width: 100%; border-collapse: collapse; font-size: .8rem; }
+.wiki-v2-table th, .wiki-v2-table td { text-align: left; padding: .42rem .6rem; border-top: 1px solid var(--line-subtle); vertical-align: top; }
+.wiki-v2-table thead th { border-top: 0; background: var(--surface-2); font-size: .7rem; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
+.wiki-method-pill { font: 700 .68rem ui-monospace, monospace; padding: .08rem .35rem; border-radius: 4px; background: var(--accent-soft); color: var(--accent); }
+.wiki-v2-crosslinks { display: flex; flex-wrap: wrap; gap: .4rem; margin: .4rem 0 1rem; }
+.wiki-v2-link-pill { font-size: .78rem; padding: .22rem .55rem; border: 1px solid var(--line-subtle); }
+.wiki-v2-consent-check { display: flex; align-items: center; gap: .45rem; margin: .65rem 0; font-size: .82rem; }
+.wiki-v2-consent-btns { display: flex; gap: .5rem; }
+@media (max-width: 860px) {
+  .wiki-v2-mobile-select { display: block; }
+}
 .wiki-cards small, .wiki-cards span { font-size: .72rem; color: var(--muted); }
 .wiki-pager { display: flex; justify-content: space-between; gap: .75rem; margin-top: 2rem; flex-wrap: wrap; }
 .wiki-pager button { max-width: 100%; white-space: normal; text-align: left; }

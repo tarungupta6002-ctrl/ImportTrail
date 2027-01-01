@@ -1,4 +1,4 @@
-/** Unified interactive viewer for all 8 source-grounded Detailed Wiki diagram types (Phase DW-3). */
+/** Unified interactive viewer for all 8 source-grounded Detailed Wiki diagram types (Phase DW-3/DW-4). */
 import dagre from '@dagrejs/dagre';
 import { Background, Controls, Position, ReactFlow, type Edge, type Node } from '@xyflow/react';
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -11,25 +11,26 @@ interface Props {
   onSource?: (path: string, line?: number) => void;
 }
 
-const NODE_W = 204;
-const NODE_H = 58;
+const NODE_W = 224;
+const NODE_H = 60;
 const NARROW_QUERY = '(max-width: 600px)';
 
 const GROUNDING_META = {
-  static_verified: { label: 'Static code analysis', cls: 'grounding-static' },
-  ast_verified: { label: 'AST-verified', cls: 'grounding-ast' },
-  inferred_flow: { label: 'Inferred from static code', cls: 'grounding-inferred' },
+  static_verified: { label: 'Static references', cls: 'grounding-static' },
+  partial_verified: { label: 'Partially verified', cls: 'grounding-ast' },
+  ast_verified: { label: 'Partially verified', cls: 'grounding-ast' },
+  inferred_flow: { label: 'Inferred flow', cls: 'grounding-inferred' },
 } as const;
 
 const TYPE_LABEL: Record<DiagramIR['type'], string> = {
   dependency: 'Dependencies',
   architecture: 'Architecture',
   er: 'ER Diagram',
-  flowchart: 'Execution Flow',
+  flowchart: 'Control Flow',
   sequence: 'Sequence',
   decision: 'Decision Tree',
   dataflow: 'Data Flow',
-  state: 'State Transitions',
+  state: 'State Lifecycle',
 };
 
 function useNarrowViewport(): boolean {
@@ -54,6 +55,7 @@ function edgeStroke(edge: DiagramEdgeIR): string {
 }
 
 function edgeDashed(edge: DiagramEdgeIR): boolean {
+  if (edge.verified === false) return true;
   return (
     edge.relation === 'import'
     || edge.relation === 'reference'
@@ -62,24 +64,29 @@ function edgeDashed(edge: DiagramEdgeIR): boolean {
   );
 }
 
+function nodeHeight(n: DiagramNodeIR): number {
+  let h = NODE_H;
+  if (n.label.length > 28) h += 14;
+  if (n.subtitle) h += 18;
+  if (n.modules?.length) h += 16;
+  return h;
+}
+
 function buildFlowLayout(diagram: DiagramIR): { nodes: Node[]; edges: Edge[]; height: number } {
   const rankdir: 'TB' | 'LR' =
     diagram.type === 'dataflow' || diagram.type === 'state' ? 'LR' : 'TB';
   const g = new dagre.graphlib.Graph();
-  g.setGraph({ rankdir, nodesep: 42, ranksep: 72, marginx: 22, marginy: 22 });
+  g.setGraph({ rankdir, nodesep: 42, ranksep: 72, marginx: 24, marginy: 24 });
   g.setDefaultEdgeLabel(() => ({}));
 
-  diagram.nodes.forEach((n) => {
-    const extra = n.label.length > 28 ? 14 : 0;
-    g.setNode(n.id, { width: NODE_W, height: NODE_H + extra });
-  });
+  diagram.nodes.forEach((n) => g.setNode(n.id, { width: NODE_W, height: nodeHeight(n) }));
   diagram.edges.forEach((e) => g.setEdge(e.from, e.to));
   dagre.layout(g);
 
   const horizontal = rankdir === 'LR';
   const nodes: Node[] = diagram.nodes.map((n) => {
     const pos = g.node(n.id);
-    const h = NODE_H + (n.label.length > 28 ? 14 : 0);
+    const h = nodeHeight(n);
     const roleTag = n.layer ? `${n.kind} · ${n.layer}` : n.kind;
     return {
       id: n.id,
@@ -90,8 +97,12 @@ function buildFlowLayout(diagram: DiagramIR): { nodes: Node[]; edges: Edge[]; he
       style: { width: NODE_W },
       data: {
         label: (
-          <span className="wiki-node">
+          <span className="wiki-node" title={n.tooltip ?? (n.path ? `${n.path}:${n.line ?? 1}` : n.label)}>
             <strong>{n.label}</strong>
+            {n.subtitle && <span className="wiki-node-sub">{n.subtitle}</span>}
+            {n.modules && n.modules.length > 0 && (
+              <span className="wiki-node-mods">{n.modules.join(', ')}</span>
+            )}
             <small>
               {roleTag}
               {n.line ? ` · L${n.line}` : ''}
@@ -115,17 +126,17 @@ function buildFlowLayout(diagram: DiagramIR): { nodes: Node[]; edges: Edge[]; he
       animated: e.relation === 'http_route',
       style: { stroke, strokeWidth: 1.7, strokeDasharray: dashed ? '5 4' : undefined },
       labelStyle: { fontSize: 10, fill: 'var(--text)', fontWeight: 600 },
-      labelBgStyle: { fill: 'var(--surface)', fillOpacity: 0.92 },
+      labelBgStyle: { fill: 'var(--surface)', fillOpacity: 0.94 },
       labelBgPadding: [4, 2] as [number, number],
       markerEnd: { type: 'arrowclosed' as const, color: stroke },
     };
   });
 
   const graphHeight = g.graph().height ?? 260;
-  return { nodes, edges, height: Math.min(Math.max(graphHeight + 48, 250), 580) };
+  return { nodes, edges, height: Math.min(Math.max(graphHeight + 52, 260), 600) };
 }
 
-function MobileList({ diagram, onSource }: { diagram: DiagramIR; onSource: (path: string, line?: number) => void }) {
+function StepList({ diagram, onSource }: { diagram: DiagramIR; onSource: (path: string, line?: number) => void }) {
   const byId = new Map<string, DiagramNodeIR>(diagram.nodes.map((n) => [n.id, n]));
   const ordered = [...diagram.edges].sort((a, b) => (a.order ?? 999) - (b.order ?? 999));
   return (
@@ -143,6 +154,7 @@ function MobileList({ diagram, onSource }: { diagram: DiagramIR; onSource: (path
             </div>
             <small>
               {edge.relation.replace('_', ' ')} · {edge.label}
+              {edge.verified === false ? ' · inferred' : ''}
               {edge.outcome !== 'normal' ? ` (${edge.outcome})` : ''}
               {edge.condition ? ` · if ${edge.condition}` : ''}
             </small>
@@ -168,6 +180,7 @@ function MobileList({ diagram, onSource }: { diagram: DiagramIR; onSource: (path
 export function DiagramIrView({ diagram, onSource }: Props) {
   const [full, setFull] = useState(false);
   const [zoom, setZoom] = useState(1);
+  const [mobileMode, setMobileMode] = useState<'interactive' | 'list'>('interactive');
   const dialogRef = useRef<HTMLDialogElement>(null);
   const narrow = useNarrowViewport();
   const safeSource = onSource ?? (() => {});
@@ -186,6 +199,10 @@ export function DiagramIrView({ diagram, onSource }: Props) {
     () => Array.from(new Set(diagram.edges.map((e) => e.relation))),
     [diagram.edges],
   );
+  const hasInferred = useMemo(
+    () => diagram.edges.some((e) => e.verified === false),
+    [diagram.edges],
+  );
 
   const openNode = (nodeId: string) => {
     const node = diagram.nodes.find((n) => n.id === nodeId);
@@ -200,22 +217,24 @@ export function DiagramIrView({ diagram, onSource }: Props) {
 
   const renderCanvas = (isFull: boolean) => {
     if (diagram.type === 'sequence') {
-      return <SequenceDiagram diagram={diagram} zoom={isFull ? zoom : Math.min(zoom, 1.25)} onSource={safeSource} />;
+      return <SequenceDiagram diagram={diagram} zoom={isFull ? zoom : Math.min(zoom, 1.5)} onSource={safeSource} />;
     }
     if (diagram.type === 'er') {
-      return <ErDiagram diagram={diagram} zoom={isFull ? zoom : Math.min(zoom, 1.25)} onSource={safeSource} />;
+      return <ErDiagram diagram={diagram} zoom={isFull ? zoom : Math.min(zoom, 1.5)} onSource={safeSource} />;
     }
     if (!flowLayout) return null;
     return (
-      <div className="wiki-diag-flow" style={{ height: isFull ? '72vh' : flowLayout.height }}>
+      <div className="wiki-diag-flow" style={{ height: isFull ? '72vh' : narrow ? 340 : flowLayout.height }}>
         <ReactFlow
-          key={`${diagram.id}-${isFull}-${zoom}`}
+          key={`${diagram.id}-${isFull}-${narrow}-${zoom}`}
           nodes={flowLayout.nodes}
           edges={flowLayout.edges}
           fitView
-          fitViewOptions={{ minZoom: narrow && isFull ? 0.25 : isFull ? 0.55 : 0.65, maxZoom: 1.15, padding: 0.1 }}
+          fitViewOptions={{ minZoom: narrow ? 0.35 : isFull ? 0.55 : 0.6, maxZoom: 1.15, padding: 0.1 }}
           minZoom={0.2}
-          maxZoom={2}
+          maxZoom={2.5}
+          panOnDrag
+          zoomOnPinch
           nodesDraggable={false}
           nodesConnectable={false}
           zoomOnScroll={isFull}
@@ -230,6 +249,8 @@ export function DiagramIrView({ diagram, onSource }: Props) {
     );
   };
 
+  const showListInline = narrow && mobileMode === 'list';
+
   return (
     <figure className={`wiki-diag-frame diag-type-${diagram.type}`} aria-label={diagram.title}>
       <figcaption className="wiki-diag-header">
@@ -240,7 +261,25 @@ export function DiagramIrView({ diagram, onSource }: Props) {
           {diagram.mocked && <span className="wiki-diag-mocked">Mocked AI output</span>}
         </div>
         <div className="wiki-diag-actions">
-          {isCustomSvg && !narrow && (
+          {narrow && (
+            <div className="wiki-diag-mode-toggle" role="group" aria-label="Diagram view mode">
+              <button
+                type="button"
+                className={`button ${mobileMode === 'interactive' ? 'button-primary' : 'button-ghost'}`}
+                onClick={() => setMobileMode('interactive')}
+              >
+                Interactive
+              </button>
+              <button
+                type="button"
+                className={`button ${mobileMode === 'list' ? 'button-primary' : 'button-ghost'}`}
+                onClick={() => setMobileMode('list')}
+              >
+                List view
+              </button>
+            </div>
+          )}
+          {isCustomSvg && !showListInline && (
             <>
               <button type="button" className="button button-ghost" aria-label="Zoom out" onClick={() => setZoom((z) => Math.max(0.5, Number((z - 0.15).toFixed(2))))}>−</button>
               <button type="button" className="button button-ghost" aria-label="Fit to view" onClick={() => setZoom(1)}>Fit</button>
@@ -253,8 +292,15 @@ export function DiagramIrView({ diagram, onSource }: Props) {
         </div>
       </figcaption>
 
+      {(diagram.purpose || diagram.explanation) && (
+        <div className="wiki-diag-purpose">
+          {diagram.purpose && <span>{diagram.purpose}</span>}
+          {diagram.explanation && <small>{diagram.explanation}</small>}
+        </div>
+      )}
+
       <div className="wiki-diagram">
-        {narrow && !full ? <MobileList diagram={diagram} onSource={safeSource} /> : (!full && renderCanvas(false))}
+        {showListInline ? <StepList diagram={diagram} onSource={safeSource} /> : (!full && renderCanvas(false))}
       </div>
 
       {full && (
@@ -287,15 +333,16 @@ export function DiagramIrView({ diagram, onSource }: Props) {
       )}
 
       <div className="wiki-diag-footer">
-        {relations.length > 0 && (
-          <span className="wiki-diag-legend" aria-label="Relationship legend">
-            {relations.map((rel) => (
-              <span key={rel} className={`wiki-legend-item rel-${rel}`}>
-                {rel.replace('_', ' ')}
-              </span>
-            ))}
-          </span>
-        )}
+        <span className="wiki-diag-legend" aria-label="Relationship legend">
+          {relations.map((rel) => (
+            <span key={rel} className={`wiki-legend-item rel-${rel}`}>
+              {rel.replace('_', ' ')}
+            </span>
+          ))}
+          {hasInferred && (
+            <span className="wiki-legend-item rel-inferred_step">dashed = inferred order</span>
+          )}
+        </span>
         {diagram.summary_note && <p className="wiki-note">{diagram.summary_note}</p>}
       </div>
     </figure>

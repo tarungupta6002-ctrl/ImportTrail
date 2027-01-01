@@ -619,16 +619,31 @@ def _split_subfeatures(
     return tuple(subs)
 
 
+_DRIZZLE_TABLE_RE = re.compile(
+    r"\b(?:pgTable|sqliteTable|mysqlTable)\s*\(\s*['\"`]([A-Za-z_][\w-]*)['\"`]",
+)
+_KNEX_TABLE_RE = re.compile(
+    r"\.createTable\s*\(\s*['\"`]([A-Za-z_][\w-]*)['\"`]",
+)
+
+
 def _extract_schema_entities(schema_sources: Mapping[str, str]) -> dict[str, tuple[str, ...]]:
     entities: dict[str, tuple[str, ...]] = {}
     for path, text in sorted(schema_sources.items()):
         suffix = PurePosixPath(path.lower()).suffix
         pattern = _SCHEMA_DECL_RE.get(suffix)
-        if pattern is None:
+        if pattern is not None:
+            names = list(dict.fromkeys(m.group(1) for m in pattern.finditer(text)))
+            if names:
+                entities[path] = tuple(names)
             continue
-        names = list(dict.fromkeys(m.group(1) for m in pattern.finditer(text)))
-        if names:
-            entities[path] = tuple(names)
+        if suffix in (".ts", ".js", ".mts", ".cts", ".mjs", ".cjs"):
+            found = list(dict.fromkeys([
+                *[m.group(1) for m in _DRIZZLE_TABLE_RE.finditer(text)],
+                *[m.group(1) for m in _KNEX_TABLE_RE.finditer(text)],
+            ]))
+            if found:
+                entities[path] = tuple(found)
     return entities
 
 
@@ -673,11 +688,17 @@ def discover_repository(index: SQLiteIndex) -> DiscoveryReport:
         else:
             excluded_counts[role] += 1
 
-    # Also read non-indexed schema files (.prisma, .sql, .graphql, .gql) via project_docs.
+    # Also read non-indexed schema files (.prisma, .sql, .graphql, .gql) via project_docs,
+    # plus generic Drizzle (pgTable/sqliteTable/mysqlTable) and Knex (createTable) JS/TS schemas.
     documents = load_documents(root)
     schema_sources: dict[str, str] = {
         path: text for path, text in documents if PurePosixPath(path.lower()).suffix in _SCHEMA_SUFFIXES
     }
+    for path, text in sources.items():
+        if path in schema_sources:
+            continue
+        if _DRIZZLE_TABLE_RE.search(text) or _KNEX_TABLE_RE.search(text):
+            schema_sources[path] = text
     for path in schema_sources:
         file_roles.setdefault(path, "schema")
     schema_entities = _extract_schema_entities(schema_sources)

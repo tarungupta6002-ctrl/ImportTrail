@@ -105,14 +105,22 @@ def test_all_eight_diagram_types_generated_and_validated(tmp_path: Path) -> None
         diagrams = wiki_diagrams.build_feature_diagrams(rep, record_feat, idx, sections)
 
     produced_types = {d["type"] for d in diagrams}
-    # ALL 8 diagram types are generated automatically purely from source evidence!
-    expected = {"dependency", "architecture", "er", "flowchart", "sequence", "decision", "dataflow", "state"}
-    assert expected.issubset(produced_types), f"Missing diagram types: {expected - produced_types}"
+    # 7 feature-scoped diagrams automatically generated; full repository ER sits on Data Layer page!
+    expected_feature = {"dependency", "architecture", "flowchart", "sequence", "decision", "dataflow", "state"}
+    assert expected_feature.issubset(produced_types), f"Missing diagram types: {expected_feature - produced_types}"
 
-    # Verify every diagram has section_id, valid grounding badge, and citations.
+    # Verify full repository ER diagram (on Data Layer page) contains Workspace + Record + real FK!
+    er = wiki_diagrams.build_er_diagram(rep, None, tmp_path, section_id="data-layer:database", feature_only=False)
+    assert er is not None
+    ok_er, errs_er = wiki_diagrams.validate_diagram_ir(er, verified_edges=rep.cross_layer_edges)
+    assert ok_er, f"er failed validation: {errs_er}"
+    diagrams.append(er)
+
+    # Verify every diagram has section_id, honest grounding badge, purpose, and citations.
     for diag in diagrams:
         assert diag["section_id"]
-        assert diag["grounding_kind"] in ("static_verified", "ast_verified")
+        assert diag["grounding_kind"] in ("static_verified", "partial_verified")
+        assert diag.get("purpose")
         assert diag["citations"]
         ok, errs = wiki_diagrams.validate_diagram_ir(diag, verified_edges=rep.cross_layer_edges)
         assert ok, f"{diag['type']} failed validation: {errs}"
@@ -123,7 +131,6 @@ def test_all_eight_diagram_types_generated_and_validated(tmp_path: Path) -> None
     assert any(e["outcome"] == "success" for e in flowchart["edges"])
 
     # ER diagram must contain actual FK relation Record -> Workspace.
-    er = next(d for d in diagrams if d["type"] == "er")
     assert len(er["nodes"]) >= 2
     assert any(e["relation"] == "fk" for e in er["edges"])
 

@@ -38,7 +38,7 @@ function sampleDiagram(type: DiagramIR['type'], overrides: Partial<DiagramIR> = 
     type,
     title: `Sample ${type}`,
     section_id: 'sec-1',
-    grounding_kind: type === 'dependency' || type === 'architecture' || type === 'er' ? 'static_verified' : 'ast_verified',
+    grounding_kind: type === 'dependency' || type === 'architecture' || type === 'er' ? 'static_verified' : 'partial_verified',
     source_mode: 'deterministic',
     nodes: type === 'er'
       ? [
@@ -76,7 +76,7 @@ describe('DiagramIrView (Phase DW-3)', () => {
   it.each(allTypes)('renders %s diagram with honest grounding badge and legend', (type) => {
     render(<DiagramIrView diagram={sampleDiagram(type)} onSource={vi.fn()} />);
     expect(screen.getByText(`Sample ${type}`)).toBeInTheDocument();
-    expect(screen.getByText(type === 'dependency' || type === 'architecture' || type === 'er' ? 'Static code analysis' : 'AST-verified')).toBeInTheDocument();
+    expect(screen.getByText(type === 'dependency' || type === 'architecture' || type === 'er' ? 'Static references' : 'Partially verified')).toBeInTheDocument();
     expect(screen.getByLabelText('Relationship legend')).toBeInTheDocument();
   });
 
@@ -87,7 +87,7 @@ describe('DiagramIrView (Phase DW-3)', () => {
         onSource={vi.fn()}
       />,
     );
-    expect(screen.getByText('Inferred from static code')).toBeInTheDocument();
+    expect(screen.getByText('Inferred flow')).toBeInTheDocument();
     expect(screen.getByText('Mocked AI output')).toBeInTheDocument();
   });
 
@@ -104,7 +104,7 @@ describe('DiagramIrView (Phase DW-3)', () => {
     fireEvent.click(screen.getAllByRole('button', { name: 'Close' })[0]);
   });
 
-  it('falls back to accessible step list on narrow mobile viewports', () => {
+  it('offers interactive mobile diagram with accessible list toggle', () => {
     const original = window.matchMedia;
     window.matchMedia = vi.fn().mockImplementation((query: string) => ({
       matches: query.includes('600px'),
@@ -119,6 +119,9 @@ describe('DiagramIrView (Phase DW-3)', () => {
     try {
       const onSource = vi.fn();
       render(<DiagramIrView diagram={sampleDiagram('flowchart')} onSource={onSource} />);
+      // Defaults to Interactive view on mobile with toggle to accessible List view.
+      expect(screen.getByRole('button', { name: 'Interactive' })).toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: 'List view' }));
       expect(screen.getByRole('list', { name: /Sample flowchart as a list/i })).toBeInTheDocument();
       fireEvent.click(screen.getByRole('button', { name: 'src/a.ts:L1' }));
       expect(onSource).toHaveBeenCalledWith('src/a.ts', 1);

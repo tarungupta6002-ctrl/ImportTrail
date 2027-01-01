@@ -1,29 +1,31 @@
-"""Source-grounded, repository-agnostic diagram IR generation & validation (Phase DW-3).
+"""Source-grounded, repository-agnostic diagram IR generation & validation (Phase DW-3/DW-4).
 
-Supports all 8 planned diagram types with automatic evidence-based selection:
-1. ``dependency``   - module imports, re-exports, HTTP route & cross-feature links (static_verified)
-2. ``architecture`` - multi-layer swimlane view derived from real file layers (static_verified)
-3. ``er``           - entity-relationship graph from .prisma / .sql / .graphql (static_verified)
-4. ``flowchart``    - ordered execution path with success/failure/branch paths (ast_verified)
-5. ``sequence``     - multi-participant ordered call / HTTP / schema flow (ast_verified)
-6. ``decision``     - guard/validation/branch conditions & outcomes (ast_verified)
-7. ``dataflow``     - input -> transform -> read/write/state pipeline (ast_verified)
-8. ``state``        - finite state/status literals & observed transitions (ast_verified)
+Implements all 8 planned diagram types with automatic evidence-based selection:
+1. ``dependency``   - module imports, routes & verified calls (static_verified / partial_verified)
+2. ``architecture`` - layered responsibilities with top module names (static_verified)
+3. ``er``           - Prisma / SQL / GraphQL / Drizzle / Knex entities with exact
+                      pk / fk / relation / enum / scalar classification (static_verified)
+4. ``flowchart``    - entry-point execution flow with human-readable action labels,
+                      success/failure branches (partial_verified)
+5. ``sequence``     - single entry-point reachable call chain via directed BFS
+                      (NEVER combines unrelated calls/files!) (partial_verified)
+6. ``decision``     - guard/validation/branch conditions & outcomes (partial_verified)
+7. ``dataflow``     - input -> transform -> store/output pipeline (partial_verified)
+8. ``state``        - explicit finite state/status literals & transitions (partial_verified)
 
-Hard invariants:
+Strict grounding & anti-fabrication invariants:
 - Zero repository-, domain-, or filename-specific rules.
-- Explicitly distinguishes ``import``, ``call``, ``reference``, ``http_route``, ``schema_ref``,
-  ``fk``, ``branch``, ``transition``, ``data_read``, ``data_write``, and ``inferred_step``.
-  A ``reference`` or ``import`` alone is NEVER labeled as an execution ``call``.
-- Never invents workflows, database relationships, foreign keys, conditions, or sequences.
-- Every node & edge carries a valid ``citation_id`` pointing at exact source evidence.
-- Strict validator rejects unverified edges, reversed directions, invented conditions,
-  reference-as-call promotions, and unsupported self-loops.
+- Honest grounding levels: ``static_verified`` (static refs/schemas), ``partial_verified``
+  (verified edges + heuristic ordering/branches), ``inferred_flow`` (AI-structured/conceptual).
+  Never stamps an entire diagram as fully runtime/AST-verified when only individual links are.
+- Every edge carries ``verified: bool``, ``relation``, ``outcome``, and exact ``citation_id``.
+- Skips trivial diagrams (e.g., 1-edge dependency or ``Enter -> Return void``).
+- Feature pages show filtered, feature-relevant ER entities; full ER sits once on Data Layer.
 """
 
 from __future__ import annotations
 
-from collections import defaultdict
+from collections import defaultdict, deque
 from collections.abc import Iterable, Mapping
 from hashlib import sha256
 import json
@@ -34,10 +36,10 @@ from typing import Any, Literal
 from importtrail.ml.models import Chunk
 from importtrail.rag.qa import _clean_for_llm
 from importtrail.rag.storage import SQLiteIndex
-from importtrail.rag.wiki_discover import CrossLayerEdge, DiscoveryReport, FeatureNode, LayerName
-from importtrail.rag.wiki_sections import DiagramType, SectionPlan, extract_symbol_edges
+from importtrail.rag.wiki_discover import CrossLayerEdge, DiscoveryReport, FeatureNode
+from importtrail.rag.wiki_sections import SectionPlan, extract_symbol_edges
 
-GroundingKind = Literal["static_verified", "ast_verified", "inferred_flow"]
+GroundingKind = Literal["static_verified", "partial_verified", "inferred_flow"]
 RelationKind = Literal[
     "import",
     "call",
@@ -52,6 +54,7 @@ RelationKind = Literal[
     "inferred_step",
 ]
 OutcomeKind = Literal["normal", "success", "failure", "branch"]
+FieldKind = Literal["pk", "fk", "relation", "enum", "scalar"]
 NodeKind = Literal[
     "actor",
     "fn",
@@ -69,31 +72,15 @@ NodeKind = Literal[
 _VALID_DIAGRAM_TYPES = frozenset(
     {"dependency", "architecture", "er", "flowchart", "sequence", "decision", "dataflow", "state"}
 )
-_VALID_GROUNDING = frozenset({"static_verified", "ast_verified", "inferred_flow"})
+_VALID_GROUNDING = frozenset({"static_verified", "partial_verified", "inferred_flow", "ast_verified"})
 _VALID_RELATIONS = frozenset(
     {
-        "import",
-        "call",
-        "reference",
-        "http_route",
-        "schema_ref",
-        "fk",
-        "branch",
-        "transition",
-        "data_read",
-        "data_write",
-        "inferred_step",
+        "import", "call", "reference", "http_route", "schema_ref", "fk",
+        "branch", "transition", "data_read", "data_write", "inferred_step",
     }
 )
 _VALID_OUTCOMES = frozenset({"normal", "success", "failure", "branch"})
-_LAYER_ORDER: dict[str, int] = {
-    "ui": 0,
-    "cli": 0,
-    "http": 1,
-    "logic": 2,
-    "data": 3,
-    "infra": 4,
-}
+_LAYER_ORDER: dict[str, int] = {"ui": 0, "cli": 0, "http": 1, "logic": 2, "data": 3, "infra": 4}
 _LAYER_TITLES: dict[str, str] = {
     "ui": "User Interface",
     "cli": "CLI Entry",
@@ -102,17 +89,27 @@ _LAYER_TITLES: dict[str, str] = {
     "data": "Data & Schema",
     "infra": "Infrastructure",
 }
+_LAYER_RESPONSIBILITIES: dict[str, str] = {
+    "ui": "Renders interactive views & dispatches user actions",
+    "cli": "Parses commands, flags & runs CLI workflows",
+    "http": "Handles HTTP requests, guards & response status",
+    "logic": "Implements core rules, transforms & orchestration",
+    "data": "Declares schemas, queries & persistent state",
+    "infra": "Provides config, middleware & shared adapters",
+}
 _MAX_DIAGRAM_NODES = 14
 _MAX_DIAGRAM_EDGES = 24
 _MAX_FLOW_STEPS = 10
 _MAX_SOURCE_CHARS = 120_000
 
-# --- Generic source-pattern extractors (language-agnostic JS/TS/Python) ------------------------
+# --- Generic JS/TS/Python patterns -------------------------------------------------------------
 
 _IF_RE = re.compile(r"^\s*(?:else\s+)?if\s*\(([^)]{2,120})\)\s*(.*)$")
 _PY_IF_RE = re.compile(r"^\s*(?:elif|if)\s+([^:]{2,120}):\s*(.*)$")
 _CATCH_RE = re.compile(r"^\s*(?:\}\s*)?catch\s*(?:\(([^)]*)\))?\s*\{|^\s*except\b([^:]*):")
-_THROW_RE = re.compile(r"\b(?:throw\s+new\s+(\w+)|raise\s+(\w+)|status\(\s*([45]\d\d)|NextResponse\.json\([^)]*status:\s*([45]\d\d))")
+_THROW_RE = re.compile(
+    r"\b(?:throw\s+new\s+(\w+)|raise\s+(\w+)|status\(\s*([45]\d\d)|NextResponse\.json\([^)]*status:\s*([45]\d\d))"
+)
 _RETURN_RE = re.compile(r"^\s*return\b\s*(.{0,80})")
 _CALL_EXPR_RE = re.compile(r"(?<![.\w$])([A-Za-z_][A-Za-z0-9_]{1,40})\s*\(")
 _NON_CALL_KEYWORDS = frozenset(
@@ -144,7 +141,19 @@ _TRANSFORM_RE = re.compile(
 )
 _RETRY_OR_LOOP_RE = re.compile(r"\b(?:while|for|retry|recurse|recursive)\b", re.I)
 
-# Finite state/status extractors (generic across TS/JS/Python).
+_ACTION_VERBS: tuple[tuple[re.Pattern[str], str], ...] = (
+    (re.compile(r"^(?:validate|verify|check|assert|ensure|guard)", re.I), "Validate"),
+    (re.compile(r"^(?:find|get|fetch|load|read|list|query|lookup|select)", re.I), "Load / query"),
+    (re.compile(r"^(?:create|insert|add|register|build|generate|make|init)", re.I), "Create"),
+    (re.compile(r"^(?:update|patch|modify|edit|set|save|persist|upsert|store|write)", re.I), "Update / save"),
+    (re.compile(r"^(?:delete|remove|purge|clear|destroy|drop|revoke)", re.I), "Delete / clear"),
+    (re.compile(r"^(?:parse|decode|deserialize|extract|read)", re.I), "Parse"),
+    (re.compile(r"^(?:format|encode|serialize|render|convert|transform|normalize)", re.I), "Transform"),
+    (re.compile(r"^(?:send|emit|publish|notify|dispatch|post|trigger)", re.I), "Dispatch / send"),
+    (re.compile(r"^(?:compute|calc|calculate|hash|encrypt|decrypt|sign|merge)", re.I), "Compute"),
+)
+
+# Finite state/status extractors.
 _TS_UNION_STATE_RE = re.compile(
     r"\b(?:type|export\s+type)\s+(\w*(?:State|Status|Stage|Phase|Mode|Step))\s*=\s*(['\"][a-zA-Z0-9_-]+['\"](?:\s*\|\s*['\"][a-zA-Z0-9_-]+['\"]){1,10})",
 )
@@ -156,10 +165,18 @@ _STATE_ASSIGN_RE = re.compile(
 )
 _STATE_CASE_RE = re.compile(r"\bcase\s+['\"]([a-zA-Z0-9_-]{2,28})['\"]\s*:")
 
-# Schema ER extractors.
+# --- Schema ER extractors: Prisma, SQL, GraphQL, Drizzle, Knex ---------------------------------
+
+_PRISMA_ENUM_RE = re.compile(r"^\s*enum\s+(\w+)\s*\{([\s\S]*?)^\s*\}", re.M)
 _PRISMA_MODEL_RE = re.compile(r"^\s*model\s+(\w+)\s*\{([\s\S]*?)^\s*\}", re.M)
 _PRISMA_FIELD_RE = re.compile(r"^\s*(\w+)\s+(\w+)(\[\]|\?)?\s*(.*)$")
-_PRISMA_REL_RE = re.compile(r"@relation\s*\(([^)]*)\)")
+_PRISMA_REL_FIELDS_RE = re.compile(r"fields\s*:\s*\[([^\]]+)\]")
+_PRISMA_REL_REFS_RE = re.compile(r"references\s*:\s*\[([^\]]+)\]")
+_PRISMA_SCALARS = frozenset(
+    {"String", "Int", "Float", "Boolean", "DateTime", "Json", "Bytes", "BigInt", "Decimal"}
+)
+
+_SQL_ENUM_RE = re.compile(r"CREATE\s+TYPE\s+[\"`\[]?(\w+)[\"`\]]?\s+AS\s+ENUM\b", re.I)
 _SQL_TABLE_RE = re.compile(
     r"CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?[\"`\[]?(\w+)[\"`\]]?\s*\(([\s\S]*?)\);",
     re.I,
@@ -172,7 +189,27 @@ _SQL_INLINE_FK_RE = re.compile(
     r"^\s*[\"`\[]?(\w+)[\"`\]]?\s+(\w+)[^,]*\bREFERENCES\s+[\"`\[]?(\w+)[\"`\]]?",
     re.I,
 )
+
+_GQL_ENUM_RE = re.compile(r"^\s*enum\s+(\w+)\s*\{", re.M)
 _GQL_TYPE_RE = re.compile(r"^\s*type\s+(\w+)\s*(?:implements\s+[\w\s,&]+)?\{([\s\S]*?)^\s*\}", re.M)
+
+_DRIZZLE_VAR_TABLE_RE = re.compile(
+    r"\b(?:export\s+)?const\s+(\w+)\s*=\s*(?:pgTable|sqliteTable|mysqlTable)\s*\(\s*['\"`]([\w-]+)['\"`]\s*,\s*\{",
+)
+_DRIZZLE_ENUM_RE = re.compile(
+    r"\b(?:export\s+)?const\s+(\w+)\s*=\s*pgEnum\s*\(\s*['\"`]([\w-]+)['\"`]",
+)
+_DRIZZLE_COL_RE = re.compile(r"^\s*(\w+)\s*:\s*(\w+)\s*\(([^)]*)\)(.*)$")
+_DRIZZLE_REF_RE = re.compile(r"\.references\s*\(\s*\(\)\s*=>\s*(\w+)\.(\w+)")
+
+_KNEX_CREATE_RE = re.compile(
+    r"\.createTable\s*\(\s*['\"`]([\w-]+)['\"`]\s*,\s*(?:async\s+)?(?:\([^)]*\)|\w+)\s*=>\s*\{",
+)
+_KNEX_COL_RE = re.compile(r"\.\s*(increments|bigIncrements|uuid|string|text|integer|bigInteger|float|decimal|boolean|date|datetime|timestamp|json|jsonb|enu|enum)\s*\(\s*['\"`]([\w-]+)['\"`]")
+_KNEX_FK_CHAIN_RE = re.compile(
+    r"(?:foreign\s*\(\s*['\"`]([\w-]+)['\"`]\s*\)|(?:integer|uuid|string|bigInteger)\s*\(\s*['\"`]([\w-]+)['\"`]\s*\)[^;\n]*)"
+    r"[^;\n]*?\.references\s*\(\s*['\"`]([\w.-]+)['\"`]\s*\)(?:\s*\.inTable\s*\(\s*['\"`]([\w-]+)['\"`]\s*\))?",
+)
 
 
 def _diag_id(feature_id: str, dtype: str, suffix: str = "") -> str:
@@ -187,11 +224,34 @@ def _short_label(path: str, *, include_parent: bool = True) -> str:
     return p.name
 
 
-def _clip(text: str, limit: int = 44) -> str:
+def _clip(text: str, limit: int = 52) -> str:
     compact = re.sub(r"\s+", " ", text).strip()
     if len(compact) <= limit:
         return compact
     return compact[: limit - 1].rstrip() + "…"
+
+
+def _human_action(symbol: str) -> str:
+    """Turn a raw identifier into a readable action + identifier pair."""
+    clean = symbol.strip().rstrip("()")
+    for pattern, verb in _ACTION_VERBS:
+        if pattern.search(clean):
+            return f"{verb} ({clean}())"
+    return f"Call {clean}()"
+
+
+def _extract_balanced_block(text: str, open_idx: int) -> str:
+    """Extract content inside balanced ``{ ... }`` starting at ``open_idx``."""
+    depth = 0
+    for i in range(open_idx, min(len(text), open_idx + 20_000)):
+        ch = text[i]
+        if ch == "{":
+            depth += 1
+        elif ch == "}":
+            depth -= 1
+            if depth == 0:
+                return text[open_idx + 1 : i]
+    return ""
 
 
 def _make_citation(
@@ -245,7 +305,7 @@ def _slice_code(lines: list[str], start_line: int, end_line: int) -> str:
     return "\n".join(lines[s - 1 : e])
 
 
-# --- 1. Dependency diagram (static_verified) ---------------------------------------------------
+# --- 1. Dependency diagram (static_verified / partial_verified) --------------------------------
 
 
 def build_dependency_diagram(
@@ -255,23 +315,21 @@ def build_dependency_diagram(
     *,
     section_id: str = "",
 ) -> dict[str, Any] | None:
-    """Build a static module dependency diagram distinguishing import/call/http_route/schema_ref."""
+    """Build a static module dependency diagram (skip trivial 1-edge graphs)."""
     member_set = set(node.files)
     include_set = member_set | set(node.shared_files)
     edges_in = [
         e for e in report.cross_layer_edges if e.source in include_set and e.target in include_set
     ]
-    if not edges_in:
-        return None
-
-    # Prefer verified call/http_route/schema_ref over plain import when deduplicating same pair.
     kind_rank = {"call": 0, "http_route": 1, "schema_ref": 2, "reexport": 3, "middleware": 4, "import": 5}
     best_by_pair: dict[tuple[str, str], CrossLayerEdge] = {}
     for e in sorted(edges_in, key=lambda x: (kind_rank.get(x.kind, 9), x.source, x.target)):
         best_by_pair.setdefault((e.source, e.target), e)
     chosen = list(best_by_pair.values())[:_MAX_DIAGRAM_EDGES]
+    # Skip trivial 1-edge dependency diagrams; prose is clearer.
+    if len(chosen) < 2:
+        return None
 
-    # Bound nodes deterministically by degree while prioritizing feature-owned files.
     degree: dict[str, int] = defaultdict(int)
     for e in chosen:
         degree[e.source] += 1
@@ -279,26 +337,19 @@ def build_dependency_diagram(
     ranked_files = sorted(degree, key=lambda p: (p not in member_set, -degree[p], p))[:_MAX_DIAGRAM_NODES]
     kept = set(ranked_files)
     chosen = [e for e in chosen if e.source in kept and e.target in kept]
-    if not chosen:
+    if len(chosen) < 2:
         return None
 
     ev_list: list[dict[str, Any]] = []
     ev_map: dict[tuple[str, int, int, str], str] = {}
     nodes: list[dict[str, Any]] = []
     node_id_by_path: dict[str, str] = {}
-
     for idx, path in enumerate(ranked_files, start=1):
         nid = f"m{idx}"
         node_id_by_path[path] = nid
         lines = _read_source_lines(root, path)
         cid = _make_citation(
-            ev_list,
-            ev_map,
-            path=path,
-            start_line=1,
-            end_line=min(max(len(lines), 1), 12),
-            symbol=None,
-            code=_slice_code(lines, 1, 12),
+            ev_list, ev_map, path=path, start_line=1, end_line=min(max(len(lines), 1), 12), symbol=None, code=_slice_code(lines, 1, 12)
         )
         layer = report.file_layers.get(path, "logic")
         nkind: NodeKind = "route" if layer == "http" else ("store" if layer == "data" else "module")
@@ -321,16 +372,11 @@ def build_dependency_diagram(
         ln = e.line or 1
         snippet = _slice_code(src_lines, max(1, ln - 1), min(max(len(src_lines), 1), ln + 1))
         cid = _make_citation(
-            ev_list,
-            ev_map,
-            path=e.source,
-            start_line=max(1, ln - 1),
-            end_line=min(max(len(src_lines), 1), ln + 1),
-            symbol=e.detail if e.kind == "call" and e.detail else None,
-            code=snippet or f"{e.source} -> {e.target}",
+            ev_list, ev_map, path=e.source, start_line=max(1, ln - 1), end_line=min(max(len(src_lines), 1), ln + 1),
+            symbol=e.detail if e.kind == "call" and e.detail else None, code=snippet or f"{e.source} -> {e.target}",
         )
         label = (
-            f"calls {e.detail}()" if e.kind == "call" and e.detail
+            _human_action(e.detail) if e.kind == "call" and e.detail
             else (e.detail if e.kind == "http_route" and e.detail else e.kind.replace("_", " "))
         )
         edges.append(
@@ -338,30 +384,32 @@ def build_dependency_diagram(
                 "id": f"e{idx}",
                 "from": node_id_by_path[e.source],
                 "to": node_id_by_path[e.target],
-                "label": _clip(label, 32),
+                "label": _clip(label, 38),
                 "relation": e.kind if e.kind in _VALID_RELATIONS else "import",
                 "outcome": "normal",
+                "verified": e.kind in ("import", "call", "http_route", "schema_ref"),
                 "line": ln,
                 "citation_id": cid,
             }
         )
 
-    has_calls = any(e["relation"] == "call" for e in edges)
     return {
         "id": _diag_id(node.id, "dependency", section_id),
         "type": "dependency",
-        "title": f"{node.title} — Dependencies",
+        "title": f"{node.title} — Module Dependencies",
+        "purpose": f"Shows how {node.title} modules connect via static imports, routes, schemas, and calls.",
+        "explanation": "Solid lines mark verified calls or HTTP routes; dashed lines mark static imports or schema references.",
         "section_id": section_id,
-        "grounding_kind": "ast_verified" if has_calls else "static_verified",
+        "grounding_kind": "static_verified",
         "source_mode": "deterministic",
         "nodes": nodes,
         "edges": edges,
         "citations": ev_list,
-        "summary_note": "Solid arrows indicate verified calls or HTTP routes; dashed arrows indicate static imports or references.",
+        "summary_note": "Derived directly from static imports, route matches, schema references, and indexed call edges.",
     }
 
 
-# --- 2. Architecture diagram (static_verified) -------------------------------------------------
+# --- 2. Architecture diagram (meaningful components + responsibilities!) -----------------------
 
 
 def build_architecture_diagram(
@@ -371,15 +419,17 @@ def build_architecture_diagram(
     *,
     section_id: str = "",
 ) -> dict[str, Any] | None:
-    """Build a layered architecture swimlane diagram from verified cross-layer edges."""
+    """Build a meaningful layered architecture diagram naming responsibilities & key modules."""
     if node is not None:
         scope = set(node.files) | set(node.shared_files)
         edges_in = [e for e in report.cross_layer_edges if e.source in scope and e.target in scope]
-        title = f"{node.title} — Layer Architecture"
+        title = f"{node.title} — Component Architecture"
+        purpose = f"Maps architectural responsibilities across {node.title}'s active layers."
         seed = node.id
     else:
         edges_in = list(report.cross_layer_edges)
-        title = "Repository Layer Architecture"
+        title = "Repository Component Architecture"
+        purpose = "High-level map of repository layers, key modules, and cross-layer interactions."
         seed = "repo"
 
     active_layers = sorted(
@@ -389,45 +439,47 @@ def build_architecture_diagram(
     if len(active_layers) < 2:
         return None
 
-    # Aggregate edges between distinct layers so the overview stays crisp and readable.
     by_layer_pair: dict[tuple[str, str], list[CrossLayerEdge]] = defaultdict(list)
-    rep_file_by_layer: dict[str, str] = {}
+    files_per_layer: dict[str, list[str]] = defaultdict(list)
+    seen_layer_file: dict[str, set[str]] = defaultdict(set)
     for e in edges_in:
-        rep_file_by_layer.setdefault(e.source_layer, e.source)
-        rep_file_by_layer.setdefault(e.target_layer, e.target)
+        if e.source not in seen_layer_file[e.source_layer]:
+            seen_layer_file[e.source_layer].add(e.source)
+            files_per_layer[e.source_layer].append(e.source)
+        if e.target not in seen_layer_file[e.target_layer]:
+            seen_layer_file[e.target_layer].add(e.target)
+            files_per_layer[e.target_layer].append(e.target)
         if e.source_layer != e.target_layer:
             by_layer_pair[(e.source_layer, e.target_layer)].append(e)
     if not by_layer_pair:
         return None
 
-    # Count files per layer inside scope.
-    files_per_layer: dict[str, set[str]] = defaultdict(set)
-    for e in edges_in:
-        files_per_layer[e.source_layer].add(e.source)
-        files_per_layer[e.target_layer].add(e.target)
-
     ev_list: list[dict[str, Any]] = []
     ev_map: dict[tuple[str, int, int, str], str] = {}
     nodes: list[dict[str, Any]] = []
     layer_nid: dict[str, str] = {}
-    for idx, layer in enumerate(active_layers, start=1):
-        rep = rep_file_by_layer[layer]
+    for layer in active_layers:
+        layer_files = sorted(files_per_layer[layer])
+        rep = layer_files[0]
         lines = _read_source_lines(root, rep)
         cid = _make_citation(
             ev_list, ev_map, path=rep, start_line=1, end_line=min(max(len(lines), 1), 6), symbol=None, code=_slice_code(lines, 1, 6)
         )
         nid = f"layer-{layer}"
         layer_nid[layer] = nid
-        count = len(files_per_layer[layer])
+        sample_names = ", ".join(_short_label(p) for p in layer_files[:2])
         nodes.append(
             {
                 "id": nid,
-                "label": f"{_LAYER_TITLES.get(layer, layer.title())} ({count}f)",
+                "label": f"{_LAYER_TITLES.get(layer, layer.title())} ({len(layer_files)} files)",
+                "subtitle": _LAYER_RESPONSIBILITIES.get(layer, ""),
+                "modules": [_short_label(p) for p in layer_files[:3]],
                 "kind": "layer",
                 "layer": layer,
                 "path": rep,
                 "line": 1,
                 "citation_id": cid,
+                "tooltip": f"{_LAYER_RESPONSIBILITIES.get(layer, '')} — e.g. {sample_names}",
             }
         )
 
@@ -437,24 +489,22 @@ def build_architecture_diagram(
         src_lines = _read_source_lines(root, sample.source)
         ln = sample.line or 1
         cid = _make_citation(
-            ev_list,
-            ev_map,
-            path=sample.source,
-            start_line=max(1, ln - 1),
-            end_line=min(max(len(src_lines), 1), ln + 1),
+            ev_list, ev_map, path=sample.source, start_line=max(1, ln - 1), end_line=min(max(len(src_lines), 1), ln + 1),
             symbol=sample.detail if sample.kind == "call" and sample.detail else None,
             code=_slice_code(src_lines, max(1, ln - 1), min(max(len(src_lines), 1), ln + 1)),
         )
         kinds = sorted({g.kind for g in group})
-        dominant = "call" if "call" in kinds else ("http_route" if "http_route" in kinds else ("schema_ref" if "schema_ref" in kinds else "import"))
+        dominant = "http_route" if "http_route" in kinds else ("call" if "call" in kinds else ("schema_ref" if "schema_ref" in kinds else "import"))
+        noun = {"http_route": "route link", "call": "call", "schema_ref": "schema ref", "import": "import"}[dominant]
         edges.append(
             {
                 "id": f"ae{idx}",
                 "from": layer_nid[sl],
                 "to": layer_nid[tl],
-                "label": f"{len(group)} {dominant.replace('_', ' ')}" + ("s" if len(group) > 1 else ""),
+                "label": f"{len(group)} {noun}" + ("s" if len(group) > 1 else ""),
                 "relation": dominant,
                 "outcome": "normal",
+                "verified": True,
                 "line": ln,
                 "citation_id": cid,
             }
@@ -464,6 +514,8 @@ def build_architecture_diagram(
         "id": _diag_id(seed, "architecture", section_id),
         "type": "architecture",
         "title": title,
+        "purpose": purpose,
+        "explanation": "Each box groups files by architectural role with representative modules; edges count verified cross-layer links.",
         "section_id": section_id,
         "grounding_kind": "static_verified",
         "source_mode": "deterministic",
@@ -474,30 +526,60 @@ def build_architecture_diagram(
     }
 
 
-# --- 3. Entity-Relationship (ER) diagram (static_verified) -------------------------------------
+# --- 3. ER diagram (Prisma / SQL / GraphQL / Drizzle / Knex — TRUE field classification!) ------
 
 
-def _parse_schema_entities_and_fks(
+def parse_schema_entities_and_fks(
     schema_paths: Iterable[str],
     root: Path,
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-    """Parse real models/tables/types and explicit FK/relation references from schema files."""
+    """Parse models/tables/types with EXACT field classification: pk | fk | relation | enum | scalar."""
     entities: list[dict[str, Any]] = []
     relations: list[dict[str, Any]] = []
-    known_names: set[str] = set()
-    pending_rels: list[tuple[str, str, str, str, int, str]] = []  # (src, tgt, label, path, line, code)
+    known_enums: set[str] = set()
+    known_entities: set[str] = set()
+    var_to_table: dict[str, str] = {}
+    pending_rels: list[tuple[str, str, str, str, int, str]] = []
 
+    # Pass 1: discover ALL enum & entity names first so field classification is exact!
+    cached_texts: dict[str, str] = {}
     for rel_path in sorted(schema_paths):
         lines = _read_source_lines(root, rel_path)
         text = "\n".join(lines)
+        cached_texts[rel_path] = text
+        suffix = PurePosixPath(rel_path.lower()).suffix
+        if suffix == ".prisma":
+            known_enums.update(m.group(1) for m in _PRISMA_ENUM_RE.finditer(text))
+            known_entities.update(m.group(1) for m in _PRISMA_MODEL_RE.finditer(text))
+        elif suffix == ".sql":
+            known_enums.update(m.group(1) for m in _SQL_ENUM_RE.finditer(text))
+            known_entities.update(m.group(1) for m in _SQL_TABLE_RE.finditer(text))
+        elif suffix in (".graphql", ".gql"):
+            known_enums.update(m.group(1) for m in _GQL_ENUM_RE.finditer(text))
+            known_entities.update(m.group(1) for m in _GQL_TYPE_RE.finditer(text) if m.group(1) not in ("Query", "Mutation", "Subscription"))
+        elif suffix in (".ts", ".js", ".mts", ".cts", ".mjs", ".cjs"):
+            known_enums.update(m.group(1) for m in _DRIZZLE_ENUM_RE.finditer(text))
+            for m in _DRIZZLE_VAR_TABLE_RE.finditer(text):
+                var_to_table[m.group(1)] = m.group(2)
+                known_entities.add(m.group(2))
+            for m in _KNEX_CREATE_RE.finditer(text):
+                known_entities.add(m.group(1))
+
+    # Pass 2: parse fields & explicit foreign keys / relations.
+    for rel_path, text in sorted(cached_texts.items()):
         suffix = PurePosixPath(rel_path.lower()).suffix
 
         if suffix == ".prisma":
             for m in _PRISMA_MODEL_RE.finditer(text):
-                name = m.group(1)
-                body = m.group(2)
+                name, body = m.group(1), m.group(2)
                 start_line = text[: m.start()].count("\n") + 1
-                known_names.add(name)
+                # Identify TRUE scalar foreign key columns explicitly referenced in @relation(fields: [...]).
+                fk_columns: set[str] = set()
+                for raw_line in body.splitlines():
+                    rf = _PRISMA_REL_FIELDS_RE.search(raw_line)
+                    if rf:
+                        fk_columns.update(col.strip() for col in rf.group(1).split(",") if col.strip())
+
                 attrs: list[dict[str, Any]] = []
                 for offset, raw_line in enumerate(body.splitlines(), start=1):
                     stripped = raw_line.strip()
@@ -508,105 +590,239 @@ def _parse_schema_entities_and_fks(
                         continue
                     fname, ftype, mod, rest = fm.groups()
                     is_pk = "@id" in rest
-                    is_fk = "@relation" in rest or (ftype[0].isupper() and ftype not in ("String", "Int", "Float", "Boolean", "DateTime", "Json", "Bytes", "BigInt", "Decimal"))
-                    attrs.append({"name": fname, "type": f"{ftype}{mod or ''}", "pk": is_pk, "fk": is_fk})
-                    if "@relation" in rest:
-                        card = "1:N" if mod == "[]" else ("0..1:1" if mod == "?" else "N:1")
-                        pending_rels.append((name, ftype, f"{fname} ({card})", rel_path, start_line + offset, stripped))
-                    elif is_fk and ftype != name:
-                        card = "1:N" if mod == "[]" else "N:1"
-                        pending_rels.append((name, ftype, f"{fname} ({card})", rel_path, start_line + offset, stripped))
-                entities.append({"name": name, "path": rel_path, "line": start_line, "attributes": attrs[:10], "code": m.group(0)[:1200]})
+                    is_enum = ftype in known_enums
+                    is_relation = (not is_enum) and (ftype in known_entities or "@relation" in rest)
+                    is_fk = fname in fk_columns
+                    if is_pk:
+                        fkind: FieldKind = "pk"
+                    elif is_fk:
+                        fkind = "fk"
+                    elif is_relation:
+                        fkind = "relation"
+                    elif is_enum:
+                        fkind = "enum"
+                    else:
+                        fkind = "scalar"
+                    attrs.append({"name": fname, "type": f"{ftype}{mod or ''}", "field_kind": fkind, "pk": is_pk, "fk": is_fk})
+
+                    # Only emit relationship edges from explicit @relation (avoid duplicate back-refs!).
+                    if is_relation and ftype in known_entities and ftype != name:
+                        rf = _PRISMA_REL_FIELDS_RE.search(rest)
+                        rr = _PRISMA_REL_REFS_RE.search(rest)
+                        if rf and rr:
+                            lbl = f"{rf.group(1).strip()} → {rr.group(1).strip()} (N:1)"
+                            pending_rels.append((name, ftype, lbl, rel_path, start_line + offset, stripped))
+                        elif mod == "[]":
+                            # Only emit 1:N if the child model lacks explicit fields: pointing back.
+                            pending_rels.append((name, ftype, f"{fname} (1:N)", rel_path, start_line + offset, stripped))
+                entities.append({"name": name, "path": rel_path, "line": start_line, "attributes": attrs[:12], "code": m.group(0)[:1200]})
 
         elif suffix == ".sql":
             for m in _SQL_TABLE_RE.finditer(text):
-                name = m.group(1)
-                body = m.group(2)
+                name, body = m.group(1), m.group(2)
                 start_line = text[: m.start()].count("\n") + 1
-                known_names.add(name)
+                fk_cols: set[str] = set()
+                for raw_line in body.splitlines():
+                    fk_m = _SQL_FK_RE.search(raw_line)
+                    if fk_m:
+                        fk_cols.add(fk_m.group(1))
+                        pending_rels.append((name, fk_m.group(2), f"{fk_m.group(1)} → {fk_m.group(3)}", rel_path, start_line, raw_line.strip()))
                 attrs = []
                 for offset, raw_line in enumerate(body.splitlines(), start=1):
                     stripped = raw_line.strip().rstrip(",")
                     if not stripped or stripped.startswith("--"):
                         continue
-                    fk_m = _SQL_FK_RE.search(stripped)
-                    if fk_m:
-                        col, ref_tbl, ref_col = fk_m.groups()
-                        pending_rels.append((name, ref_tbl, f"{col} -> {ref_col}", rel_path, start_line + offset, stripped))
+                    if stripped.upper().startswith(("FOREIGN ", "PRIMARY ", "UNIQUE ", "CHECK ", "CONSTRAINT ", "KEY ", "INDEX ")):
                         continue
                     inline_fk = _SQL_INLINE_FK_RE.match(stripped)
                     if inline_fk:
                         col, ctype, ref_tbl = inline_fk.groups()
-                        attrs.append({"name": col, "type": ctype, "pk": "PRIMARY KEY" in stripped.upper(), "fk": True})
-                        pending_rels.append((name, ref_tbl, col, rel_path, start_line + offset, stripped))
-                        continue
-                    if stripped.upper().startswith(("PRIMARY ", "UNIQUE ", "CHECK ", "CONSTRAINT ", "KEY ", "INDEX ")):
+                        is_pk = "PRIMARY KEY" in stripped.upper()
+                        attrs.append({"name": col, "type": ctype, "field_kind": "pk" if is_pk else "fk", "pk": is_pk, "fk": True})
+                        pending_rels.append((name, ref_tbl, f"{col} (FK)", rel_path, start_line + offset, stripped))
                         continue
                     parts = stripped.split()
                     if len(parts) >= 2:
                         col = parts[0].strip('"`[]')
-                        attrs.append({"name": col, "type": parts[1], "pk": "PRIMARY KEY" in stripped.upper(), "fk": False})
-                entities.append({"name": name, "path": rel_path, "line": start_line, "attributes": attrs[:10], "code": m.group(0)[:1200]})
+                        ctype = parts[1]
+                        is_pk = "PRIMARY KEY" in stripped.upper()
+                        is_fk = col in fk_cols
+                        is_enum = ctype in known_enums
+                        fkind = "pk" if is_pk else ("fk" if is_fk else ("enum" if is_enum else "scalar"))
+                        attrs.append({"name": col, "type": ctype, "field_kind": fkind, "pk": is_pk, "fk": is_fk})
+                entities.append({"name": name, "path": rel_path, "line": start_line, "attributes": attrs[:12], "code": m.group(0)[:1200]})
 
         elif suffix in (".graphql", ".gql"):
             for m in _GQL_TYPE_RE.finditer(text):
-                name = m.group(1)
-                body = m.group(2)
-                start_line = text[: m.start()].count("\n") + 1
+                name, body = m.group(1), m.group(2)
                 if name in ("Query", "Mutation", "Subscription"):
                     continue
-                known_names.add(name)
+                start_line = text[: m.start()].count("\n") + 1
                 attrs = []
                 for offset, raw_line in enumerate(body.splitlines(), start=1):
                     stripped = raw_line.strip()
                     if not stripped or stripped.startswith("#") or ":" not in stripped:
                         continue
                     fname, ftype = [p.strip() for p in stripped.split(":", 1)]
-                    base_type = re.sub(r"[\[\]!]", "", ftype).strip()
+                    base = re.sub(r"[\[\]!]", "", ftype).strip()
                     is_pk = fname.lower() == "id"
-                    is_ref = base_type and base_type[0].isupper() and base_type not in ("ID", "String", "Int", "Float", "Boolean")
-                    attrs.append({"name": fname, "type": ftype, "pk": is_pk, "fk": bool(is_ref)})
-                    if is_ref:
-                        pending_rels.append((name, base_type, fname, rel_path, start_line + offset, stripped))
-                entities.append({"name": name, "path": rel_path, "line": start_line, "attributes": attrs[:10], "code": m.group(0)[:1200]})
+                    is_enum = base in known_enums
+                    is_rel = (not is_enum) and base in known_entities
+                    fkind = "pk" if is_pk else ("relation" if is_rel else ("enum" if is_enum else "scalar"))
+                    attrs.append({"name": fname, "type": ftype, "field_kind": fkind, "pk": is_pk, "fk": False})
+                    if is_rel and base != name:
+                        pending_rels.append((name, base, fname, rel_path, start_line + offset, stripped))
+                entities.append({"name": name, "path": rel_path, "line": start_line, "attributes": attrs[:12], "code": m.group(0)[:1200]})
 
-    seen_rel: set[tuple[str, str, str]] = set()
+        elif suffix in (".ts", ".js", ".mts", ".cts", ".mjs", ".cjs"):
+            # Drizzle pgTable / sqliteTable / mysqlTable (supports multi-line chained columns!)
+            for m in _DRIZZLE_VAR_TABLE_RE.finditer(text):
+                _var_name, table_name = m.group(1), m.group(2)
+                start_line = text[: m.start()].count("\n") + 1
+                brace_idx = m.end() - 1
+                body = _extract_balanced_block(text, brace_idx)
+                # Split table body into top-level column segments (respecting nested parens/braces).
+                col_chunks: list[tuple[int, str]] = []
+                buf: list[str] = []
+                depth = 0
+                seg_start = 1
+                for offset, ch in enumerate(body):
+                    if ch in "([{":
+                        depth += 1
+                    elif ch in ")]}":
+                        depth = max(0, depth - 1)
+                    if ch == "," and depth == 0:
+                        seg = "".join(buf).strip()
+                        if seg:
+                            col_chunks.append((seg_start, seg))
+                        buf = []
+                        seg_start = 1 + body[: offset + 1].count("\n")
+                    else:
+                        buf.append(ch)
+                tail_seg = "".join(buf).strip()
+                if tail_seg:
+                    col_chunks.append((seg_start, tail_seg))
+
+                attrs = []
+                for rel_ln, seg in col_chunks:
+                    if seg.startswith("//"):
+                        continue
+                    cm = re.match(r"^(\w+)\s*:\s*(\w+)\s*\(([^)]*)\)([\s\S]*)$", seg)
+                    if not cm:
+                        continue
+                    col_name, col_fn, _args, rest = cm.groups()
+                    is_pk = ".primaryKey(" in rest
+                    is_enum = col_fn in known_enums or "enum:" in _args
+                    ref_m = _DRIZZLE_REF_RE.search(rest)
+                    is_fk = bool(ref_m)
+                    fkind = "pk" if is_pk else ("fk" if is_fk else ("enum" if is_enum else "scalar"))
+                    attrs.append({"name": col_name, "type": col_fn, "field_kind": fkind, "pk": is_pk, "fk": is_fk})
+                    if ref_m:
+                        ref_var, ref_col = ref_m.groups()
+                        ref_tbl = var_to_table.get(ref_var, ref_var)
+                        pending_rels.append((table_name, ref_tbl, f"{col_name} → {ref_col}", rel_path, start_line + rel_ln - 1, re.sub(r"\s+", " ", seg)[:120]))
+                entities.append({"name": table_name, "path": rel_path, "line": start_line, "attributes": attrs[:12], "code": text[m.start() : min(len(text), brace_idx + len(body) + 2)][:1200]})
+
+            # Knex createTable
+            for m in _KNEX_CREATE_RE.finditer(text):
+                table_name = m.group(1)
+                start_line = text[: m.start()].count("\n") + 1
+                brace_idx = m.end() - 1
+                body = _extract_balanced_block(text, brace_idx)
+                fk_cols: set[str] = set()
+                for fm in _KNEX_FK_CHAIN_RE.finditer(body):
+                    c1, c2, ref_target, ref_tbl = fm.groups()
+                    col = c1 or c2
+                    target_table = ref_tbl or (ref_target.split(".", 1)[0] if "." in ref_target else "")
+                    if col and target_table:
+                        fk_cols.add(col)
+                        ln = start_line + body[: fm.start()].count("\n")
+                        pending_rels.append((table_name, target_table, f"{col} → {ref_target}", rel_path, ln, fm.group(0).strip()[:100]))
+                attrs = []
+                for cm in _KNEX_COL_RE.finditer(body):
+                    ctype, cname = cm.groups()
+                    line_tail = body[cm.end() : body.find("\n", cm.end()) if "\n" in body[cm.end() :] else len(body)]
+                    is_pk = ctype in ("increments", "bigIncrements") or ".primary(" in line_tail
+                    is_fk = cname in fk_cols or ".references(" in line_tail
+                    is_enum = ctype in ("enu", "enum")
+                    fkind = "pk" if is_pk else ("fk" if is_fk else ("enum" if is_enum else "scalar"))
+                    attrs.append({"name": cname, "type": ctype, "field_kind": fkind, "pk": is_pk, "fk": is_fk})
+                if attrs:
+                    entities.append({"name": table_name, "path": rel_path, "line": start_line, "attributes": attrs[:12], "code": text[m.start() : min(len(text), brace_idx + len(body) + 2)][:1200]})
+
+    # Deduplicate pair edges (prefer explicit FK columns over inverse 1:N list labels!).
+    pair_best: dict[tuple[str, str], dict[str, Any]] = {}
     for src, tgt, lbl, rel_path, ln, code in pending_rels:
-        if src in known_names and tgt in known_names and src != tgt:
-            key = (src, tgt, lbl)
-            if key not in seen_rel:
-                seen_rel.add(key)
-                relations.append({"from": src, "to": tgt, "label": lbl, "path": rel_path, "line": ln, "code": code})
-
+        if src not in known_entities or tgt not in known_entities or src == tgt:
+            continue
+        is_explicit_fk = "→" in lbl or "(FK)" in lbl
+        canon_pair = (src, tgt)
+        reverse_pair = (tgt, src)
+        if not is_explicit_fk and reverse_pair in pair_best:
+            continue
+        if is_explicit_fk or canon_pair not in pair_best:
+            pair_best[canon_pair] = {"from": src, "to": tgt, "label": lbl, "path": rel_path, "line": ln, "code": code}
+    relations = list(pair_best.values())
     return entities, relations
 
 
 def build_er_diagram(
     report: DiscoveryReport,
-    node: FeatureNode,
+    node: FeatureNode | None,
     root: Path,
     *,
     section_id: str = "",
+    feature_only: bool = True,
 ) -> dict[str, Any] | None:
-    """Build a static ER diagram from actual .prisma / .sql / .graphql schema files."""
-    member_set = set(node.files) | set(node.shared_files)
-    linked_schemas = sorted(
-        {p for p in member_set if p in report.schema_entities}
-        | {e.target for e in report.cross_layer_edges if e.kind == "schema_ref" and e.source in member_set}
-    )
+    """Build an accurate ER diagram.
+
+    - ``node=None`` or ``feature_only=False``: complete repository ER (for Data Layer page).
+    - ``feature_only=True``: ONLY entities directly referenced in the feature's source files
+      (+ 1-hop FK neighbors), avoiding repeating the whole repo ER on every feature page!
+    """
+    if node is None or not feature_only:
+        linked_schemas = sorted(report.schema_entities)
+        title = "Complete Database Entity Relationships"
+        seed = "repo-er"
+        purpose = "Complete map of declared entities, primary keys, foreign keys, enums, and explicit relations."
+    else:
+        member_set = set(node.files) | set(node.shared_files)
+        linked_schemas = sorted(
+            {p for p in member_set if p in report.schema_entities}
+            | {e.target for e in report.cross_layer_edges if e.kind == "schema_ref" and e.source in member_set}
+        )
+        title = f"{node.title} — Data Entities"
+        seed = node.id
+        purpose = f"Entities and verified foreign keys directly referenced by {node.title}."
+
     if not linked_schemas:
         return None
-
-    entities, relations = _parse_schema_entities_and_fks(linked_schemas, root)
+    entities, relations = parse_schema_entities_and_fks(linked_schemas, root)
     if len(entities) < 2:
         return None
 
-    # Keep connected entities first, capped cleanly for readability.
+    if node is not None and feature_only:
+        # Filter strictly to entities actually named in this feature's own non-schema source files.
+        own_text = "\n".join(
+            "\n".join(_read_source_lines(root, p))
+            for p in sorted(node.files)
+            if p not in report.schema_entities
+        )
+        if not own_text:
+            return None
+        direct = {e["name"] for e in entities if re.search(rf"\b{re.escape(e['name'])}\b", own_text)}
+        if len(direct) < 2:
+            return None
+        entities = [e for e in entities if e["name"] in direct]
+        kept_names = {e["name"] for e in entities}
+        relations = [r for r in relations if r["from"] in kept_names and r["to"] in kept_names]
+
     rel_deg: dict[str, int] = defaultdict(int)
     for r in relations:
         rel_deg[r["from"]] += 1
         rel_deg[r["to"]] += 1
-    ranked = sorted(entities, key=lambda e: (-rel_deg[e["name"]], e["name"]))[:_MAX_DIAGRAM_NODES]
+    cap = 16 if (node is None or not feature_only) else 10
+    ranked = sorted(entities, key=lambda e: (-rel_deg[e["name"]], e["name"]))[:cap]
     kept = {e["name"] for e in ranked}
     kept_rels = [r for r in relations if r["from"] in kept and r["to"] in kept][:_MAX_DIAGRAM_EDGES]
 
@@ -647,42 +863,42 @@ def build_er_diagram(
                 "label": _clip(rel["label"], 36),
                 "relation": "fk",
                 "outcome": "normal",
+                "verified": True,
                 "line": rel["line"],
                 "citation_id": cid,
             }
         )
 
     return {
-        "id": _diag_id(node.id, "er", section_id),
+        "id": _diag_id(seed, "er", section_id),
         "type": "er",
-        "title": f"{node.title} — Entity Relationships",
+        "title": title,
+        "purpose": purpose,
+        "explanation": "Field badges distinguish PK (primary key), FK (foreign-key column), REL (navigation relation), ENUM (declared enum), and plain scalar fields.",
         "section_id": section_id,
         "grounding_kind": "static_verified",
         "source_mode": "deterministic",
         "nodes": nodes,
         "edges": edges,
         "citations": ev_list,
-        "summary_note": "Extracted directly from schema declarations and explicit foreign-key / relation definitions.",
+        "summary_note": "Extracted from declared Prisma / SQL / GraphQL / Drizzle / Knex schema definitions only.",
     }
 
 
-# --- 4. Execution Flowchart (ast_verified) -----------------------------------------------------
+# --- 4. Execution Flowchart (entry-point scoped, human-readable, skip trivial!) ----------------
 
 
 def _pick_flow_chunk(chunks: Iterable[Chunk], member_set: set[str]) -> Chunk | None:
-    """Choose the richest production function/handler chunk for control-flow extraction."""
     candidates = [
         c for c in chunks
-        if c.path in member_set and c.kind != "module" and c.name and (c.end_line - c.start_line) >= 5
+        if c.path in member_set and c.kind != "module" and c.name and (c.end_line - c.start_line) >= 7
     ]
-    if not candidates:
-        candidates = [c for c in chunks if c.path in member_set and (c.end_line - c.start_line) >= 6]
     if not candidates:
         return None
 
     def score(chunk: Chunk) -> tuple[int, int, str]:
         branches = sum(1 for ln in chunk.text.splitlines() if _IF_RE.match(ln) or _PY_IF_RE.match(ln) or _CATCH_RE.match(ln))
-        calls = len(_CALL_EXPR_RE.findall(chunk.text))
+        calls = len([c for c in _CALL_EXPR_RE.findall(chunk.text) if c not in _NON_CALL_KEYWORDS])
         throws = len(_THROW_RE.findall(chunk.text))
         return (-(branches * 3 + throws * 3 + min(calls, 8)), -(chunk.end_line - chunk.start_line), chunk.path)
 
@@ -695,7 +911,7 @@ def build_flowchart_diagram(
     *,
     section_id: str = "",
 ) -> dict[str, Any] | None:
-    """Build an ordered execution flowchart showing real branches, calls, success & failure paths."""
+    """Build a meaningful execution flowchart for one entry function (drops trivial diagrams)."""
     chunk = _pick_flow_chunk(chunks, set(node.files))
     if chunk is None:
         return None
@@ -714,7 +930,7 @@ def build_flowchart_diagram(
         nodes.append(
             {
                 "id": nid,
-                "label": _clip(label, 48),
+                "label": _clip(label, 52),
                 "kind": kind,
                 "symbol": symbol or chunk.name,
                 "path": chunk.path,
@@ -724,10 +940,12 @@ def build_flowchart_diagram(
         )
         return nid
 
-    start_id = add_node(f"Enter {chunk.name or PurePosixPath(chunk.path).name}", "fn", chunk.start_line, "\n".join(lines[:3]))
+    start_id = add_node(f"Start: {chunk.name or PurePosixPath(chunk.path).name}()", "fn", chunk.start_line, "\n".join(lines[:3]))
     prev_id = start_id
     order = 1
     seen_steps: set[str] = set()
+    decision_count = 0
+    call_count = 0
 
     for offset, raw_line in enumerate(lines[1:], start=1):
         if len(nodes) >= _MAX_FLOW_STEPS:
@@ -740,13 +958,14 @@ def build_flowchart_diagram(
 
         if_m = _IF_RE.match(raw_line) or _PY_IF_RE.match(raw_line)
         if if_m:
-            cond = _clip(if_m.group(1), 38)
+            cond = _clip(if_m.group(1), 40)
             tail = if_m.group(2).strip()
             key = f"if:{cond}"
             if key in seen_steps:
                 continue
             seen_steps.add(key)
-            dec_id = add_node(f"Check: {cond}", "decision", line_no, window)
+            decision_count += 1
+            dec_id = add_node(f"If {cond}", "decision", line_no, window)
             edges.append(
                 {
                     "id": f"fe{len(edges) + 1}",
@@ -755,6 +974,7 @@ def build_flowchart_diagram(
                     "label": "next",
                     "relation": "branch",
                     "outcome": "normal",
+                    "verified": False,
                     "order": order,
                     "line": line_no,
                     "citation_id": nodes[-1]["citation_id"],
@@ -764,7 +984,7 @@ def build_flowchart_diagram(
             throw_m = _THROW_RE.search(window)
             if throw_m:
                 err_name = next((g for g in throw_m.groups() if g), "Error")
-                err_label = f"HTTP {err_name}" if err_name.isdigit() else f"Fail: {err_name}"
+                err_label = f"Reject with HTTP {err_name}" if err_name.isdigit() else f"Fail: throw {err_name}"
                 err_id = add_node(err_label, "error", line_no, window)
                 edges.append(
                     {
@@ -775,6 +995,7 @@ def build_flowchart_diagram(
                         "relation": "branch",
                         "outcome": "failure",
                         "condition": cond,
+                        "verified": True,
                         "order": order,
                         "line": line_no,
                         "citation_id": nodes[-1]["citation_id"],
@@ -793,6 +1014,7 @@ def build_flowchart_diagram(
                         "relation": "branch",
                         "outcome": "success",
                         "condition": cond,
+                        "verified": True,
                         "order": order,
                         "line": line_no,
                         "citation_id": nodes[-1]["citation_id"],
@@ -813,6 +1035,7 @@ def build_flowchart_diagram(
                     "label": "on error",
                     "relation": "branch",
                     "outcome": "failure",
+                    "verified": True,
                     "order": order,
                     "line": line_no,
                     "citation_id": nodes[-1]["citation_id"],
@@ -821,14 +1044,14 @@ def build_flowchart_diagram(
             order += 1
             continue
 
-        # Capture meaningful direct calls.
         calls = [c for c in _CALL_EXPR_RE.findall(stripped) if c not in _NON_CALL_KEYWORDS]
         if calls:
             callee = calls[0]
             key = f"call:{callee}"
             if key not in seen_steps:
                 seen_steps.add(key)
-                step_id = add_node(f"Call {callee}()", "service", line_no, window)
+                call_count += 1
+                step_id = add_node(_human_action(callee), "service", line_no, window)
                 edges.append(
                     {
                         "id": f"fe{len(edges) + 1}",
@@ -837,6 +1060,7 @@ def build_flowchart_diagram(
                         "label": f"{callee}()",
                         "relation": "call",
                         "outcome": "normal",
+                        "verified": True,
                         "order": order,
                         "line": line_no,
                         "citation_id": nodes[-1]["citation_id"],
@@ -847,7 +1071,7 @@ def build_flowchart_diagram(
                 continue
 
         ret_m = _RETURN_RE.match(raw_line)
-        if ret_m and len(nodes) >= 2:
+        if ret_m and len(nodes) >= 3:
             ret_expr = _clip(ret_m.group(1).strip().rstrip(";") or "void", 26)
             ret_id = add_node(f"Return {ret_expr}", "service", line_no, window)
             edges.append(
@@ -858,6 +1082,7 @@ def build_flowchart_diagram(
                     "label": "success",
                     "relation": "branch",
                     "outcome": "success",
+                    "verified": True,
                     "order": order,
                     "line": line_no,
                     "citation_id": nodes[-1]["citation_id"],
@@ -865,24 +1090,27 @@ def build_flowchart_diagram(
             )
             break
 
-    if len(nodes) < 3 or len(edges) < 2:
+    # Skip trivial flowcharts (e.g., Enter -> Check -> Return void with no real branching/calls!).
+    if len(nodes) < 4 or (decision_count == 0 and call_count < 2):
         return None
 
     return {
         "id": _diag_id(node.id, "flowchart", f"{section_id}:{chunk.name}"),
         "type": "flowchart",
-        "title": f"{chunk.name or node.title} — Execution Flow",
+        "title": f"{chunk.name or node.title} — Control Flow",
+        "purpose": f"Traces guards, calls, success returns, and error paths inside {chunk.name or node.title}().",
+        "explanation": "Branch order is inferred from source structure inside a single function (not a runtime trace).",
         "section_id": section_id,
-        "grounding_kind": "ast_verified",
+        "grounding_kind": "partial_verified",
         "source_mode": "deterministic",
         "nodes": nodes,
         "edges": edges,
         "citations": ev_list,
-        "summary_note": f"Extracted from {chunk.path}:L{chunk.start_line}-L{chunk.end_line} showing observed calls, conditions, success, and failure paths.",
+        "summary_note": f"Extracted from {chunk.path}:L{chunk.start_line}-L{chunk.end_line}.",
     }
 
 
-# --- 5. Sequence Diagram (ast_verified) --------------------------------------------------------
+# --- 5. Sequence Diagram (SINGLE entry-point reachable call chain — NO unrelated mixing!) ------
 
 
 def build_sequence_diagram(
@@ -892,37 +1120,71 @@ def build_sequence_diagram(
     *,
     section_id: str = "",
 ) -> dict[str, Any] | None:
-    """Build an ordered sequence diagram when >= 3 participants have verified directed edges."""
+    """Build a reachable call-chain sequence diagram rooted at ONE real entry point via BFS.
+
+    Never combines unrelated functions or disconnected calls into one ordered sequence!
+    """
     scope = set(node.files) | set(node.shared_files)
-    # Prioritize true runtime relationships: http_route -> call -> schema_ref.
-    priority = {"http_route": 0, "call": 1, "schema_ref": 2, "import": 3}
-    relevant = [
+    runtime_edges = [
         e for e in report.cross_layer_edges
         if e.source in scope and e.target in scope and e.kind in ("http_route", "call", "schema_ref")
     ]
-    if len(relevant) < 2:
+    if len(runtime_edges) < 2:
         return None
 
-    # Order participants left-to-right by architectural layer.
-    participants_set = {e.source for e in relevant} | {e.target for e in relevant}
-    if len(participants_set) < 3:
+    outgoing: dict[str, list[CrossLayerEdge]] = defaultdict(list)
+    incoming_cnt: dict[str, int] = defaultdict(int)
+    for e in runtime_edges:
+        outgoing[e.source].append(e)
+        incoming_cnt[e.target] += 1
+
+    # Choose the strongest single entry point (UI/CLI/HTTP first, zero incoming, deepest reach!).
+    def _bfs_chain(start: str) -> list[CrossLayerEdge]:
+        visited = {start}
+        q: deque[tuple[str, int]] = deque([(start, 0)])
+        chain: list[CrossLayerEdge] = []
+        while q and len(chain) < 10:
+            cur, depth = q.popleft()
+            if depth >= 4:
+                continue
+            for edge in sorted(outgoing.get(cur, ()), key=lambda x: (x.kind != "http_route", x.kind != "call", x.line or 0, x.target)):
+                if edge.target in visited:
+                    continue
+                visited.add(edge.target)
+                chain.append(edge)
+                q.append((edge.target, depth + 1))
+                if len(chain) >= 10:
+                    break
+        return chain
+
+    best_entry = ""
+    best_chain: list[CrossLayerEdge] = []
+    for candidate in sorted(
+        outgoing.keys(),
+        key=lambda p: (
+            _LAYER_ORDER.get(report.file_layers.get(p, "logic"), 9),
+            incoming_cnt[p] > 0,
+            p not in set(node.files),
+            p,
+        ),
+    ):
+        chain = _bfs_chain(candidate)
+        participants = {candidate} | {e.target for e in chain}
+        if len(participants) >= 3 and len(chain) > len(best_chain):
+            best_entry = candidate
+            best_chain = chain
+
+    if not best_entry or len(best_chain) < 2:
         return None
 
-    ordered_paths = sorted(
-        participants_set,
-        key=lambda p: (_LAYER_ORDER.get(report.file_layers.get(p, "logic"), 9), p not in set(node.files), p),
-    )[:8]
+    ordered_paths = [best_entry]
+    for e in best_chain:
+        if e.target not in ordered_paths:
+            ordered_paths.append(e.target)
+    ordered_paths = ordered_paths[:7]
     kept = set(ordered_paths)
-    ordered_edges = sorted(
-        (e for e in relevant if e.source in kept and e.target in kept),
-        key=lambda e: (priority.get(e.kind, 9), _LAYER_ORDER.get(e.source_layer, 9), e.line or 0, e.source, e.target),
-    )[:12]
-    if len(ordered_edges) < 2:
-        return None
-    # Prune idle participants that are not referenced by any kept message.
-    used_participants = {e.source for e in ordered_edges} | {e.target for e in ordered_edges}
-    ordered_paths = [p for p in ordered_paths if p in used_participants]
-    if len(ordered_paths) < 3:
+    kept_edges = [e for e in best_chain if e.source in kept and e.target in kept]
+    if len(ordered_paths) < 3 or len(kept_edges) < 2:
         return None
 
     ev_list: list[dict[str, Any]] = []
@@ -951,30 +1213,27 @@ def build_sequence_diagram(
         )
 
     edges: list[dict[str, Any]] = []
-    for order, e in enumerate(ordered_edges, start=1):
+    for order, e in enumerate(kept_edges, start=1):
         src_lines = _read_source_lines(root, e.source)
         ln = e.line or 1
         cid = _make_citation(
-            ev_list,
-            ev_map,
-            path=e.source,
-            start_line=max(1, ln - 1),
-            end_line=min(max(len(src_lines), 1), ln + 1),
+            ev_list, ev_map, path=e.source, start_line=max(1, ln - 1), end_line=min(max(len(src_lines), 1), ln + 1),
             symbol=e.detail if e.kind == "call" and e.detail else None,
             code=_slice_code(src_lines, max(1, ln - 1), min(max(len(src_lines), 1), ln + 1)),
         )
         lbl = (
             e.detail if e.kind == "http_route" and e.detail
-            else (f"{e.detail}()" if e.kind == "call" and e.detail else "references schema")
+            else (_human_action(e.detail) if e.kind == "call" and e.detail else "references schema")
         )
         edges.append(
             {
                 "id": f"s{order}",
                 "from": nid_by_path[e.source],
                 "to": nid_by_path[e.target],
-                "label": _clip(lbl, 34),
+                "label": _clip(lbl, 38),
                 "relation": e.kind if e.kind in _VALID_RELATIONS else "reference",
                 "outcome": "normal",
+                "verified": e.kind in ("http_route", "call", "schema_ref"),
                 "order": order,
                 "line": ln,
                 "citation_id": cid,
@@ -982,20 +1241,22 @@ def build_sequence_diagram(
         )
 
     return {
-        "id": _diag_id(node.id, "sequence", section_id),
+        "id": _diag_id(node.id, "sequence", f"{section_id}:{best_entry}"),
         "type": "sequence",
-        "title": f"{node.title} — Interaction Sequence",
+        "title": f"{_short_label(best_entry)} — Reachable Call Sequence",
+        "purpose": f"Traces verified outgoing calls, HTTP routes, and schema links reachable from {_short_label(best_entry)}.",
+        "explanation": "Single-entry BFS traversal: every participant is reachable from the entry file. Step numbers reflect BFS depth, not a runtime trace.",
         "section_id": section_id,
-        "grounding_kind": "ast_verified",
+        "grounding_kind": "partial_verified",
         "source_mode": "deterministic",
         "nodes": nodes,
         "edges": edges,
         "citations": ev_list,
-        "summary_note": "Ordering reflects architectural layer & source line position across verified calls, HTTP routes, and schema links (not a runtime trace).",
+        "summary_note": "Reachable dependency/call chain (not a runtime trace).",
     }
 
 
-# --- 6. Decision Tree (ast_verified) -----------------------------------------------------------
+# --- 6. Decision Tree (single-file guards & outcomes) ------------------------------------------
 
 
 def build_decision_diagram(
@@ -1004,7 +1265,7 @@ def build_decision_diagram(
     *,
     section_id: str = "",
 ) -> dict[str, Any] | None:
-    """Build a decision tree from real guard clauses inside a single file (no fake cross-file else chains)."""
+    """Build a decision tree from real guard clauses inside a single file."""
     member_set = set(node.files)
     by_file: dict[str, list[tuple[Chunk, int, str, str, str, OutcomeKind]]] = defaultdict(list)
 
@@ -1028,9 +1289,9 @@ def build_decision_diagram(
             elif re.search(r"\breturn\s+(?:false|null|None|\{[^}]*error)", window, re.I):
                 by_file[chunk.path].append((chunk, chunk.start_line + offset, cond, "Return failure / null", window, "failure"))
             elif m.group(2).strip().startswith("return "):
-                by_file[chunk.path].append((chunk, chunk.start_line + offset, cond, f"Return {_clip(m.group(2).strip()[7:], 24)}", window, "success"))
+                ret_expr = m.group(2).strip()[7:].strip().rstrip(";") or "void"
+                by_file[chunk.path].append((chunk, chunk.start_line + offset, cond, f"Return {_clip(ret_expr, 24)}", window, "success"))
 
-    # Select the file with the richest verified guard/validation branches so every edge is real.
     rich_files = sorted(
         ((path, list_) for path, list_ in by_file.items() if len(list_) >= 2),
         key=lambda kv: (-len(kv[1]), kv[0]),
@@ -1046,18 +1307,12 @@ def build_decision_diagram(
 
     first_chunk = branches[0][0]
     root_cid = _make_citation(
-        ev_list, ev_map, path=first_chunk.path, start_line=first_chunk.start_line, end_line=min(first_chunk.end_line, first_chunk.start_line + 3), symbol=first_chunk.name, code="\n".join(first_chunk.text.splitlines()[:4])
+        ev_list, ev_map, path=first_chunk.path, start_line=first_chunk.start_line, end_line=min(first_chunk.end_line, first_chunk.start_line + 3),
+        symbol=first_chunk.name, code="\n".join(first_chunk.text.splitlines()[:4]),
     )
     root_id = "d0"
     nodes.append(
-        {
-            "id": root_id,
-            "label": f"{_short_label(chosen_path)} Guards",
-            "kind": "fn",
-            "path": chosen_path,
-            "line": first_chunk.start_line,
-            "citation_id": root_cid,
-        }
+        {"id": root_id, "label": f"Checks in {_short_label(chosen_path)}", "kind": "fn", "path": chosen_path, "line": first_chunk.start_line, "citation_id": root_cid}
     )
 
     prev_id = root_id
@@ -1065,79 +1320,37 @@ def build_decision_diagram(
         cid = _make_citation(
             ev_list, ev_map, path=chunk.path, start_line=line_no, end_line=min(chunk.end_line, line_no + 3), symbol=chunk.name, code=window
         )
-        dec_id = f"d{idx}"
-        res_id = f"r{idx}"
+        dec_id, res_id = f"d{idx}", f"r{idx}"
         nodes.append({"id": dec_id, "label": cond, "kind": "decision", "symbol": chunk.name, "path": chunk.path, "line": line_no, "citation_id": cid})
         nodes.append({"id": res_id, "label": out_lbl, "kind": "error" if outcome == "failure" else "service", "symbol": chunk.name, "path": chunk.path, "line": line_no, "citation_id": cid})
         edges.append(
-            {
-                "id": f"de_next_{idx}",
-                "from": prev_id,
-                "to": dec_id,
-                "label": "check" if idx == 1 else "else",
-                "relation": "branch",
-                "outcome": "normal",
-                "order": idx,
-                "line": line_no,
-                "citation_id": cid,
-            }
+            {"id": f"de_next_{idx}", "from": prev_id, "to": dec_id, "label": "check" if idx == 1 else "else", "relation": "branch", "outcome": "normal", "verified": False, "order": idx, "line": line_no, "citation_id": cid}
         )
         edges.append(
-            {
-                "id": f"de_out_{idx}",
-                "from": dec_id,
-                "to": res_id,
-                "label": "true",
-                "relation": "branch",
-                "outcome": outcome,
-                "condition": cond,
-                "order": idx,
-                "line": line_no,
-                "citation_id": cid,
-            }
+            {"id": f"de_out_{idx}", "from": dec_id, "to": res_id, "label": "true", "relation": "branch", "outcome": outcome, "condition": cond, "verified": True, "order": idx, "line": line_no, "citation_id": cid}
         )
         prev_id = dec_id
 
-    pass_id = "r_ok"
-    nodes.append(
-        {
-            "id": pass_id,
-            "label": "All checks passed",
-            "kind": "service",
-            "path": chosen_path,
-            "line": first_chunk.start_line,
-            "citation_id": root_cid,
-        }
-    )
-    edges.append(
-        {
-            "id": "de_pass",
-            "from": prev_id,
-            "to": pass_id,
-            "label": "else",
-            "relation": "branch",
-            "outcome": "success",
-            "order": len(branches) + 1,
-            "line": first_chunk.start_line,
-            "citation_id": root_cid,
-        }
-    )
+    nodes.append({"id": "r_ok", "label": "Proceed (guards passed)", "kind": "service", "path": chosen_path, "line": first_chunk.start_line, "citation_id": root_cid})
+    edges.append({"id": "de_pass", "from": prev_id, "to": "r_ok", "label": "else", "relation": "branch", "outcome": "success", "verified": False, "order": len(branches) + 1, "line": first_chunk.start_line, "citation_id": root_cid})
 
     return {
         "id": _diag_id(node.id, "decision", f"{section_id}:{chosen_path}"),
         "type": "decision",
-        "title": f"{_short_label(chosen_path)} — Validation & Decisions",
+        "title": f"{_short_label(chosen_path)} — Guards & Outcomes",
+        "purpose": f"Summarizes conditional checks and failure/early-return branches in {_short_label(chosen_path)}.",
+        "explanation": "Condition expressions and outcomes come verbatim from source; sequential guard order may span multiple functions in the file.",
         "section_id": section_id,
-        "grounding_kind": "ast_verified",
+        "grounding_kind": "partial_verified",
         "source_mode": "deterministic",
         "nodes": nodes,
         "edges": edges,
         "citations": ev_list,
-        "summary_note": f"Decision conditions and outcomes extracted verbatim from {chosen_path}.",
+        "summary_note": f"Extracted from conditional statements in {chosen_path}.",
     }
 
 
-# --- 7. Data Flow Diagram (ast_verified) -------------------------------------------------------
+# --- 7. Data Flow Diagram (directed edge grounded, >= 3 nodes) ---------------------------------
 
 
 def build_dataflow_diagram(
@@ -1147,7 +1360,7 @@ def build_dataflow_diagram(
     section_id: str = "",
     verified_edges: Iterable[CrossLayerEdge] = (),
 ) -> dict[str, Any] | None:
-    """Build an input -> transform -> store/output pipeline grounded strictly in real edges."""
+    """Build an input -> transform -> store/output pipeline grounded in same-file or verified edges."""
     member_set = set(node.files)
     edge_pairs = {(e.source, e.target) for e in verified_edges}
     reads: list[tuple[Chunk, int, str]] = []
@@ -1169,8 +1382,7 @@ def build_dataflow_diagram(
             elif len(transforms) < 3 and _TRANSFORM_RE.search(stripped):
                 transforms.append((chunk, ln, stripped))
 
-    stages = [s for s in (reads, transforms, writes) if s]
-    if len(stages) < 2:
+    if len([s for s in (reads, transforms, writes) if s]) < 2:
         return None
 
     ev_list: list[dict[str, Any]] = []
@@ -1178,72 +1390,60 @@ def build_dataflow_diagram(
     nodes: list[dict[str, Any]] = []
     edges: list[dict[str, Any]] = []
 
-    def _add_stage(items: list[tuple[Chunk, int, str]], prefix: str, kind: NodeKind) -> list[str]:
+    def _add_stage(items: list[tuple[Chunk, int, str]], prefix: str, kind: NodeKind, stage_lbl: str) -> list[str]:
         ids: list[str] = []
         for idx, (chunk, ln, text) in enumerate(items, start=1):
             nid = f"{prefix}{idx}"
             cid = _make_citation(ev_list, ev_map, path=chunk.path, start_line=ln, end_line=ln, symbol=chunk.name, code=text)
-            label = f"{chunk.name or PurePosixPath(chunk.path).name}: {_clip(text, 28)}"
-            nodes.append({"id": nid, "label": label, "kind": kind, "symbol": chunk.name, "path": chunk.path, "line": ln, "citation_id": cid})
+            label = f"{stage_lbl}: {_clip(chunk.name or PurePosixPath(chunk.path).name, 22)}"
+            nodes.append({"id": nid, "label": label, "kind": kind, "symbol": chunk.name, "path": chunk.path, "line": ln, "citation_id": cid, "tooltip": _clip(text, 80)})
             ids.append(nid)
         return ids
 
-    read_ids = _add_stage(reads, "in", "actor")
-    tf_ids = _add_stage(transforms, "tf", "service")
-    wr_ids = _add_stage(writes, "out", "store")
+    read_ids = _add_stage(reads, "in", "actor", "Read")
+    tf_ids = _add_stage(transforms, "tf", "service", "Transform")
+    wr_ids = _add_stage(writes, "out", "store", "Write")
     node_by_id = {n["id"]: n for n in nodes}
 
     def _connect(srcs: list[str], tgts: list[str], rel: RelationKind, label: str) -> None:
-        if not srcs or not tgts:
-            return
         for s in srcs:
             s_node = node_by_id[s]
-            # Connect ONLY within the same file OR along a real directed CrossLayerEdge!
             for t in tgts:
                 t_node = node_by_id[t]
                 if s_node["path"] == t_node["path"] or (s_node["path"], t_node["path"]) in edge_pairs:
                     edges.append(
-                        {
-                            "id": f"df{len(edges) + 1}",
-                            "from": s,
-                            "to": t,
-                            "label": label,
-                            "relation": rel,
-                            "outcome": "normal",
-                            "line": s_node["line"],
-                            "citation_id": s_node["citation_id"],
-                        }
+                        {"id": f"df{len(edges) + 1}", "from": s, "to": t, "label": label, "relation": rel, "outcome": "normal", "verified": s_node["path"] != t_node["path"], "line": s_node["line"], "citation_id": s_node["citation_id"]}
                     )
                     break
 
     if read_ids and tf_ids:
-        _connect(read_ids, tf_ids, "data_read", "reads")
+        _connect(read_ids, tf_ids, "data_read", "passes input")
     if tf_ids and wr_ids:
-        _connect(tf_ids, wr_ids, "data_write", "writes")
+        _connect(tf_ids, wr_ids, "data_write", "persists output")
     if read_ids and wr_ids and not edges:
         _connect(read_ids, wr_ids, "data_write", "persists")
-    if not edges:
-        return None
-
-    # Drop orphan nodes that have no verified incoming/outgoing dataflow edge.
     connected = {e["from"] for e in edges} | {e["to"] for e in edges}
     nodes = [n for n in nodes if n["id"] in connected]
+    if len(nodes) < 3 or not edges:
+        return None
 
     return {
         "id": _diag_id(node.id, "dataflow", section_id),
         "type": "dataflow",
-        "title": f"{node.title} — Data Flow",
+        "title": f"{node.title} — Data Flow Pipeline",
+        "purpose": f"Shows where {node.title} reads inputs, transforms data, and persists state.",
+        "explanation": "Nodes connect only within the same file or along verified directed module edges.",
         "section_id": section_id,
-        "grounding_kind": "ast_verified",
+        "grounding_kind": "partial_verified",
         "source_mode": "deterministic",
         "nodes": nodes,
         "edges": edges,
         "citations": ev_list,
-        "summary_note": "Input reads, transforms, and writes connected only within the same file or along verified directed module edges.",
+        "summary_note": "Derived from detected read, transform, and write/state-mutation expressions.",
     }
 
 
-# --- 8. State Transition Diagram (ast_verified) ------------------------------------------------
+# --- 8. State Transition Diagram (explicit unions/enums + transitions ONLY) --------------------
 
 
 def build_state_diagram(
@@ -1253,12 +1453,11 @@ def build_state_diagram(
     section_id: str = "",
 ) -> dict[str, Any] | None:
     """Build a finite state transition diagram ONLY when explicit states & transitions exist."""
-    declared_states: dict[str, tuple[str, int, str]] = {}  # state -> (path, line, code)
+    declared_states: dict[str, tuple[str, int, str]] = {}
     state_name = ""
 
     for rel_path in sorted(node.files):
-        lines = _read_source_lines(root, rel_path)
-        text = "\n".join(lines)
+        text = "\n".join(_read_source_lines(root, rel_path))
         for m in _TS_UNION_STATE_RE.finditer(text):
             state_name = state_name or m.group(1)
             ln = text[: m.start()].count("\n") + 1
@@ -1273,8 +1472,7 @@ def build_state_diagram(
     if len(declared_states) < 2:
         return None
 
-    # Find observed transitions inside the same function/block using declared states ONLY.
-    transitions: list[tuple[str, str, str, int, str]] = []  # (from_state, to_state, path, line, code)
+    transitions: list[tuple[str, str, str, int, str]] = []
     known = set(declared_states)
     seen_tr: set[tuple[str, str]] = set()
     for rel_path in sorted(node.files):
@@ -1290,7 +1488,6 @@ def build_state_diagram(
                 if tgt in known and active_case and active_case != tgt and (active_case, tgt) not in seen_tr:
                     seen_tr.add((active_case, tgt))
                     transitions.append((active_case, tgt, rel_path, idx, line.strip()))
-        # Secondary sequential transition scan inside the same file only for adjacent distinct assignments.
         seq = [
             (idx, am.group(1).lower(), line.strip())
             for idx, line in enumerate(lines, start=1)
@@ -1316,15 +1513,7 @@ def build_state_diagram(
         nid = f"st{idx}"
         nid_by_state[st] = nid
         nodes.append(
-            {
-                "id": nid,
-                "label": st,
-                "kind": "error" if st in ("error", "failed", "rejected", "cancelled") else "state",
-                "symbol": state_name or None,
-                "path": path,
-                "line": ln,
-                "citation_id": cid,
-            }
+            {"id": nid, "label": st, "kind": "error" if st in ("error", "failed", "rejected", "cancelled") else "state", "symbol": state_name or None, "path": path, "line": ln, "citation_id": cid}
         )
 
     edges: list[dict[str, Any]] = []
@@ -1334,16 +1523,7 @@ def build_state_diagram(
         cid = _make_citation(ev_list, ev_map, path=path, start_line=ln, end_line=ln, symbol=None, code=code)
         outcome: OutcomeKind = "failure" if s2 in ("error", "failed", "rejected", "cancelled") else "normal"
         edges.append(
-            {
-                "id": f"tr{idx}",
-                "from": nid_by_state[s1],
-                "to": nid_by_state[s2],
-                "label": f"-> {s2}",
-                "relation": "transition",
-                "outcome": outcome,
-                "line": ln,
-                "citation_id": cid,
-            }
+            {"id": f"tr{idx}", "from": nid_by_state[s1], "to": nid_by_state[s2], "label": f"transitions to {s2}", "relation": "transition", "outcome": outcome, "verified": True, "line": ln, "citation_id": cid}
         )
 
     if not edges:
@@ -1352,22 +1532,23 @@ def build_state_diagram(
     return {
         "id": _diag_id(node.id, "state", section_id),
         "type": "state",
-        "title": f"{state_name or node.title} — State Transitions",
+        "title": f"{state_name or node.title} — State Lifecycle",
+        "purpose": f"Shows declared states of {state_name or node.title} and observed transitions.",
+        "explanation": "Only transitions explicitly assigned or handled in switch cases are included.",
         "section_id": section_id,
-        "grounding_kind": "ast_verified",
+        "grounding_kind": "partial_verified",
         "source_mode": "deterministic",
         "nodes": nodes,
         "edges": edges,
         "citations": ev_list,
-        "summary_note": "States extracted from declared unions/enums and transitions observed in assignments or switch cases.",
+        "summary_note": "Extracted from declared state/status unions/enums and observed assignments.",
     }
 
 
-# --- Unified strict validator for ALL 8 diagram types & mocked/AI specs ------------------------
+# --- Strict validator for ALL 8 diagram types & mocked/AI specs --------------------------------
 
 
 def _condition_grounded(condition: str, code: str) -> bool:
-    """Verify key tokens of a claimed edge condition actually appear in the cited code."""
     cond_clean = condition.strip()
     if not cond_clean:
         return True
@@ -1377,8 +1558,7 @@ def _condition_grounded(condition: str, code: str) -> bool:
     tokens = [t.lower() for t in re.findall(r"[A-Za-z_][A-Za-z0-9_]{1,}|[45]\d\d", cond_clean)]
     if not tokens:
         return True
-    hits = sum(1 for t in tokens if t in code_low)
-    return hits / len(tokens) >= 0.6
+    return (sum(1 for t in tokens if t in code_low) / len(tokens)) >= 0.6
 
 
 def validate_diagram_ir(
@@ -1388,7 +1568,6 @@ def validate_diagram_ir(
     verified_symbol_edges: Iterable[tuple[str, str, str]] | None = None,
     verified_cross_symbol_edges: Iterable[tuple[str, str, str, str]] | None = None,
 ) -> tuple[bool, list[str]]:
-    """Strictly validate every node, edge, relation, direction, condition & order in a DiagramIR."""
     errors: list[str] = []
     dtype = str(spec.get("type", ""))
     if dtype not in _VALID_DIAGRAM_TYPES:
@@ -1447,19 +1626,15 @@ def validate_diagram_ir(
         if cid not in ev_by_id:
             errors.append(f"edge_missing_valid_citation:{src_id}->{tgt_id}")
             continue
-        edge_ev = ev_by_id[cid]
-        edge_code = str(edge_ev.get("code", ""))
+        edge_code = str(ev_by_id[cid].get("code", ""))
 
-        # Self-loop check: reject unless cited code shows retry / recursion / loop.
         if src_id == tgt_id and not _RETRY_OR_LOOP_RE.search(edge_code):
             errors.append(f"unsupported_self_loop:{src_id}")
 
-        # Condition grounding check.
         cond = str(edge.get("condition") or "").strip()
         if cond and not _condition_grounded(cond, edge_code):
             errors.append(f"ungrounded_condition:{src_id}->{tgt_id}:{cond}")
 
-        # Ordering validity for sequence diagrams.
         if dtype == "sequence" and "order" in edge and edge["order"] is not None:
             try:
                 ord_val = int(edge["order"])
@@ -1469,7 +1644,6 @@ def validate_diagram_ir(
             except (ValueError, TypeError):
                 errors.append(f"invalid_sequence_order:{edge['order']}")
 
-        # A plain import or reference must NEVER claim relation == "call"!
         src_node, tgt_node = node_by_id[src_id], node_by_id[tgt_id]
         src_path = str(src_node.get("path") or ev_by_id[str(src_node["citation_id"])].get("path", ""))
         tgt_path = str(tgt_node.get("path") or ev_by_id[str(tgt_node["citation_id"])].get("path", ""))
@@ -1490,7 +1664,6 @@ def validate_diagram_ir(
                     if (src_path, src_sym, tgt_path, tgt_sym) not in cross_syms:
                         errors.append(f"unverified_cross_file_call:{src_path}:{src_sym}->{tgt_path}:{tgt_sym}")
         elif src_path == tgt_path and rel == "call" and src_sym and tgt_sym and src_sym != tgt_sym:
-            # Intra-file call requires AST edge OR real invocation syntax inside caller code.
             if (src_path, src_sym, tgt_sym) not in intra_syms:
                 if not re.search(rf"(?<![.\w$]){re.escape(tgt_sym)}\s*\(", edge_code, re.I):
                     errors.append(f"unverified_intra_file_call:{src_sym}->{tgt_sym}")
@@ -1507,7 +1680,6 @@ def parse_and_validate_ai_diagram(
     verified_symbol_edges: Iterable[tuple[str, str, str]] | None = None,
     verified_cross_symbol_edges: Iterable[tuple[str, str, str, str]] | None = None,
 ) -> tuple[dict[str, Any] | None, list[str]]:
-    """Parse an AI-returned JSON diagram spec, stamp it ``inferred_flow``, and validate strictly."""
     try:
         parsed = json.loads(raw_text)
     except (ValueError, TypeError):
@@ -1517,9 +1689,11 @@ def parse_and_validate_ai_diagram(
     spec = {
         "id": _diag_id(section_id or "ai", str(parsed.get("type", "flowchart")), "inferred"),
         "type": str(parsed.get("type", "")),
-        "title": str(parsed.get("title") or "Inferred Diagram"),
+        "title": str(parsed.get("title") or "Conceptual Flow"),
+        "purpose": str(parsed.get("purpose") or "AI-structured conceptual diagram grounded in cited excerpts."),
+        "explanation": str(parsed.get("explanation") or "Inferred from static code excerpts (not a runtime trace)."),
         "section_id": section_id,
-        "grounding_kind": "inferred_flow",  # AI-structured diagrams are ALWAYS honestly labeled inferred.
+        "grounding_kind": "inferred_flow",
         "source_mode": "ai_structured",
         "nodes": parsed.get("nodes", []),
         "edges": parsed.get("edges", []),
@@ -1535,16 +1709,13 @@ def parse_and_validate_ai_diagram(
     return (spec, []) if ok else (None, errors)
 
 
-# --- Automatic multi-diagram selection per feature (attached alongside sections!) --------------
-
-
 def build_feature_diagrams(
     report: DiscoveryReport,
     node: FeatureNode,
     index: SQLiteIndex,
     section_plans: Iterable[SectionPlan],
 ) -> list[dict[str, Any]]:
-    """Automatically generate & validate ALL evidence-backed diagrams for one feature."""
+    """Automatically generate & validate ALL non-trivial, evidence-backed diagrams for one feature."""
     root = Path(report.repository_root)
     with index.snapshot():
         chunks = [c for c in index.list_chunks() if c.path in set(node.files)]
@@ -1552,9 +1723,10 @@ def build_feature_diagrams(
     sec_by_kind = {s.kind: s.section_id for s in section_plans}
 
     diagrams: list[dict[str, Any]] = []
+    seen_ids: set[str] = set()
 
     def _keep(diag: dict[str, Any] | None) -> None:
-        if diag is None:
+        if diag is None or diag["id"] in seen_ids:
             return
         ok, _errs = validate_diagram_ir(
             diag,
@@ -1563,27 +1735,21 @@ def build_feature_diagrams(
             verified_cross_symbol_edges=cross_syms if diag["type"] in ("sequence", "dependency") else None,
         )
         if ok:
+            seen_ids.add(diag["id"])
             diagrams.append(diag)
 
-    # 1. Dependency diagram (alongside responsibilities)
     _keep(build_dependency_diagram(report, node, root, section_id=sec_by_kind.get("responsibilities", "")))
-    # 2. Architecture swimlane diagram (when >= 2 layers interact)
     _keep(build_architecture_diagram(report, node, root, section_id=sec_by_kind.get("architecture") or sec_by_kind.get("responsibilities", "")))
-    # 3. ER diagram (only when >= 2 schema entities exist)
     if "database" in sec_by_kind:
-        _keep(build_er_diagram(report, node, root, section_id=sec_by_kind["database"]))
-    # 4. Sequence diagram (only when >= 3 participants have verified directed edges)
+        # Feature pages get filtered entity ER; complete ER lives on Data Layer overview!
+        _keep(build_er_diagram(report, node, root, section_id=sec_by_kind["database"], feature_only=True))
     if "workflows" in sec_by_kind:
         _keep(build_sequence_diagram(report, node, root, section_id=sec_by_kind["workflows"]))
-    # 5. Execution flowchart (alongside workflows)
     _keep(build_flowchart_diagram(node, chunks, section_id=sec_by_kind.get("workflows") or sec_by_kind.get("responsibilities", "")))
-    # 6. Decision tree (alongside business_rules or error_handling)
     if "business_rules" in sec_by_kind or "error_handling" in sec_by_kind:
         _keep(build_decision_diagram(node, chunks, section_id=sec_by_kind.get("business_rules") or sec_by_kind["error_handling"]))
-    # 7. Data flow diagram (alongside data_flow)
     if "data_flow" in sec_by_kind:
         _keep(build_dataflow_diagram(node, chunks, section_id=sec_by_kind["data_flow"], verified_edges=report.cross_layer_edges))
-    # 8. State transition diagram (only when explicit states & transitions exist)
     _keep(build_state_diagram(node, root, section_id=sec_by_kind.get("data_flow") or sec_by_kind.get("workflows", "")))
 
     return diagrams

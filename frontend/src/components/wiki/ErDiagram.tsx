@@ -145,16 +145,21 @@ export function ErDiagram({ diagram, zoom, onSource }: Props) {
                   {(node.attributes?.length ?? 0) === 0 ? (
                     <span className="wiki-er-row"><span className="wiki-er-muted">declared in schema</span></span>
                   ) : (
-                    node.attributes!.map((attr) => (
-                      <span key={attr.name} className="wiki-er-row">
-                        <span className="wiki-er-name">
-                          {attr.pk && <em className="wiki-er-key pk">PK</em>}
-                          {attr.fk && <em className="wiki-er-key fk">FK</em>}
-                          {attr.name}
+                    node.attributes!.map((attr) => {
+                      const fkind = attr.field_kind ?? (attr.pk ? 'pk' : attr.fk ? 'fk' : 'scalar');
+                      return (
+                        <span key={attr.name} className="wiki-er-row">
+                          <span className="wiki-er-name">
+                            {fkind === 'pk' && <em className="wiki-er-key pk">PK</em>}
+                            {fkind === 'fk' && <em className="wiki-er-key fk">FK</em>}
+                            {fkind === 'relation' && <em className="wiki-er-key rel">REL</em>}
+                            {fkind === 'enum' && <em className="wiki-er-key enum">ENUM</em>}
+                            {attr.name}
+                          </span>
+                          <span className="wiki-er-type">{attr.type}</span>
                         </span>
-                        <span className="wiki-er-type">{attr.type}</span>
-                      </span>
-                    ))
+                      );
+                    })
                   )}
                 </span>
               </button>

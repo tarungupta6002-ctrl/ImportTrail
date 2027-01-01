@@ -8,6 +8,7 @@ import {
 } from '../api/wiki';
 import { SafeMarkdownBody } from './chat/Markdown';
 import { DiagramView } from './wiki/DiagramView';
+import { DetailedWikiView } from './wiki/DetailedWikiView';
 import { roleOf } from './wiki/diagram';
 import { fileNumbers, sectionSources, shortLabel, SourceView } from './wiki/source';
 import { WikiAsk } from './wiki/WikiAsk';
@@ -77,6 +78,7 @@ export function WikiPanel({ root, github, onRunLexicalIndex, onSelectFile }: Pro
   const [agreed, setAgreed] = useState(false);
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
+  const [mode, setMode] = useState<'quick' | 'detailed'>('quick');
 
   useEffect(() => {
     let live = true;
@@ -182,12 +184,41 @@ export function WikiPanel({ root, github, onRunLexicalIndex, onSelectFile }: Pro
           <p className="eyebrow">Repository wiki <span className="wiki-beta-badge">Beta</span></p>
           <h2>Understand this codebase</h2>
         </div>
-        {!wiki
-          ? <button type="button" className="button button-primary" disabled={!!busy} onClick={() => void build()}>Build wiki</button>
-          : config.model
-            ? <button type="button" className="button button-secondary" disabled={!!busy} onClick={() => void review()}>Explain with AI</button>
-            : <small>{config.reason}</small>}
+        <div className="wiki-header-actions">
+          {config.detailed_enabled && (
+            <div className="wiki-mode-toggle" role="group" aria-label="Wiki mode">
+              <button
+                type="button"
+                className={`button ${mode === 'quick' ? 'button-primary' : 'button-ghost'}`}
+                onClick={() => setMode('quick')}
+              >
+                Quick Wiki
+              </button>
+              <button
+                type="button"
+                className={`button ${mode === 'detailed' ? 'button-primary' : 'button-ghost'}`}
+                onClick={() => setMode('detailed')}
+              >
+                Detailed Wiki
+              </button>
+            </div>
+          )}
+          {mode === 'quick' && (!wiki
+            ? <button type="button" className="button button-primary" disabled={!!busy} onClick={() => void build()}>Build wiki</button>
+            : config.model
+              ? <button type="button" className="button button-secondary" disabled={!!busy} onClick={() => void review()}>Explain with AI</button>
+              : <small>{config.reason}</small>)}
+        </div>
       </header>
+      {mode === 'detailed' && config.detailed_enabled ? (
+        <DetailedWikiView
+          root={root}
+          model={config.model}
+          reason={config.reason}
+          onRunLexicalIndex={onRunLexicalIndex}
+          onSelectFile={onSelectFile}
+        />
+      ) : <>
       {busy && <p role="status">{busy}</p>}
       {error && <p role="alert" className="studio-error-banner">{error}</p>}
       {plan && (plan.pages.length === 0
@@ -298,7 +329,7 @@ export function WikiPanel({ root, github, onRunLexicalIndex, onSelectFile }: Pro
         {source
           ? <SourceView citation={source.citation} excerpts={source.excerpts} github={github} close={() => setSource(null)} />
           : <aside className="wiki-toc" aria-label="On this page"><h4>On this page</h4>{contents}</aside>}
-      </div>}
+      </div>}</>}
     </section>
   );
 }
