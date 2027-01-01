@@ -89,21 +89,39 @@ _FALLBACK_OVERRIDE_CLAIM = re.compile(
 _FALLBACK_ASSIGN_LINE = re.compile(
     r"(?:\|\||\?\?|\bor\b)\s*[A-Za-z_$][\w$.]*|if\s*\(\s*!?\s*[A-Za-z_$][\w$.]*\s*\)",
 )
-_DANGLING_PUNCT_RE = re.compile(r"(?:,\s*(?=[.,;:]|\s|$))+")
+_PROTECTED_SPAN_RE = re.compile(
+    r"`[^`\n]*`|\"(?:\\.|[^\"\\\n])*\"|(?<![A-Za-z0-9_])'(?:\\.|[^'\\\n]){1,160}'(?![A-Za-z0-9_])"
+)
+_ELLIPSIS_RUN_RE = re.compile(r"\.{2,}")
 _MULTI_SPACE_RE = re.compile(r"[ \t]{2,}")
 _SPACE_BEFORE_PUNCT_RE = re.compile(r"\s+([.,;:])")
 
 
 def clean_punctuation(text: str) -> str:
-    """Remove dangling commas/spaces left behind by clause removal or citation markers."""
-    cleaned = _DANGLING_PUNCT_RE.sub("", text)
-    cleaned = re.sub(r"\.\s*,\s*", ". ", cleaned)
+    """Remove dangling commas/spaces from clause pruning while preserving prose commas, ellipses, quotes, and code literals."""
+    saved: list[str] = []
+
+    def _mask(match: re.Match[str]) -> str:
+        idx = len(saved)
+        saved.append(match.group(0))
+        return f"\x00SPAN{idx}\x00"
+
+    cleaned = _PROTECTED_SPAN_RE.sub(_mask, text)
+    # Remove only genuinely dangling commas left by clause removal / citation stripping.
+    cleaned = re.sub(r",\s*([.,;:!?])", r"\1", cleaned)
+    cleaned = re.sub(r"([.!?])\s*,\s*", r"\1 ", cleaned)
     cleaned = re.sub(r"(?:^|\s),\s*(?=\[E[0-9]+\])", " ", cleaned)
     cleaned = re.sub(r"(\[E[0-9]+\])\s*,\s*(?=[.!?]|$)", r"\1", cleaned)
+    cleaned = re.sub(r",\s*$", "", cleaned)
     cleaned = _SPACE_BEFORE_PUNCT_RE.sub(r"\1", cleaned)
-    cleaned = re.sub(r"\.\.+", ".", cleaned)
+    # Preserve valid ellipses (...) and collapse accidental .. -> . or ....+ -> ...
+    cleaned = _ELLIPSIS_RUN_RE.sub(lambda m: "..." if len(m.group(0)) >= 3 else ".", cleaned)
     cleaned = _MULTI_SPACE_RE.sub(" ", cleaned).strip()
-    return cleaned.lstrip(",;:. ")
+    if not cleaned.startswith("..."):
+        cleaned = cleaned.lstrip(",;:. ")
+    for idx, original in enumerate(saved):
+        cleaned = cleaned.replace(f"\x00SPAN{idx}\x00", original)
+    return cleaned
 
 
 def split_groups(text: str) -> str:

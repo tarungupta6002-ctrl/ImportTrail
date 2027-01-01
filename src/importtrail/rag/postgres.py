@@ -917,6 +917,59 @@ def get_wiki_v2_diagram(
         ) from None
 
 
+def get_wiki_v2_section_diagrams(
+    *,
+    repo: str,
+    commit_sha: str,
+    section_id: str,
+    expected_keys: dict[str, str],
+) -> list[tuple[dict[str, Any], str, str, str]]:
+    """Return validated ``(spec, model, resolver, matched_commit_sha)`` rows for ``section_id``.
+
+    Only rows whose ``(diagram_type, cache_key)`` exactly matches ``expected_keys`` are returned,
+    preventing stale or mismatched diagrams from appearing after evidence/model/settings changes.
+    """
+    if not expected_keys:
+        return []
+    now = time.time()
+    try:
+        with connection() as conn:
+            with conn.transaction():
+                with conn.cursor() as cur:
+                    cur.execute(
+                        """SELECT diagram_type, cache_key, spec_json, model, resolver, commit_sha
+                           FROM wiki_v2_diagrams
+                           WHERE repo = %s AND section_id = %s
+                           ORDER BY (commit_sha = %s) DESC, created_at DESC""",
+                        (repo, section_id, commit_sha),
+                    )
+                    matched: list[tuple[dict[str, Any], str, str, str]] = []
+                    seen_types: set[str] = set()
+                    touch_keys: list[tuple[str, str, str, str]] = []
+                    for dtype, ckey, spec_json, model, resolver, row_commit in cur.fetchall():
+                        dt = str(dtype)
+                        if dt in seen_types:
+                            continue
+                        if expected_keys.get(dt) != str(ckey):
+                            continue
+                        seen_types.add(dt)
+                        touch_keys.append((repo, str(row_commit), section_id, dt))
+                        matched.append((json.loads(spec_json), str(model), str(resolver), str(row_commit)))
+                    for key_tuple in touch_keys:
+                        cur.execute(
+                            "UPDATE wiki_v2_diagrams SET last_accessed_at = %s "
+                            "WHERE repo = %s AND commit_sha = %s AND section_id = %s AND diagram_type = %s",
+                            (now, *key_tuple),
+                        )
+                    return matched
+    except PostgresUnavailableError:
+        raise
+    except Exception as exc:
+        raise PostgresUnavailableError(
+            _safe_error_message("Persistent PostgreSQL Wiki v2 section diagram read failed", exc)
+        ) from None
+
+
 def purge_wiki_v2_repo(repo: str) -> dict[str, int]:
     """Delete all Detailed Wiki v2 cached rows for ``repo``."""
     try:

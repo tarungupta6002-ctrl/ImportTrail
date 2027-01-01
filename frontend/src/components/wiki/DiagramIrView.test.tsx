@@ -1,7 +1,7 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import type { DiagramIR } from '../../api/wiki';
-import { DiagramIrView } from './DiagramIrView';
+import { DiagramIrView, getDiagramFitOptions } from './DiagramIrView';
 
 beforeAll(() => {
   if (typeof globalThis.ResizeObserver === 'undefined') {
@@ -129,5 +129,36 @@ describe('DiagramIrView (Phase DW-3)', () => {
     } finally {
       window.matchMedia = original;
     }
+  });
+
+  it('uses responsive fit options that prevent wide dependency graph clipping', () => {
+    const desktop = getDiagramFitOptions(false, false);
+    const full = getDiagramFitOptions(false, true);
+    const mobile = getDiagramFitOptions(true, false);
+    expect(desktop.minZoom).toBeLessThanOrEqual(0.3);
+    expect(desktop.padding).toBeGreaterThanOrEqual(0.16);
+    expect(full.minZoom).toBeLessThanOrEqual(0.35);
+    expect(mobile.minZoom).toBeLessThanOrEqual(0.25);
+
+    const wideNodes = Array.from({ length: 13 }, (_, i) => ({
+      id: `n${i}`,
+      label: `module-${i}.ts`,
+      kind: 'module' as const,
+      path: `src/module-${i}.ts`,
+      line: 1,
+      citation_id: 'E1',
+    }));
+    const wideEdges = wideNodes.slice(1).map((n, i) => ({
+      id: `e${i}`,
+      from: 'n0',
+      to: n.id,
+      label: 'imports',
+      relation: 'import' as const,
+      outcome: 'normal' as const,
+      line: 1,
+      citation_id: 'E1',
+    }));
+    render(<DiagramIrView diagram={sampleDiagram('dependency', { title: 'Wide 13-node graph', nodes: wideNodes, edges: wideEdges })} onSource={vi.fn()} />);
+    expect(screen.getByText('Wide 13-node graph')).toBeInTheDocument();
   });
 });

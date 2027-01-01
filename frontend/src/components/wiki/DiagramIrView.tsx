@@ -72,11 +72,26 @@ function nodeHeight(n: DiagramNodeIR): number {
   return h;
 }
 
-function buildFlowLayout(diagram: DiagramIR): { nodes: Node[]; edges: Edge[]; height: number } {
+export function getDiagramFitOptions(narrow: boolean, isFull: boolean) {
+  return {
+    minZoom: narrow ? 0.22 : isFull ? 0.32 : 0.26,
+    maxZoom: 1.15,
+    padding: isFull ? 0.12 : 0.18,
+  };
+}
+
+function buildFlowLayout(diagram: DiagramIR): { nodes: Node[]; edges: Edge[]; height: number; width: number } {
   const rankdir: 'TB' | 'LR' =
     diagram.type === 'dataflow' || diagram.type === 'state' ? 'LR' : 'TB';
+  const dense = diagram.nodes.length >= 10;
   const g = new dagre.graphlib.Graph();
-  g.setGraph({ rankdir, nodesep: 42, ranksep: 72, marginx: 24, marginy: 24 });
+  g.setGraph({
+    rankdir,
+    nodesep: dense ? 28 : 40,
+    ranksep: dense ? 56 : 68,
+    marginx: 20,
+    marginy: 20,
+  });
   g.setDefaultEdgeLabel(() => ({}));
 
   diagram.nodes.forEach((n) => g.setNode(n.id, { width: NODE_W, height: nodeHeight(n) }));
@@ -133,7 +148,13 @@ function buildFlowLayout(diagram: DiagramIR): { nodes: Node[]; edges: Edge[]; he
   });
 
   const graphHeight = g.graph().height ?? 260;
-  return { nodes, edges, height: Math.min(Math.max(graphHeight + 52, 260), 600) };
+  const graphWidth = g.graph().width ?? 360;
+  return {
+    nodes,
+    edges,
+    height: Math.min(Math.max(graphHeight + 52, 260), dense ? 560 : 600),
+    width: Math.max(graphWidth, 320),
+  };
 }
 
 function StepList({ diagram, onSource }: { diagram: DiagramIR; onSource: (path: string, line?: number) => void }) {
@@ -180,6 +201,8 @@ function StepList({ diagram, onSource }: { diagram: DiagramIR; onSource: (path: 
 export function DiagramIrView({ diagram, onSource }: Props) {
   const [full, setFull] = useState(false);
   const [zoom, setZoom] = useState(1);
+  const [fitBucket, setFitBucket] = useState(0);
+  const flowWrapRef = useRef<HTMLDivElement>(null);
   const [mobileMode, setMobileMode] = useState<'interactive' | 'list'>(() =>
     (typeof window !== 'undefined' && window.matchMedia?.(NARROW_QUERY).matches) ? 'list' : 'interactive',
   );
@@ -189,6 +212,23 @@ export function DiagramIrView({ diagram, onSource }: Props) {
   const isCustomSvg = diagram.type === 'sequence' || diagram.type === 'er';
   const flowLayout = useMemo(() => (isCustomSvg ? null : buildFlowLayout(diagram)), [diagram, isCustomSvg]);
   const grounding = GROUNDING_META[diagram.grounding_kind] ?? GROUNDING_META.inferred_flow;
+
+  useEffect(() => {
+    if (isCustomSvg || typeof ResizeObserver === 'undefined') return;
+    const el = flowWrapRef.current;
+    if (!el) return;
+    let lastBucket = Math.round(el.clientWidth / 80);
+    const observer = new ResizeObserver((entries) => {
+      const w = entries[0]?.contentRect?.width ?? 0;
+      const next = Math.round(w / 80);
+      if (next > 0 && next !== lastBucket) {
+        lastBucket = next;
+        setFitBucket(next);
+      }
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [isCustomSvg, full, mobileMode]);
 
   useEffect(() => {
     const el = dialogRef.current;
@@ -225,15 +265,20 @@ export function DiagramIrView({ diagram, onSource }: Props) {
       return <ErDiagram diagram={diagram} zoom={isFull ? zoom : Math.min(zoom, 1.5)} onSource={safeSource} />;
     }
     if (!flowLayout) return null;
+    const fitOptions = getDiagramFitOptions(narrow, isFull);
     return (
-      <div className="wiki-diag-flow" style={{ height: isFull ? '72vh' : narrow ? 340 : flowLayout.height }}>
+      <div
+        ref={isFull ? undefined : flowWrapRef}
+        className="wiki-diag-flow"
+        style={{ height: isFull ? '72vh' : narrow ? 340 : flowLayout.height }}
+      >
         <ReactFlow
-          key={`${diagram.id}-${isFull}-${narrow}-${zoom}`}
+          key={`${diagram.id}-${isFull}-${narrow}-${zoom}-${fitBucket}`}
           nodes={flowLayout.nodes}
           edges={flowLayout.edges}
           fitView
-          fitViewOptions={{ minZoom: narrow ? 0.35 : isFull ? 0.55 : 0.6, maxZoom: 1.15, padding: 0.1 }}
-          minZoom={0.2}
+          fitViewOptions={fitOptions}
+          minZoom={0.18}
           maxZoom={2.5}
           panOnDrag
           zoomOnPinch

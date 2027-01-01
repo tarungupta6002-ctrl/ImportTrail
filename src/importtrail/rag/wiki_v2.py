@@ -497,6 +497,33 @@ def build_section_batches(
     return batches
 
 
+def _cached_section_diagrams(
+    plan: DetailedPlan,
+    page: DetailedPageSpec,
+    sec: wiki_sections.SectionPlan,
+    payload: wiki_sections.SectionPayload,
+    model: str,
+    settings: Mapping[str, Any] | None,
+) -> list[dict[str, Any]]:
+    dep_h = _node_deps_hash(plan.report, sec.files or page.files)
+    specs = wiki_v2_cache.list_section_diagrams(
+        repo=plan.key.repo,
+        commit_sha=plan.key.commit,
+        section_id=sec.section_id,
+        evidence_digest=payload.digest,
+        dep_hash=dep_h,
+        model=model,
+        settings=settings,
+        resolver=RESOLVER_VERSION,
+    )
+    out: list[dict[str, Any]] = []
+    for spec in specs:
+        if not isinstance(spec, Mapping) or not spec.get("id") or not isinstance(spec.get("nodes"), list):
+            continue
+        out.append(wiki_v2_cache.rehydrate_citations(spec, plan.root))
+    return out
+
+
 def read_detailed_wiki(
     plan: DetailedPlan,
     index: SQLiteIndex,
@@ -513,15 +540,33 @@ def read_detailed_wiki(
         sec_list: list[dict[str, Any]] = []
         for sec in page.sections:
             content: dict[str, Any] | None = None
+            sec_diagrams = [d for d in page.diagrams if d.get("section_id") == sec.section_id]
+            seen_diag_ids = {str(d.get("id")) for d in sec_diagrams if d.get("id")}
+            seen_diag_sigs = {
+                (str(d.get("type") or ""), str(d.get("title") or "").strip().lower())
+                for d in sec_diagrams
+            }
             if sec.requires_ai and model:
                 total_ai_sections += 1
                 try:
-                    cached, _ck, _pl = _cached_section_body(plan, page, sec, index, model, settings)
+                    cached, _ck, pl = _cached_section_body(plan, page, sec, index, model, settings)
                 except wiki_v2_cache.WikiV2CacheError as exc:
                     raise wiki.WikiError(str(exc), exc.status_code) from exc
                 if cached is not None:
                     content = cached
                     cached_ai_sections += 1
+                    try:
+                        ai_diags = _cached_section_diagrams(plan, page, sec, pl, model, settings)
+                    except wiki_v2_cache.WikiV2CacheError as exc:
+                        raise wiki.WikiError(str(exc), exc.status_code) from exc
+                    for d in ai_diags:
+                        did = str(d.get("id"))
+                        dsig = (str(d.get("type") or ""), str(d.get("title") or "").strip().lower())
+                        if did in seen_diag_ids or dsig in seen_diag_sigs:
+                            continue
+                        seen_diag_ids.add(did)
+                        seen_diag_sigs.add(dsig)
+                        sec_diagrams.append(d)
             elif sec.requires_ai:
                 total_ai_sections += 1
             sec_list.append(
@@ -529,7 +574,7 @@ def read_detailed_wiki(
                     **sec.to_dict(),
                     "table": sec.deterministic_table,
                     "content": content,
-                    "diagrams": [d for d in page.diagrams if d.get("section_id") == sec.section_id],
+                    "diagrams": sec_diagrams,
                 }
             )
         # Attach any page-level diagram whose section_id didn't match directly to the first section.
@@ -813,23 +858,78 @@ def _parse_batch_output(raw: str) -> tuple[dict[str, tuple[str, list[str], str |
     return parsed, False
 
 
+_LEADING_PRONOUN_RE = re.compile(r"^\s*(?:it|they|this|these|those|its|their)\b", re.I)
+
+
+def _prose_without_citations(text: str) -> str:
+    return re.sub(r"\s+", " ", _CITE_ID_RE.sub("", text)).strip()
+
+
+def _has_substantive_prose(text: str) -> bool:
+    plain = _prose_without_citations(text)
+    words = re.findall(r"[A-Za-z0-9_]+", plain)
+    return len(words) >= 3 and len(plain) >= 12
+
+
 def _ground_summary_fallback(summary: str, paragraphs: list[str]) -> tuple[str, list[str]]:
-    """Fill an empty pruned summary strictly from the first already-verified sentence."""
-    if summary.strip():
-        return summary.strip(), paragraphs
+    """Fill an empty/non-substantive summary strictly from the broadest verified sentence.
+
+    Never fabricates prose: if no substantive verified sentence exists, leaves summary empty.
+    Avoids promoting overly narrow 1-clause or bare-pronoun sentences when a broader multi-citation
+    verified sentence is available.
+    """
+    cleaned_summary = summary.strip()
+    if _has_substantive_prose(cleaned_summary):
+        return cleaned_summary, paragraphs
     if not paragraphs:
         return "", []
-    first = paragraphs[0].strip()
-    split_match = re.search(r"(?<=[.!?])\s+(?=[A-Z`\"'(])|(?<=\])\s+(?=[A-Z])", first)
-    if split_match:
-        lead = first[: split_match.start()].strip()
-        tail = first[split_match.end() :].strip()
-        if lead:
-            rest = ([tail] if tail else []) + paragraphs[1:]
-            return lead, rest
-    if len(paragraphs) > 1:
-        return first, paragraphs[1:]
-    return first, []
+
+    split_re = re.compile(r"(?<=[.!?])\s+(?=[A-Z`\"'(])|(?<=\])\s+(?=[A-Z])")
+    para_sents: list[list[str]] = []
+    best: tuple[float, int, int, str] | None = None
+
+    for p_idx, para in enumerate(paragraphs):
+        raw = para.strip()
+        if not raw:
+            para_sents.append([])
+            continue
+        sents = [s.strip() for s in split_re.split(raw) if s.strip()]
+        if not sents:
+            sents = [raw]
+        para_sents.append(sents)
+        for s_idx, sent in enumerate(sents):
+            if not _has_substantive_prose(sent):
+                continue
+            plain = _prose_without_citations(sent)
+            cite_count = len(set(_CITE_ID_RE.findall(sent)))
+            score = float(cite_count) * 1.5
+            if 55 <= len(plain) <= 260:
+                score += 2.0
+            elif len(plain) >= 35:
+                score += 0.5
+            else:
+                score -= 1.5
+            if _LEADING_PRONOUN_RE.match(plain):
+                score -= 2.5
+            # Slight preference for earlier sentences when evidence breadth ties.
+            score -= p_idx * 0.25 + s_idx * 0.1
+            cand = (score, p_idx, s_idx, sent)
+            if best is None or cand[0] > best[0]:
+                best = cand
+
+    if best is None:
+        return "", [p for p in paragraphs if p.strip()]
+
+    _score, win_p, win_s, win_text = best
+    remaining: list[str] = []
+    for p_idx, sents in enumerate(para_sents):
+        if p_idx == win_p:
+            leftover = [s for s_idx, s in enumerate(sents) if s_idx != win_s]
+            if leftover:
+                remaining.append(" ".join(leftover))
+        elif sents:
+            remaining.append(" ".join(sents))
+    return win_text, remaining
 
 
 def _store_validated_section(

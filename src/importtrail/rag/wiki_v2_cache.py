@@ -650,6 +650,92 @@ def get_diagram(
     return spec
 
 
+ALL_DIAGRAM_TYPES: tuple[str, ...] = (
+    "dependency",
+    "architecture",
+    "er",
+    "flowchart",
+    "sequence",
+    "decision",
+    "dataflow",
+    "state",
+)
+
+
+def list_section_diagrams(
+    *,
+    repo: str,
+    commit_sha: str,
+    section_id: str,
+    evidence_digest: str,
+    dep_hash: str,
+    model: str,
+    settings: Mapping[str, Any] | None = None,
+    prompt_version: str = PROMPT_VERSION,
+    resolver: str = RESOLVER_VERSION,
+) -> list[dict[str, Any]]:
+    """Return all cached diagrams for ``section_id`` whose cache key matches current inputs.
+
+    Works identically against both PostgreSQL (fail-closed 503) and SQLite, reusing valid
+    cross-commit entries while ignoring stale diagrams whose evidence/deps/model/settings changed.
+    """
+    expected_keys = {
+        dt: diagram_cache_key(
+            diagram_type=dt,
+            evidence_digest=evidence_digest,
+            dep_hash=dep_hash,
+            model=model,
+            prompt_version=prompt_version,
+            settings=settings,
+            resolver=resolver,
+        )
+        for dt in ALL_DIAGRAM_TYPES
+    }
+    if _pg.is_postgres_configured():
+        try:
+            rows = _pg.get_wiki_v2_section_diagrams(
+                repo=repo,
+                commit_sha=commit_sha,
+                section_id=section_id,
+                expected_keys=expected_keys,
+            )
+        except _pg.PostgresUnavailableError as error:
+            raise WikiV2CacheError("Persistent storage is temporarily unavailable.", 503) from error
+        return [spec for spec, _model, _resolver, _matched_commit in rows]
+
+    now = time.time()
+    matched: list[dict[str, Any]] = []
+    seen_types: set[str] = set()
+    touch_keys: list[tuple[str, str, str, str]] = []
+    with _sqlite_db() as db:
+        rows = db.execute(
+            "SELECT diagram_type, cache_key, spec_json, commit_sha FROM wiki_v2_diagrams "
+            "WHERE repo=? AND section_id=? ORDER BY commit_sha=? DESC, created_at DESC",
+            (repo, section_id, commit_sha),
+        ).fetchall()
+        for dtype, ckey, spec_json, row_commit in rows:
+            dt = str(dtype)
+            if dt in seen_types:
+                continue
+            if expected_keys.get(dt) != str(ckey):
+                continue
+            seen_types.add(dt)
+            touch_keys.append((repo, str(row_commit), section_id, dt))
+            try:
+                parsed = json.loads(spec_json)
+            except ValueError:
+                continue
+            if isinstance(parsed, dict):
+                matched.append(parsed)
+        for key_tuple in touch_keys:
+            db.execute(
+                "UPDATE wiki_v2_diagrams SET last_accessed_at=? "
+                "WHERE repo=? AND commit_sha=? AND section_id=? AND diagram_type=?",
+                (now, *key_tuple),
+            )
+    return matched
+
+
 def purge_repo(repo: str) -> dict[str, int]:
     """Delete all Detailed Wiki v2 cached entries for ``repo`` (private-repo purge)."""
     if _pg.is_postgres_configured():
