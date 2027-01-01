@@ -1071,7 +1071,7 @@ ol.chat-md-list { list-style: decimal; }
 .wiki-v2-table { width: 100%; border-collapse: collapse; font-size: .8rem; }
 .wiki-v2-table th, .wiki-v2-table td { text-align: left; padding: .42rem .6rem; border-top: 1px solid var(--line-subtle); vertical-align: top; }
 .wiki-v2-table thead th { border-top: 0; background: var(--surface-2); font-size: .7rem; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
-.wiki-method-pill { font: 700 .68rem ui-monospace, monospace; padding: .08rem .35rem; border-radius: 4px; background: var(--accent-soft); color: var(--accent); }
+.wiki-method-pill { display: inline-block; white-space: nowrap; font: 700 .68rem ui-monospace, monospace; padding: .08rem .35rem; border-radius: 4px; background: var(--accent-soft); color: var(--accent); }
 .wiki-v2-crosslinks { display: flex; flex-wrap: wrap; gap: .4rem; margin: .4rem 0 1rem; }
 .wiki-v2-link-pill { font-size: .78rem; padding: .22rem .55rem; border: 1px solid var(--line-subtle); }
 .wiki-v2-consent-check { display: flex; align-items: center; gap: .45rem; margin: .65rem 0; font-size: .82rem; }
@@ -1461,6 +1461,7 @@ ol.chat-md-list { list-style: decimal; }
 
 .dw6-consent {
   margin: .65rem .85rem;
+  scroll-margin-top: 4.5rem;
 }
 
 .dw6-empty-start {

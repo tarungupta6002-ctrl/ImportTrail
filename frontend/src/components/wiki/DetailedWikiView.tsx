@@ -72,6 +72,13 @@ export function DetailedWikiView({ root, model, reason, onRunLexicalIndex, onSel
   const articleRef = useRef<HTMLElement>(null);
   const readerScrollRef = useRef<HTMLDivElement>(null);
   const readerBtnRef = useRef<HTMLButtonElement>(null);
+  const mobileNavBtnRef = useRef<HTMLButtonElement>(null);
+  const mobileTocBtnRef = useRef<HTMLButtonElement>(null);
+  const mobileNavDrawerRef = useRef<HTMLDivElement>(null);
+  const mobileTocDrawerRef = useRef<HTMLDivElement>(null);
+  const consentRef = useRef<HTMLElement>(null);
+  const prevMobileNavRef = useRef(false);
+  const prevMobileTocRef = useRef(false);
   const genMenuRef = useRef<HTMLDivElement>(null);
   const infoMenuRef = useRef<HTMLDivElement>(null);
   const pendingSectionRef = useRef<string | null>(null);
@@ -126,6 +133,40 @@ export function DetailedWikiView({ root, model, reason, onRunLexicalIndex, onSel
       document.documentElement.style.overflow = prevDocOverflow;
     };
   }, [readerMode]);
+
+  // Move focus into mobile drawers on open and restore focus to trigger button on close.
+  useEffect(() => {
+    if (mobileNavOpen) {
+      prevMobileNavRef.current = true;
+      window.requestAnimationFrame(() => {
+        const focusable = mobileNavDrawerRef.current?.querySelector<HTMLElement>('input, button');
+        focusable?.focus({ preventScroll: true });
+      });
+    } else if (prevMobileNavRef.current) {
+      prevMobileNavRef.current = false;
+      mobileNavBtnRef.current?.focus({ preventScroll: true });
+    }
+  }, [mobileNavOpen]);
+
+  useEffect(() => {
+    if (mobileTocOpen) {
+      prevMobileTocRef.current = true;
+      window.requestAnimationFrame(() => {
+        const focusable = mobileTocDrawerRef.current?.querySelector<HTMLElement>('button');
+        focusable?.focus({ preventScroll: true });
+      });
+    } else if (prevMobileTocRef.current) {
+      prevMobileTocRef.current = false;
+      mobileTocBtnRef.current?.focus({ preventScroll: true });
+    }
+  }, [mobileTocOpen]);
+
+  // Bring freshly opened consent preview into view cleanly below the sticky toolbar.
+  useEffect(() => {
+    if (!preview || !consentRef.current) return;
+    const motion: ScrollBehavior = prefersReducedMotion() ? 'auto' : 'smooth';
+    consentRef.current.scrollIntoView?.({ behavior: motion, block: 'start' });
+  }, [preview]);
 
   // Close menus/drawers/Reader mode cleanly on Escape.
   useEffect(() => {
@@ -511,9 +552,11 @@ export function DetailedWikiView({ root, model, reason, onRunLexicalIndex, onSel
                 <span className="dw6-tb-text">{sidebarCollapsed ? 'Sidebar' : 'Hide'}</span>
               </button>
               <button
+                ref={mobileNavBtnRef}
                 type="button"
                 className="button button-ghost dw6-tb-btn dw6-mobile-only"
                 aria-label="Open feature navigation"
+                aria-expanded={mobileNavOpen}
                 onClick={() => setMobileNavOpen(true)}
               >
                 <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
@@ -567,9 +610,11 @@ export function DetailedWikiView({ root, model, reason, onRunLexicalIndex, onSel
           ) : (
             <>
               <button
+                ref={mobileTocBtnRef}
                 type="button"
                 className="button button-ghost dw6-tb-btn dw6-mobile-toc-btn"
                 aria-label="Open table of contents"
+                aria-expanded={mobileTocOpen}
                 onClick={() => setMobileTocOpen(true)}
               >
                 Sections
@@ -724,7 +769,7 @@ export function DetailedWikiView({ root, model, reason, onRunLexicalIndex, onSel
       {wiki && !model && reason && <p className="dw6-note-bar">{reason}</p>}
 
       {preview && (
-        <section className="wiki-consent dw6-consent" aria-label="Detailed Wiki consent preview">
+        <section ref={consentRef} className="wiki-consent dw6-consent" aria-label="Detailed Wiki consent preview">
           <h4>Review evidence &amp; cost before sharing with {preview.model}</h4>
           <p>
             <strong>{preview.requests}</strong> batched request(s)
@@ -955,7 +1000,7 @@ export function DetailedWikiView({ root, model, reason, onRunLexicalIndex, onSel
 
       {mobileNavOpen && wiki && activePage && (
         <div className="dw6-drawer-backdrop" onClick={() => setMobileNavOpen(false)}>
-          <div className="dw6-drawer is-left" role="dialog" aria-modal="true" aria-label="Feature navigation" onClick={(e) => e.stopPropagation()}>
+          <div ref={mobileNavDrawerRef} className="dw6-drawer is-left" role="dialog" aria-modal="true" aria-label="Feature navigation" onClick={(e) => e.stopPropagation()}>
             <WikiSidebar
               pages={wiki.pages}
               activePageId={activePage.page_id}
@@ -973,7 +1018,7 @@ export function DetailedWikiView({ root, model, reason, onRunLexicalIndex, onSel
 
       {mobileTocOpen && activePage && (
         <div className="dw6-drawer-backdrop" onClick={() => setMobileTocOpen(false)}>
-          <div className="dw6-drawer is-right" role="dialog" aria-modal="true" aria-label="On this page" onClick={(e) => e.stopPropagation()}>
+          <div ref={mobileTocDrawerRef} className="dw6-drawer is-right" role="dialog" aria-modal="true" aria-label="On this page" onClick={(e) => e.stopPropagation()}>
             <WikiToc
               sections={activePage.sections}
               activeSectionId={activeSectionId}

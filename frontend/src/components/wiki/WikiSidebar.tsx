@@ -290,11 +290,17 @@ export function WikiSidebar({
                         >
                           <span className="dw6-nav-label">{highlightMatch(page.title, query)}</span>
                           <span className="dw6-nav-meta">
-                            <span className="dw6-file-count">{page.files.length}f</span>
+                            <span
+                              className="dw6-file-count"
+                              title={`${page.files.length} file${page.files.length === 1 ? '' : 's'}`}
+                              aria-label={`${page.files.length} file${page.files.length === 1 ? '' : 's'}`}
+                            >
+                              {page.files.length}f
+                            </span>
                             <span
                               className={`dw6-status-dot status-${status.kind}`}
-                              title={status.kind === 'static' ? 'Deterministic documentation' : `${status.label} AI sections generated`}
-                              aria-label={status.kind === 'static' ? 'Static' : `${status.label} generated`}
+                              title={status.kind === 'static' ? 'Deterministic documentation (no AI required)' : `${status.label} AI sections generated`}
+                              aria-label={status.kind === 'static' ? 'Deterministic documentation' : `${status.label} AI sections generated`}
                             />
                           </span>
                         </button>
@@ -330,10 +336,17 @@ export function WikiSidebar({
                                   >
                                     <span className="dw6-nav-label">{highlightMatch(child.title, query)}</span>
                                     <span className="dw6-nav-meta">
-                                      <span className="dw6-file-count">{child.files.length}f</span>
+                                      <span
+                                        className="dw6-file-count"
+                                        title={`${child.files.length} file${child.files.length === 1 ? '' : 's'}`}
+                                        aria-label={`${child.files.length} file${child.files.length === 1 ? '' : 's'}`}
+                                      >
+                                        {child.files.length}f
+                                      </span>
                                       <span
                                         className={`dw6-status-dot status-${childStatus.kind}`}
-                                        title={childStatus.kind === 'static' ? 'Deterministic documentation' : `${childStatus.label} AI sections generated`}
+                                        title={childStatus.kind === 'static' ? 'Deterministic documentation (no AI required)' : `${childStatus.label} AI sections generated`}
+                                        aria-label={childStatus.kind === 'static' ? 'Deterministic documentation' : `${childStatus.label} AI sections generated`}
                                       />
                                     </span>
                                   </button>
