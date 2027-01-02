@@ -49,19 +49,45 @@ _FANOUT = 8                # links followed from one chunk
 _DECAY = 0.55              # share of a parent's relevance that a linked chunk inherits
 _LINKED_FLOOR = 0.05       # a linked chunk must itself share this much with the question...
 _COVERAGE_GAIN = 0.5       # weight of question concepts not covered by better evidence
-_EXCERPT_CHARS = 2_400
+_EXCERPT_CHARS = 2_000
 _PACK_MISSES = 4           # stop once this many candidates in a row did not fit
 _MAX_EXPANSION = 8
-_FOLLOWED = 12             # leading chunks whose requests are followed to their handlers
+_FOLLOWED = 10             # leading chunks whose requests are followed to their handlers
 _MAX_HANDLERS = 3
 _NEARBY_LINES = 30
-_HELPER_CHARS = 2_000
-_HELPERS_EACH = 2
-_MAX_HELPERS = 8
-_HELPERS_CHARS = 3_000     # all helpers together, so that they cannot crowd out ranked evidence
+_HELPER_CHARS = 1_800
+_HELPERS_EACH = 1
+_MAX_HELPERS = 4
+_HELPERS_CHARS = 2_000     # all helpers together, so that they cannot crowd out ranked evidence
 _OWN_CALL = re.compile(r"(?:(?<![\w$.#])|\bthis\.#?)([A-Za-z_$][\w$]*)\s*\(")
-_MACRO_SECTIONS = 2
-_MACRO_SUPPORT = 0.34      # share of the question a section must cover to join a code question
+_MACRO_SECTIONS = 1
+_MACRO_SUPPORT = 0.45      # share of the question a section must cover to join a code question
+# Internal DW-7.1 ablation toggles (default True; zero env var changes).
+_ENABLE_STRICT_JUNK_FILTER = True
+_ENABLE_ADAPTIVE_PACK = True
+_ENABLE_IMPL_OWNERSHIP = False
+_COMPLEX_QUERY_RE = re.compile(
+    r"\b(?:flow|end[- ]to[- ]end|lifecycle|across|between|calls?|callers?|depend\w*|"
+    r"impact|breaks?|auth\w*|login|token|session|middleware|database|schema|migration|"
+    r"error|exception|fallback|retry|architect\w*|overview|structure|pipeline|webhook|"
+    r"checkout|transaction|frontend|backend|server action|api route|and|both)\b",
+    re.IGNORECASE,
+)
+
+
+def adaptive_budget(
+    query: str,
+    *,
+    max_context_chars: int = MAX_CONTEXT_CHARS,
+    max_input_tokens: int = MAX_INPUT_TOKENS,
+) -> tuple[int, int, int]:
+    """Return ``(target_chars, target_tokens, max_items)`` scaled by question complexity."""
+    if not _ENABLE_ADAPTIVE_PACK:
+        return max_context_chars, max_input_tokens, MAX_ITEMS
+    complex_q = bool(_COMPLEX_QUERY_RE.search(query)) or len(query.split()) >= 11
+    if complex_q:
+        return min(max_context_chars, 24_000), min(max_input_tokens, 7_200), 16
+    return min(max_context_chars, 16_000), min(max_input_tokens, 5_000), 10
 _TEST_PATH = re.compile(r"(^|/)(tests?|__tests__|__mocks__|spec|fixtures?|e2e)/|\.(test|spec)\.[cm]?[jt]sx?$"
                         r"|(^|/)(test-d|bench|benchmarks?)/|(^|/)bench(mark)?\.[cm]?[jt]sx?$|\.(test-d|bench)\.", re.I)
 _GENERATED = re.compile(
@@ -79,16 +105,21 @@ _PROJECT_WORDS = frozenset(
     "describe start begin reading understand built build tech stack technology technologies framework "
     "code folder folders directory layout whole entire overall about works work give short brief new "
     "contributor beginner developer thing things does used use made kind "
+    "top entry entrypoint point factory core exports "
     # What a newcomer asks a whole project about: what is in it and what one meets first.
-    "page pages screen visitor visitors see sees first function functions feature features core key "
-    "important offer offers provide provides export exports public".split())
+    "page pages screen visitor visitors see sees first function functions feature features key "
+    "important offer offers provide provides export public".split())
 
 
-def is_project_question(query: str) -> bool:
+def is_project_question(query: str, *, repo_name: str | None = None) -> bool:
     """Whether the question asks about the project as a whole and names nothing specific."""
     words = {word.lower() for word in _QUERY_TERMS.findall(query)}
     _, labels = _concept_groups(query)
-    return bool(_BROAD.search(query) and words & _PROJECT_WORDS and set(labels) <= _PROJECT_WORDS)
+    allowed = set(_PROJECT_WORDS)
+    if repo_name:
+        for tok in _QUERY_TERMS.findall(repo_name):
+            allowed.add(tok.lower())
+    return bool(_BROAD.search(query) and words & _PROJECT_WORDS and set(labels) <= allowed)
 
 
 def _rrf(*orders: Iterable[str]) -> list[str]:
@@ -190,8 +221,19 @@ def search(index: SQLiteIndex, query: str, semantic: SemanticCandidates | None, 
     keep_tests = _has_test_intent(query, words)
     generated = _generated_paths(all_chunks)
     trusted = {chunk.id for chunk in established}
-    chunks = {chunk.id: chunk for chunk in all_chunks
-              if chunk.path not in stale and (chunk.id in trusted or not _junk(chunk, keep_tests, generated))}
+    if _ENABLE_STRICT_JUNK_FILTER:
+        # Never allow test/bench/fixture chunks from established seeds to bypass filtering
+        # when the user did NOT ask about tests (fallback only if nothing else survives).
+        filtered = {chunk.id: chunk for chunk in all_chunks
+                    if chunk.path not in stale and not _junk(chunk, keep_tests, generated)}
+        if filtered:
+            chunks = filtered
+        else:
+            chunks = {chunk.id: chunk for chunk in all_chunks
+                      if chunk.path not in stale and (chunk.id in trusted or not _junk(chunk, keep_tests, generated))}
+    else:
+        chunks = {chunk.id: chunk for chunk in all_chunks
+                  if chunk.path not in stale and (chunk.id in trusted or not _junk(chunk, keep_tests, generated))}
     table = concept_table(query, chunks.values())
     documents = load_documents(root) if {"concepts", "macro"} & COMPONENTS else []
 
@@ -208,6 +250,17 @@ def search(index: SQLiteIndex, query: str, semantic: SemanticCandidates | None, 
     order = _rrf(chosen, keyword, list(cosine), expanded)
     priority = Priority((chunk.path for chunk in all_chunks), words)
     weight = {chunk_id: priority.weight(chunk.path) for chunk_id, chunk in chunks.items()}
+    if _ENABLE_IMPL_OWNERSHIP and not re.search(r"\b(?:who calls|callers?|dependents?|consumers?|importers?|impact of|breaks? if|usages? of)\b", query, re.IGNORECASE):
+        q_tokens = {tok.lower() for tok in _QUERY_TERMS.findall(query) if len(tok) >= 3}
+        for cid, chunk in chunks.items():
+            if chunk.kind not in ("function", "method", "class"):
+                continue
+            stem = chunk.path.rsplit("/", 1)[-1].rsplit(".", 1)[0].lower()
+            name_low = (chunk.name or "").lower()
+            stem_hit = any(t in stem or stem in t for t in q_tokens if len(t) >= 4)
+            name_hit = bool(name_low) and any(t in name_low for t in q_tokens if len(t) >= 4)
+            if name_hit or stem_hit:
+                weight[cid] *= 1.18 if (name_hit and stem_hit) else 1.10
     relevance = {chunk_id: weight[chunk_id] / (1 + rank / _RANK_SCALE) for rank, chunk_id in enumerate(order)}
     order = sorted(relevance, key=lambda c: -relevance[c])
 
@@ -397,17 +450,41 @@ def _with_macro(query: str, table: ConceptTable, documents: list[tuple[str, str]
 def pack(candidates: list[Any], qterms: set[str], max_chars: int, max_input_tokens: int,
          build_item: Callable[..., dict[str, Any]], total_tokens: Callable[[list[dict[str, Any]]], int],
          excerpt: Callable[..., Any], clean: Callable[..., str],
-         budgeted: Callable[[int], int]) -> list[tuple[dict[str, Any], Any]]:
-    """Add whole chunks in rank order while the margin-adjusted request stays inside the budget."""
+         budgeted: Callable[[int], int], *, max_items: int | None = None) -> list[tuple[dict[str, Any], Any]]:
+    """Add whole chunks with file-diversity-first ordering inside the margin-adjusted budget."""
+    cap_items = MAX_ITEMS if max_items is None else max(1, min(MAX_ITEMS, max_items))
+    # First pass covers top-ranked distinct files ONLY inside the leading pool (never pulling
+    # weak tail files ahead of a second implementation chunk in the #1 file).
+    if _ENABLE_ADAPTIVE_PACK and len(candidates) > 1:
+        lead = candidates[:8]
+        tail = candidates[8:]
+        first_per_file: list[Any] = []
+        overflow: list[Any] = []
+        seen_paths: set[str] = set()
+        for cand in lead:
+            fp = cand[0].path
+            if fp not in seen_paths:
+                seen_paths.add(fp)
+                first_per_file.append(cand)
+            else:
+                overflow.append(cand)
+        ordered = first_per_file + overflow + tail
+    else:
+        ordered = candidates
     packed: list[tuple[dict[str, Any], Any]] = []
     used = misses = 0
-    for candidate in candidates:
+    for candidate in ordered:
         chunk, *context = candidate
-        if len(packed) >= MAX_ITEMS or misses >= _PACK_MISSES:
+        if len(packed) >= cap_items or misses >= _PACK_MISSES:
             break
-        if any(item["path"] == chunk.path and item["start_line"] <= chunk.start_line
-               and chunk.end_line <= item["end_line"] and len(item["excerpt_ranges"]) == 1
-               for item, _ in packed):
+        # Drop exact containment OR heavy overlap (>=70%) on the same file to eliminate redundant excerpts.
+        c_len = max(1, chunk.end_line - chunk.start_line + 1)
+        if any(
+            item["path"] == chunk.path
+            and (min(chunk.end_line, item["end_line"]) - max(chunk.start_line, item["start_line"]) + 1)
+            >= 0.70 * c_len
+            for item, _ in packed
+        ):
             continue
         room = max_chars - used
         misses += 1

@@ -207,6 +207,91 @@ def _text_token_set(text: str) -> set[str]:
     return set().union(*map(_token_forms, set(_QUERY_TERMS.findall(text))))
 
 
+# Generic structural terms too common across unrelated codebases to prove domain presence.
+_GENERIC_COVERAGE_TERMS = frozenset({
+    "api", "app", "application", "code", "component", "components", "config", "configuration",
+    "controller", "data", "default", "error", "errors", "file", "files", "function", "functions",
+    "handle", "handler", "handles", "hook", "hooks", "http", "index", "info", "input", "item",
+    "items", "list", "load", "logic", "main", "manage", "method", "middleware", "model", "module",
+    "name", "node", "object", "option", "options", "output", "page", "pages", "parse", "path",
+    "process", "query", "render", "request", "requests", "response", "result", "route", "routes",
+    "run", "runs", "running", "server", "service", "services", "setup", "side", "source", "state",
+    "step", "system", "test", "testing", "tests", "type", "types", "update", "user", "users",
+    "util", "utils", "value", "values", "view", "work", "works",
+})
+_MID_SENTENCE_PROPER_RE = re.compile(r"(?<!^)(?<![.!?]\s)\b([A-Z][A-Za-z0-9]{2,})\b")
+_VERBS_AFTER_START = frozenset({"What", "Where", "When", "Which", "How", "Why", "Who", "Does", "Do", "Did", "Can", "Will", "Would", "Could", "Should", "Explain", "Describe", "Show", "Find", "List", "Give", "Tell", "Are", "Is"})
+
+# Internal ablation toggle (default True; never reads production env vars).
+_ENABLE_SUFFICIENCY_GUARD = True
+
+
+def _repo_name_tokens(root: Path) -> set[str]:
+    names: set[str] = set(_text_token_set(root.name))
+    pj = root / "package.json"
+    if pj.is_file():
+        try:
+            raw = pj.read_text(encoding="utf-8", errors="replace")[:2048]
+            m = re.search(r'"name"\s*:\s*"([^"]+)"', raw)
+            if m:
+                names |= _text_token_set(m.group(1))
+        except OSError:
+            pass
+    return names
+
+
+def _insufficient_specificity(
+    query: str,
+    root: Path,
+    concept_groups: list[frozenset[str]],
+    concept_labels: list[str],
+    doc_freq: Counter[int],
+    all_chunks_lower_cache: str | None = None,
+) -> bool:
+    """Reject queries whose distinctive proper nouns / rare terms have zero repo support.
+
+    Uses purely generic structural signals (mid-sentence capitalization + zero corpus
+    frequency + generic-word ratio) — zero hardcoded technology or framework names.
+    """
+    if not _ENABLE_SUFFICIENCY_GUARD or not concept_groups:
+        return False
+    repo_toks = _repo_name_tokens(root)
+    # Identify mid-sentence capitalized proper nouns (excluding start words & repo name).
+    proper_labels: set[str] = set()
+    stripped = query.strip()
+    for match in _MID_SENTENCE_PROPER_RE.finditer(stripped):
+        tok = match.group(1)
+        if tok in _VERBS_AFTER_START or tok.lower() in _STOP_WORDS:
+            continue
+        low = tok.lower()
+        if low in repo_toks:
+            continue
+        proper_labels.add(low)
+
+    missing_proper = [
+        lbl for idx, lbl in enumerate(concept_labels)
+        if lbl in proper_labels and doc_freq[idx] == 0
+    ]
+    matched_non_generic = [
+        lbl for idx, lbl in enumerate(concept_labels)
+        if doc_freq[idx] > 0 and lbl not in _GENERIC_COVERAGE_TERMS and lbl not in repo_toks
+    ]
+    missing_non_generic = [
+        lbl for idx, lbl in enumerate(concept_labels)
+        if doc_freq[idx] == 0 and lbl not in _GENERIC_COVERAGE_TERMS and lbl not in repo_toks
+    ]
+    # 2+ absent proper nouns (e.g., two missing named concepts) -> insufficient evidence.
+    if len(missing_proper) >= 2:
+        return True
+    # 1 absent proper noun + almost no distinctive matched concepts (only generic words matched).
+    if len(missing_proper) == 1 and len(matched_non_generic) <= 1:
+        return True
+    # 1 absent proper noun + >=1 additional absent non-generic concept and <=2 distinctive hits.
+    if len(missing_proper) == 1 and len(missing_non_generic) >= 2 and len(matched_non_generic) <= 2:
+        return True
+    return False
+
+
 def _min_lexical_matches(raw_term_count: int) -> int:
     """Require strict-majority concept coverage (>50%) for grounded lexical QA."""
     if raw_term_count <= 1:
@@ -810,6 +895,24 @@ def retrieve(index: SQLiteIndex, query: str, *, mode: RetrievalMode = "hybrid",
                         coverage_by_id[cid] = (
                             len(informative.intersection(matched_idxs)), idf_coverage, named_idf / total_idf)
                     ranked.sort(key=lambda item: (-item[1], item[0]))
+                    # Check missing corpus-wide occurrences for proper-noun / specificity guard.
+                    corpus_doc_freq: Counter[int] = Counter(doc_freq)
+                    if require_coverage and _ENABLE_SUFFICIENCY_GUARD:
+                        missing_idxs = [idx for idx in range(len(concept_groups)) if corpus_doc_freq[idx] == 0]
+                        if missing_idxs:
+                            for cid, ch in chunks.items():
+                                if cid in candidate_ids:
+                                    continue
+                                hay = f"{ch.path} {ch.name or ''} {ch.text[:2500]}".lower()
+                                for idx in list(missing_idxs):
+                                    if any(tok in hay for tok in concept_groups[idx]):
+                                        corpus_doc_freq[idx] += 1
+                                        missing_idxs.remove(idx)
+                                if not missing_idxs:
+                                    break
+                    if (require_coverage and ranked and not has_exact_name
+                            and _insufficient_specificity(query, root, concept_groups, concept_labels, corpus_doc_freq)):
+                        ranked = []
                     has_majority = has_exact_name or most_matched >= _min_lexical_matches(len(concept_groups))
                     if require_coverage and ranked and not has_majority:
                         leading = [cid for cid, _ in ranked[:_ANSWERABLE_TOP_HITS]]
@@ -843,6 +946,26 @@ def retrieve(index: SQLiteIndex, query: str, *, mode: RetrievalMode = "hybrid",
                 vectors[chunk_id] = vector
 
     if mode in ("semantic", "hybrid") and chunks:
+        if require_coverage and _ENABLE_SUFFICIENCY_GUARD:
+            sem_groups, sem_labels = _concept_groups(query)
+            if ignore_filler:
+                sem_groups, sem_labels = _without_filler(sem_groups, sem_labels)
+            if sem_groups:
+                sem_df: Counter[int] = Counter()
+                need = list(range(len(sem_groups)))
+                for ch in chunks.values():
+                    hay = f"{ch.path} {ch.name or ''} {ch.text[:2500]}".lower()
+                    for idx in list(need):
+                        if any(tok in hay for tok in sem_groups[idx]):
+                            sem_df[idx] += 1
+                            need.remove(idx)
+                    if not need:
+                        break
+                if (not any(sem_df.values())) or _insufficient_specificity(query, root, sem_groups, sem_labels, sem_df):
+                    return RetrievalReport(
+                        query=query, mode=mode, hits=(), stale_files=tuple(sorted(stale)),
+                        configuration_stale=False, missing_embeddings=missing,
+                    )
         assert provider is not None
         query_vector = encode_vectors(provider, [query])[0]
         semantic = [(chunk_id, _cosine(query_vector, vector))
