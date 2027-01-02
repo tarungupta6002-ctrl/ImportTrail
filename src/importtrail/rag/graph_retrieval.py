@@ -205,8 +205,10 @@ _STOP = frozenset({
 })
 
 
-@lru_cache(maxsize=16_384)
-def _query_terms_cached(text: str) -> frozenset[str]:
+_QUERY_TERMS_CACHE_MAX_LEN = 512
+
+
+def _compute_query_terms(text: str) -> frozenset[str]:
     out: set[str] = set()
     for raw in _QUERY_TOKEN_RE.findall(text):
         low = raw.lower()
@@ -225,7 +227,15 @@ def _query_terms_cached(text: str) -> frozenset[str]:
     return frozenset(out)
 
 
+@lru_cache(maxsize=2_048)
+def _query_terms_cached(text: str) -> frozenset[str]:
+    return _compute_query_terms(text)
+
+
 def _query_terms(text: str) -> set[str]:
+    # Never retain long source/chunk bodies as LRU cache keys on 512 MiB hosts.
+    if len(text) > _QUERY_TERMS_CACHE_MAX_LEN:
+        return set(_compute_query_terms(text))
     return set(_query_terms_cached(text))
 
 

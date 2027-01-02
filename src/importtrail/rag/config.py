@@ -47,3 +47,8 @@ def experimental_retrieval_enabled() -> bool:
 def detailed_wiki_enabled() -> bool:
     """Opt-in flag for multi-stage Detailed Wiki (Quick Wiki remains unaffected)."""
     return os.environ.get("IMPORTTRAIL_WIKI_DETAILED", "").strip() == "1"
+
+
+def detailed_wiki_hints_enabled() -> bool:
+    """Opt-in flag for read-only DW-6.1 Detailed Wiki structure hints inside AI Chat."""
+    return os.environ.get("IMPORTTRAIL_WIKI_DETAILED_HINTS", "").strip() == "1"

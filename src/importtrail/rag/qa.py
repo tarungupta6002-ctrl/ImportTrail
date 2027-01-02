@@ -23,7 +23,7 @@ from typing import Any, Literal
 
 from importtrail.ml.embeddings import EmbeddingProvider
 from importtrail.rag import experimental
-from importtrail.rag.config import KEY_VARIABLES, experimental_retrieval_enabled
+from importtrail.rag.config import KEY_VARIABLES, detailed_wiki_hints_enabled, experimental_retrieval_enabled
 from importtrail.rag.graph_retrieval import GraphStep, TraversalDirection, retrieve_graph
 from importtrail.rag.llm import LLMMessage, LLMProvider, LLMProviderError
 from importtrail.rag.priority import package_scripts
@@ -962,6 +962,55 @@ _WIKI_PLACES = 3  # how many ranks a chunk moves up when the wiki points at its 
 
 # Room kept beside the summaries for the depth and route notes, which are added before them.
 _WIKI_RESERVE = 250
+_WIKI_HINT_MAX_ADD = 2
+
+
+def _merge_wiki_hint_candidates(
+    index: SQLiteIndex,
+    candidates: list[_Candidate],
+    hint_paths: Iterable[str],
+    qterms: set[str],
+    *,
+    limit: int,
+    max_add: int = _WIKI_HINT_MAX_ADD,
+) -> list[_Candidate]:
+    """Conservatively append up to ``max_add`` novel-file DW-6.1 hinted chunks.
+
+    Preserves all primary hits in ``candidates[:limit]`` untouched, never duplicates an
+    existing chunk ID or file already present in ``candidates[:limit]``, and picks
+    at most one best implementation-like chunk per hinted file.
+    """
+    ordered_paths = list(dict.fromkeys(hint_paths))
+    if not ordered_paths or not candidates or max_add <= 0:
+        return candidates
+    have_ids = {item[0].id for item in candidates}
+    have_paths = {item[0].path for item in candidates[:max(limit, 1)]}
+    target_paths = {p for p in ordered_paths if p not in have_paths}
+    if not target_paths:
+        return candidates
+    by_path: dict[str, list[Any]] = {}
+    with index.snapshot():
+        for chunk in index.list_chunks():
+            if chunk.path in target_paths and chunk.id not in have_ids:
+                by_path.setdefault(chunk.path, []).append(chunk)
+    additions: list[_Candidate] = []
+    for rel_path in ordered_paths:
+        if rel_path not in by_path:
+            continue
+        def _chunk_rank(ch: Any) -> tuple[Any, ...]:
+            name_toks = _query_terms_set(ch.name or "")
+            body_toks = _query_terms_set((ch.text or "")[:1200])
+            overlap = 3 * len(name_toks & qterms) + len(body_toks & qterms)
+            kind_pref = 2 if ch.kind in ("function", "method", "class") else 0
+            return (-overlap, -kind_pref, ch.start_line, ch.id)
+        best = min(by_path[rel_path], key=_chunk_rank)
+        additions.append((best, "wiki_structure_hint", (), (best.path,), (), ()))
+        if len(additions) >= max_add:
+            break
+    if not additions:
+        return candidates
+    preserve_head = max(limit, 1)
+    return candidates[:preserve_head] + additions + candidates[preserve_head:]
 
 
 def _wiki_guidance(index: SQLiteIndex, question: str) -> set[str]:
@@ -1074,6 +1123,9 @@ def _build_evidence_bundle(
     hint_chunk_ids: Iterable[str],
     repo_scope: str,
     semantic: SemanticCandidates | None = None,
+    force_wiki_hints: bool = False,
+    include_wiki_ai_summaries: bool = False,
+    wiki_ai_model: str | None = None,
 ) -> _EvidenceBundle:
     """Single shared retrieval + packing + redaction path for preview and generation.
 
@@ -1099,6 +1151,9 @@ def _build_evidence_bundle(
             assessment=assessment, clean_hints=clean_hints,
             resolved_direction=resolved_direction, effective_query=effective_query,
             qterms=qterms, out_dir=out_dir,
+            force_wiki_hints=force_wiki_hints,
+            include_wiki_ai_summaries=include_wiki_ai_summaries,
+            wiki_ai_model=wiki_ai_model,
         )
 
 
@@ -1126,6 +1181,9 @@ def _build_evidence_bundle_inner(
     effective_query: str,
     qterms: set[str],
     out_dir: TraversalDirection | None,
+    force_wiki_hints: bool = False,
+    include_wiki_ai_summaries: bool = False,
+    wiki_ai_model: str | None = None,
 ) -> _EvidenceBundle:
     try:
         snapshot_id = compute_snapshot_id(index)
@@ -1282,6 +1340,46 @@ def _build_evidence_bundle_inner(
             widened = False
     candidates = overview + candidates
 
+    # Read-only, opt-in Detailed Wiki (DW-6.1) retrieval hints (Phase DW-7.3).
+    # Strictly secondary: runs only after primary gate accepts, never displaces #1 hit,
+    # never auto-builds a Wiki or calls an LLM, and routes every added excerpt through
+    # standard redaction, preview, and SHA-256 consent digest verification.
+    detailed_wiki_summaries: list[str] = []
+    if (
+        (force_wiki_hints or detailed_wiki_hints_enabled())
+        and snapshot_id is not None
+        and candidates
+        and (assessment is None or assessment.confidence != "weak")
+    ):
+        from importtrail.rag import wiki_v2_hints
+        try:
+            with index.snapshot():
+                valid_paths = {f.path for f in index.list_files()} - stale_set
+            seed_paths = [item[0].path for item in candidates[:4]]
+            hint_res = wiki_v2_hints.query_detailed_wiki_hints(
+                index,
+                effective_query,
+                snapshot_id=snapshot_id,
+                valid_paths=valid_paths,
+                seed_paths=seed_paths,
+                model=wiki_ai_model if include_wiki_ai_summaries else None,
+                include_ai_summaries=include_wiki_ai_summaries,
+                force_enable=force_wiki_hints,
+            )
+            if hint_res.status == "hit":
+                hinted_paths = (*hint_res.hint_files, *hint_res.schema_files, *hint_res.edge_files)
+                candidates = _merge_wiki_hint_candidates(
+                    index, candidates, hinted_paths, qterms, limit=limit,
+                )
+                if include_wiki_ai_summaries and hint_res.ai_summaries:
+                    detailed_wiki_summaries = [
+                        re.sub(r"\s*\[E[0-9]+\]", "", _clean_for_llm(s))[:500]
+                        for s in hint_res.ai_summaries
+                        if s.strip()
+                    ]
+        except (RuntimeError, OSError, ValueError, sqlite3.Error):
+            pass
+
     # Wiki pages about the accepted files add their cited source and, later, a summary. Both only
     # exist once the gate has passed, so wiki text can never authorize an answer by itself.
     pages: list[dict[str, Any]] = []
@@ -1373,6 +1471,8 @@ def _build_evidence_bundle_inner(
 
     summaries = tuple(_clean_for_llm(str(page["summary"]))[:600] for page in pages)
     summaries = tuple(re.sub(r"\s*\[E[0-9]+\]", "", text) for text in summaries)  # its IDs are not ours
+    if detailed_wiki_summaries:
+        summaries = summaries + tuple(s for s in detailed_wiki_summaries if s and s not in summaries)
     summary_tokens = _estimate_tokens(_WIKI_NOTE + json.dumps(summaries, ensure_ascii=False)) if summaries else 0
     if widened:
         ceiling_for_code = min(max_input_tokens or experimental.MAX_INPUT_TOKENS, experimental.MAX_INPUT_TOKENS)
