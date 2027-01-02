@@ -243,6 +243,17 @@ _DISCOURSE_WORDS = frozenset({
     "mechanism", "internally", "underneath", "behind", "behavior", "behaviour",
     "changes", "changing", "changed", "properly", "correctly",
 })
+# DW-7.5.1 experimental conversational framing words (evaluated separately; default OFF).
+# Only excluded contextually when corpus_doc_freq == 0, never quoted, and never capitalized proper nouns.
+_NL_FRAMING_WORDS = frozenset({
+    "trace", "workflow", "lifecycle", "pipeline", "architecture", "architectural",
+    "explain", "describe", "summarize", "summary", "detail", "details", "detailed",
+    "connect", "connecting", "connects", "their", "them", "they", "through", "down",
+    "mechanism", "internally", "underneath", "behind", "behavior", "behaviour",
+    "changes", "changing", "changed", "properly", "correctly",
+    "shopper", "customer", "visitor", "browser", "screen", "ui", "ux",
+    "flow", "step", "steps", "trigger", "triggers", "triggered", "end",
+})
 _MID_SENTENCE_PROPER_RE = re.compile(r"(?<!^)(?<![.!?]\s)\b([A-Z][A-Za-z0-9]{2,}(?:\.[A-Za-z0-9]+)?)\b")
 _VERBS_AFTER_START = frozenset({"What", "Where", "When", "Which", "How", "Why", "Who", "Does", "Do", "Did", "Can", "Will", "Would", "Could", "Should", "Explain", "Describe", "Show", "Find", "List", "Give", "Tell", "Are", "Is"})
 _QUOTED_TERM_RE = re.compile(r"['\"`]([^'\"`]+)['\"`]")
@@ -253,6 +264,8 @@ _ENABLE_DW72_MONOREPO = True
 _ENABLE_DW72_DOTTED_PROPER = True
 _ENABLE_DW75_MULTILINGUAL = True
 _ENABLE_DW75_DISCOURSE = False
+_ENABLE_DW751_NL_FRAMING = True
+_ENABLE_DW751_PRE_COV_GRAPH = False
 
 # Per-request memoization for disk freshness checks so one query never re-hashes the whole repo 3-4x.
 _FRESH_MEMO: ContextVar[dict[tuple[str, int, str, str], tuple[set[str], set[str]]] | None] = ContextVar(
@@ -977,7 +990,9 @@ def retrieve(index: SQLiteIndex, query: str, *, mode: RetrievalMode = "hybrid",
                                         missing_idxs.remove(idx)
                                 if not missing_idxs:
                                     break
-                    if (require_coverage and ranked and not has_exact_name
+                    # Never let a valid symbol name bypass absent proper-noun / technology
+                    # checks (e.g. "How does addCartItem publish Kafka events to Stripe?").
+                    if (require_coverage and ranked
                             and _insufficient_specificity(query, root, concept_groups, concept_labels, corpus_doc_freq)):
                         ranked = []
                     # Contextual denominator adjustment: drop Romanized Hinglish grammar words
@@ -989,7 +1004,7 @@ def retrieve(index: SQLiteIndex, query: str, *, mode: RetrievalMode = "hybrid",
                         for tok in _QUERY_TERMS.findall(m)
                     }
                     active_idxs: set[int] = set(range(len(concept_groups)))
-                    if require_coverage and (_ENABLE_DW75_MULTILINGUAL or _ENABLE_DW75_DISCOURSE):
+                    if require_coverage and (_ENABLE_DW75_MULTILINGUAL or _ENABLE_DW75_DISCOURSE or _ENABLE_DW751_NL_FRAMING):
                         for idx, lbl in enumerate(concept_labels):
                             if corpus_doc_freq[idx] > 0 or lbl in quoted_lows:
                                 continue
@@ -997,9 +1012,15 @@ def retrieve(index: SQLiteIndex, query: str, *, mode: RetrievalMode = "hybrid",
                                 active_idxs.discard(idx)
                             elif _ENABLE_DW75_DISCOURSE and lbl in _DISCOURSE_WORDS:
                                 active_idxs.discard(idx)
+                            elif _ENABLE_DW751_NL_FRAMING and lbl in _NL_FRAMING_WORDS:
+                                active_idxs.discard(idx)
                         if not active_idxs:
                             active_idxs = set(range(len(concept_groups)))
                     active_total_idf = sum(concept_idf[idx] for idx in active_idxs) or total_idf
+                    if require_coverage and ranked and _ENABLE_DW751_NL_FRAMING:
+                        # Never silently drop an explicitly quoted absent term/symbol.
+                        if any(corpus_doc_freq[idx] == 0 and concept_labels[idx] in quoted_lows for idx in active_idxs):
+                            ranked = []
                     effective_most = (
                         max(
                             (
@@ -1046,6 +1067,72 @@ def retrieve(index: SQLiteIndex, query: str, *, mode: RetrievalMode = "hybrid",
                                             for covered in file_concepts.values())
                             if not _is_answerable([coverage_by_id[cid] for cid in leading], best_file):
                                 ranked = []
+                    # DW-7.5.1 bounded pre-coverage 1-hop graph fallback (experimental, default OFF):
+                    # When initial lexical coverage rejects ONLY because concepts are split across a
+                    # verified caller/callee pair (e.g. a 6-line route delegating to a service), check
+                    # combined 1-hop file coverage through the EXACT SAME sufficiency gate.
+                    # Never runs if _insufficient_specificity() rejected absent technologies/proper nouns.
+                    if (
+                        _ENABLE_DW751_PRE_COV_GRAPH
+                        and require_coverage
+                        and not ranked
+                        and candidate_ids
+                        and not (
+                            not has_exact_name
+                            and _insufficient_specificity(query, root, concept_groups, concept_labels, corpus_doc_freq)
+                        )
+                    ):
+                        # Require at least 2 distinct active concepts matched in the repo overall.
+                        matched_corpus = sum(1 for idx in active_idxs if corpus_doc_freq[idx] > 0)
+                        if matched_corpus >= 2 and hasattr(index, "list_all_imports"):
+                            pre_ranked = sorted(
+                                (
+                                    (
+                                        cid,
+                                        sum(1 for idx in active_idxs if concept_groups[idx] & cand_body_toks[cid]),
+                                        fts_scores.get(cid, 0.0),
+                                    )
+                                    for cid in candidate_ids
+                                    if any(concept_groups[idx] & cand_body_toks[cid] for idx in active_idxs)
+                                ),
+                                key=lambda x: (-x[1], -x[2], x[0]),
+                            )
+                            if pre_ranked:
+                                seed_files = list(dict.fromkeys(chunks[cid].path for cid, _m, _s in pre_ranked[:6]))[:3]
+                                imp_adj: dict[str, set[str]] = {}
+                                for src, recs in index.list_all_imports().items():
+                                    for rec in recs:
+                                        tgt = getattr(rec, "target", None)
+                                        if src and tgt and src in valid_paths and tgt in valid_paths and src != tgt:
+                                            imp_adj.setdefault(src, set()).add(tgt)
+                                            imp_adj.setdefault(tgt, set()).add(src)
+                                file_active_hits: dict[str, set[int]] = {}
+                                for cid in candidate_ids:
+                                    fp = chunks[cid].path
+                                    file_active_hits.setdefault(fp, set()).update(
+                                        idx for idx in active_idxs if concept_groups[idx] & cand_body_toks[cid]
+                                    )
+                                best_pair_idf = 0.0
+                                best_pair_files: set[str] = set()
+                                for sf in seed_files:
+                                    s_hits = file_active_hits.get(sf, set())
+                                    if not s_hits:
+                                        continue
+                                    for nbr in sorted(imp_adj.get(sf, ()))[:8]:
+                                        # Skip high-degree hub files to prevent noise.
+                                        if len(imp_adj.get(nbr, ())) > 12:
+                                            continue
+                                        union_hits = s_hits | file_active_hits.get(nbr, set())
+                                        pair_idf = sum(concept_idf[idx] for idx in union_hits) / active_total_idf
+                                        if len(union_hits) >= _min_lexical_matches(len(active_idxs)) and pair_idf >= 0.72 and pair_idf > best_pair_idf:
+                                            best_pair_idf = pair_idf
+                                            best_pair_files = {sf, nbr}
+                                if best_pair_files:
+                                    ranked = [
+                                        (cid, 1.0 + m + 0.1 * max(0.0, s))
+                                        for cid, m, s in pre_ranked
+                                        if chunks[cid].path in best_pair_files and m > 0
+                                    ][:limit]
                     ranked = _prefer_methods_over_parent_classes(ranked, chunks, hit_meta, query_words)
                     lexical = ranked
             elif fts_scores:

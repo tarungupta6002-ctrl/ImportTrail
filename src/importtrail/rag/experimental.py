@@ -70,6 +70,7 @@ _ENABLE_DW72_FUSION = True
 _ENABLE_DW72_MONOREPO = True
 _ENABLE_DW75_MODULE_DEFS = False
 _ENABLE_DW75_ENTRYPOINT_HOPS = False
+_ENABLE_DW751_SPARE_MOD_DEFS = False
 _IMPORT_ONLY_LINE_RE = re.compile(r"^\s*(?:import\b|export\s+(?:type\s+)?\{|export\s+\*|const\s+\w+\s*=\s*require\(|//|\*|/\*|$)")
 
 
@@ -597,4 +598,39 @@ def pack(candidates: list[Any], qterms: set[str], max_chars: int, max_input_toke
                 used += len(code)
                 misses = 0
                 break
+    # DW-7.5.1 non-displacing spare-budget module definition pass (experimental, default OFF):
+    # Strictly appends compact non-import-only module-level definitions belonging to already-packed
+    # top-3 files ONLY when spare item, char, and token budget remain. Zero displacement!
+    if _ENABLE_DW751_SPARE_MOD_DEFS and packed and len(packed) < cap_items:
+        top_packed_paths = {item["path"] for item, _ in packed[:3]}
+        packed_ids = {cand[0].id for _, cand in packed}
+        for candidate in candidates:
+            if len(packed) >= cap_items:
+                break
+            chunk, *context = candidate
+            if chunk.id in packed_ids or chunk.kind != "module" or chunk.path not in top_packed_paths:
+                continue
+            span = chunk.end_line - chunk.start_line + 1
+            if span > 80 or len(chunk.text) > 2_400 or _is_import_only_chunk(chunk):
+                continue
+            c_len = max(1, span)
+            if any(
+                item["path"] == chunk.path
+                and (min(chunk.end_line, item["end_line"]) - max(chunk.start_line, item["start_line"]) + 1)
+                >= 0.70 * c_len
+                for item, _ in packed
+            ):
+                continue
+            room = max_chars - used
+            if len(chunk.text) > room:
+                continue
+            piece = excerpt(chunk, qterms, len(chunk.text))
+            if piece is None:
+                continue
+            code = clean(piece[0], multiline=True)
+            item = build_item(f"E{len(packed) + 1}", chunk, *context, code, piece[1])
+            if budgeted(total_tokens([i for i, _ in packed] + [item])) <= max_input_tokens:
+                packed.append((item, candidate))
+                packed_ids.add(chunk.id)
+                used += len(code)
     return packed
