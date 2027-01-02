@@ -8,7 +8,9 @@ Search by keyword or enable **Transformer-based semantic search** in your browse
 
 [Live demo](https://importtrail.onrender.com/) · [Source tag v0.6.2](https://github.com/tarungupta6002-ctrl/ImportTrail/tree/v0.6.2) · [Release notes](https://github.com/tarungupta6002-ctrl/ImportTrail/blob/v0.6.2/docs/releases/0.6.2.md) · [Changes since v0.6.1](https://github.com/tarungupta6002-ctrl/ImportTrail/compare/v0.6.1...v0.6.2)
 
-The hosted demo accepts public GitHub repositories. The first request may take longer while the server starts. The hosted demo and the source checkout can include features added after the 0.6.2 package release.
+The hosted demo accepts public GitHub repositories. The first request may take longer while the server starts.
+
+The hosted demo and the source checkout can include features added after the 0.6.2 package release, including Detailed Wiki and English and Hinglish chat improvements.
 
 [![Python 3.12+](https://img.shields.io/badge/python-3.12%2B-265fbb.svg)](https://www.python.org/downloads/)
 [![PyPI version](https://img.shields.io/pypi/v/importtrail.svg)](https://pypi.org/project/importtrail/)
@@ -100,15 +102,17 @@ importtrail-cli export . --format graphml --output dependencies.graphml
 
 ## Privacy, resource limits & known limitations
 
+The limits below describe the 0.6.2 release. Newer hosted configurations can select more excerpts for multi-file questions. Review the evidence and destination before approving. See the [deployment guide](https://github.com/tarungupta6002-ctrl/ImportTrail/blob/main/docs/deployment.md) for hosted configuration.
+
 - Static analysis uses Tree-sitter only; imported repository code is never executed.
 - The hosted server processes public repositories. Browser semantic search computes embeddings locally from indexed snippets. The first model download requires Hugging Face and jsDelivr. If it fails, use keyword search while connected to Studio.
-- Remote AI answers require explicit per-question consent before sending retrieved excerpts. Review the evidence and destination before approving.
-- See the [deployment guide](https://github.com/tarungupta6002-ctrl/ImportTrail/blob/main/docs/deployment.md) for current hosted limits.
+- Remote AI answers require explicit per-question consent before sending up to 6 retrieved excerpts.
+- Hosted budgets: `1,000` files / `32 MB` analysis; `300` files / `256 KB` per source file / `8 MB` total / `1,200` chunks for indexing; `300` chunks / `400,000` chars max browser export.
 - Lexical TF-IDF measures token overlap, not semantic equivalence. Hosted deployments enforce `IMPORTTRAIL_WORKERS=1`.
 
 ## Documentation & Links
 
-For the latest source checkout, see the [setup guide](https://github.com/tarungupta6002-ctrl/ImportTrail/blob/main/README.md#run-from-source-or-docker), [Repository Wiki](https://github.com/tarungupta6002-ctrl/ImportTrail/blob/main/docs/wiki.md) and [English and Hinglish chat](https://github.com/tarungupta6002-ctrl/ImportTrail/blob/main/docs/rag.md).
+For the newer source features, see the [setup guide](https://github.com/tarungupta6002-ctrl/ImportTrail/blob/main/README.md#run-from-source-or-docker), [Repository Wiki](https://github.com/tarungupta6002-ctrl/ImportTrail/blob/8ce2e8e00b7845ad8134d014989acf3606fb0d0a/docs/wiki.md) and [English and Hinglish chat](https://github.com/tarungupta6002-ctrl/ImportTrail/blob/8ce2e8e00b7845ad8134d014989acf3606fb0d0a/docs/rag.md).
 
 - [Live Demo](https://importtrail.onrender.com/)
 - [Source Repository](https://github.com/tarungupta6002-ctrl/ImportTrail)
