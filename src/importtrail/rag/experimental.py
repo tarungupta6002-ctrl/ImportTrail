@@ -68,7 +68,13 @@ _ENABLE_ADAPTIVE_PACK = True
 _ENABLE_IMPL_OWNERSHIP = False
 _ENABLE_DW72_FUSION = True
 _ENABLE_DW72_MONOREPO = True
+_ENABLE_DW75_MODULE_DEFS = False
+_ENABLE_DW75_ENTRYPOINT_HOPS = False
 _IMPORT_ONLY_LINE_RE = re.compile(r"^\s*(?:import\b|export\s+(?:type\s+)?\{|export\s+\*|const\s+\w+\s*=\s*require\(|//|\*|/\*|$)")
+
+
+def _is_import_only_chunk(chunk: Chunk) -> bool:
+    return not any(not _IMPORT_ONLY_LINE_RE.match(ln) for ln in chunk.text.splitlines()[:40])
 _NON_CORE_MONOREPO_RE = re.compile(r"(^|/)(?:bench|benchmarks?|examples?|fixtures?|__mocks__|test-d)/", re.I)
 _COMPLEX_QUERY_RE = re.compile(
     r"\b(?:flow|end[- ]to[- ]end|lifecycle|across|between|calls?|callers?|depend\w*|"
@@ -321,6 +327,8 @@ def search(index: SQLiteIndex, query: str, semantic: SemanticCandidates | None, 
     if "hops" in COMPONENTS and order:
         result = _with_handlers(links, chunks, weight, table, repository_routes(index), result)
         result = _with_callees(chunks.values(), table, result)
+        if _ENABLE_DW75_ENTRYPOINT_HOPS:
+            result = _with_small_entrypoints(links, chunks, result)
     if "macro" in COMPONENTS:
         result = _with_macro(query, table, documents, result)
         result = _with_prefix(chunks.values(), result)
@@ -439,6 +447,48 @@ def _with_callees(chunks: Iterable[Chunk], table: ConceptTable, code: list[Chunk
     return result
 
 
+def _with_small_entrypoints(links: _Links, chunks: dict[str, Chunk], code: list[Chunk]) -> list[Chunk]:
+    """Bounded one-hop discovery of small wrapper/route/entrypoint files calling top callees.
+
+    Strict guards: caller file must be compact (<= 60 lines), connected via a verified
+    link to one of the top-3 matched callees, and NOT a high-degree hub (<= 8 links).
+    """
+    if not code:
+        return code
+    have_paths = {c.path for c in code[:8]}
+    have_ids = {c.id for c in code}
+    file_lines: dict[str, int] = {}
+    for ch in chunks.values():
+        file_lines[ch.path] = max(file_lines.get(ch.path, 0), ch.end_line)
+    additions: list[Chunk] = []
+    for picked in code[:3]:
+        if picked.kind not in ("function", "method", "module"):
+            continue
+        for linked_id in sorted(links.of(picked.id)):
+            ch = chunks.get(linked_id)
+            if ch is None or ch.id in have_ids or ch.path in have_paths:
+                continue
+            if file_lines.get(ch.path, 999) > 60:
+                continue
+            if len(links.of(linked_id)) > 8:
+                continue
+            if ch.kind not in ("function", "method", "module"):
+                continue
+            # Prefer non-test production entrypoints.
+            if _TEST_PATH.search(ch.path) or _NON_CORE_MONOREPO_RE.search(ch.path):
+                continue
+            additions.append(ch)
+            have_paths.add(ch.path)
+            have_ids.add(ch.id)
+            if len(additions) >= 2:
+                break
+        if len(additions) >= 2:
+            break
+    if not additions:
+        return code
+    return code[:4] + additions + code[4:]
+
+
 def _with_prefix(chunks: Iterable[Chunk], code: list[Chunk]) -> list[Chunk]:
     """Route code alone gives wrong addresses when a prefix is set elsewhere, so include that line."""
     if not any(declares_routes(chunk.text) for chunk in code[:8]):
@@ -494,6 +544,28 @@ def pack(candidates: list[Any], qterms: set[str], max_chars: int, max_input_toke
         ordered = first_per_file + overflow + tail
     else:
         ordered = candidates
+    # Preserve compact module-level definition chunks (constants, formulas, config objects)
+    # for already-matched high-relevance files so they aren't starved out by distant helpers.
+    if _ENABLE_DW75_MODULE_DEFS and len(ordered) > 3:
+        top_paths = {cand[0].path for cand in candidates[:6]}
+        mod_defs: list[Any] = []
+        rest: list[Any] = []
+        head = ordered[:3]
+        for cand in ordered[3:]:
+            ch = cand[0]
+            span = ch.end_line - ch.start_line + 1
+            if (
+                ch.kind == "module"
+                and ch.path in top_paths
+                and span <= 80
+                and len(ch.text) <= 2_400
+                and not _is_import_only_chunk(ch)
+            ):
+                mod_defs.append(cand)
+            else:
+                rest.append(cand)
+        if mod_defs:
+            ordered = head + mod_defs[:2] + rest + mod_defs[2:]
     packed: list[tuple[dict[str, Any], Any]] = []
     used = misses = 0
     for candidate in ordered:

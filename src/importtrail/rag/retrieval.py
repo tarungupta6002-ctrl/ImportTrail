@@ -222,20 +222,37 @@ _GENERIC_COVERAGE_TERMS = frozenset({
     "step", "system", "test", "testing", "tests", "type", "types", "update", "user", "users",
     "util", "utils", "value", "values", "view", "work", "works",
 })
-# Common Hinglish/Hindi Romanized question words ignored during specificity checks (zero parity drift).
+# Common Hinglish/Hindi Romanized question words ignored contextually ONLY when absent from
+# the repository (df == 0), so real identifiers with the same spelling are always preserved.
 _MULTILINGUAL_FILLER = frozenset({
     "kaise", "kaisa", "kaisi", "kaha", "kahan", "kya", "kyu", "kyun", "kaun", "kab",
-    "hai", "hain", "hota", "hoti", "hote", "karta", "karti", "karte", "karna", "kare",
-    "kaam", "aur", "mein", "par", "se", "ko", "ka", "ki", "ke", "ye", "yeh", "wo", "woh",
-    "iske", "iska", "iski", "isme", "batao", "bataiye", "samjhao", "dikhao", "wala", "wali",
+    "hai", "hain", "hota", "hoti", "hote", "hone", "karta", "karti", "karte", "karna",
+    "kare", "karen", "kaam", "aur", "me", "mein", "par", "se", "ko", "ka", "ki", "ke",
+    "ye", "yeh", "wo", "woh", "iske", "iska", "iski", "isme", "batao", "bataiye",
+    "samjhao", "dikhao", "wala", "wali", "ya", "tak", "naya", "nayi", "naye", "jab",
+    "ho", "ja", "jata", "jati", "jate", "dauran", "liye", "baad", "pehle", "raha",
+    "rahi", "rahe", "purane", "purani",
+})
+# Discourse/framing words ignored in the coverage denominator ONLY when absent from the
+# repository (corpus df == 0). If a repository actually defines trace(), workflow(), or
+# lifecycle(), those terms stay active with full weight.
+_DISCOURSE_WORDS = frozenset({
+    "trace", "workflow", "lifecycle", "pipeline", "architecture", "architectural",
+    "explain", "describe", "summarize", "summary", "detail", "details", "detailed",
+    "connect", "connecting", "connects", "their", "them", "they", "through", "down",
+    "mechanism", "internally", "underneath", "behind", "behavior", "behaviour",
+    "changes", "changing", "changed", "properly", "correctly",
 })
 _MID_SENTENCE_PROPER_RE = re.compile(r"(?<!^)(?<![.!?]\s)\b([A-Z][A-Za-z0-9]{2,}(?:\.[A-Za-z0-9]+)?)\b")
 _VERBS_AFTER_START = frozenset({"What", "Where", "When", "Which", "How", "Why", "Who", "Does", "Do", "Did", "Can", "Will", "Would", "Could", "Should", "Explain", "Describe", "Show", "Find", "List", "Give", "Tell", "Are", "Is"})
+_QUOTED_TERM_RE = re.compile(r"['\"`]([^'\"`]+)['\"`]")
 
-# Internal ablation toggles (default True; never reads production env vars).
+# Internal ablation toggles (zero env var changes).
 _ENABLE_SUFFICIENCY_GUARD = True
 _ENABLE_DW72_MONOREPO = True
 _ENABLE_DW72_DOTTED_PROPER = True
+_ENABLE_DW75_MULTILINGUAL = True
+_ENABLE_DW75_DISCOURSE = False
 
 # Per-request memoization for disk freshness checks so one query never re-hashes the whole repo 3-4x.
 _FRESH_MEMO: ContextVar[dict[tuple[str, int, str, str], tuple[set[str], set[str]]] | None] = ContextVar(
@@ -942,9 +959,12 @@ def retrieve(index: SQLiteIndex, query: str, *, mode: RetrievalMode = "hybrid",
                         coverage_by_id[cid] = (
                             len(informative.intersection(matched_idxs)), idf_coverage, named_idf / total_idf)
                     ranked.sort(key=lambda item: (-item[1], item[0]))
-                    # Check missing corpus-wide occurrences for proper-noun / specificity guard.
+                    # Check missing corpus-wide occurrences for proper-noun / specificity guard
+                    # and contextual multilingual/discourse filtering (never drops real identifiers!).
                     corpus_doc_freq: Counter[int] = Counter(doc_freq)
-                    if require_coverage and _ENABLE_SUFFICIENCY_GUARD:
+                    if require_coverage and (
+                        _ENABLE_SUFFICIENCY_GUARD or _ENABLE_DW75_MULTILINGUAL or _ENABLE_DW75_DISCOURSE
+                    ):
                         missing_idxs = [idx for idx in range(len(concept_groups)) if corpus_doc_freq[idx] == 0]
                         if missing_idxs:
                             for cid, ch in chunks.items():
@@ -960,19 +980,72 @@ def retrieve(index: SQLiteIndex, query: str, *, mode: RetrievalMode = "hybrid",
                     if (require_coverage and ranked and not has_exact_name
                             and _insufficient_specificity(query, root, concept_groups, concept_labels, corpus_doc_freq)):
                         ranked = []
-                    has_majority = has_exact_name or most_matched >= _min_lexical_matches(len(concept_groups))
+                    # Contextual denominator adjustment: drop Romanized Hinglish grammar words
+                    # and discourse framing words ONLY when they have zero corpus occurrences and
+                    # were not explicitly quoted or written as compound identifiers.
+                    quoted_lows = {
+                        tok.lower()
+                        for m in _QUOTED_TERM_RE.findall(query)
+                        for tok in _QUERY_TERMS.findall(m)
+                    }
+                    active_idxs: set[int] = set(range(len(concept_groups)))
+                    if require_coverage and (_ENABLE_DW75_MULTILINGUAL or _ENABLE_DW75_DISCOURSE):
+                        for idx, lbl in enumerate(concept_labels):
+                            if corpus_doc_freq[idx] > 0 or lbl in quoted_lows:
+                                continue
+                            if _ENABLE_DW75_MULTILINGUAL and lbl in _MULTILINGUAL_FILLER:
+                                active_idxs.discard(idx)
+                            elif _ENABLE_DW75_DISCOURSE and lbl in _DISCOURSE_WORDS:
+                                active_idxs.discard(idx)
+                        if not active_idxs:
+                            active_idxs = set(range(len(concept_groups)))
+                    active_total_idf = sum(concept_idf[idx] for idx in active_idxs) or total_idf
+                    effective_most = (
+                        max(
+                            (
+                                sum(1 for idx in active_idxs if concept_groups[idx] & cand_body_toks[cid])
+                                for cid, _ in ranked
+                            ),
+                            default=most_matched,
+                        )
+                        if len(active_idxs) < len(concept_groups)
+                        else most_matched
+                    )
+                    has_majority = has_exact_name or effective_most >= _min_lexical_matches(len(active_idxs))
                     if require_coverage and ranked and not has_majority:
                         leading = [cid for cid, _ in ranked[:_ANSWERABLE_TOP_HITS]]
-                        file_concepts: dict[str, set[int]] = {chunks[cid].path: set() for cid in leading}
-                        for cid in candidate_ids:
-                            covered = file_concepts.get(chunks[cid].path)
-                            if covered is not None:
-                                covered.update(idx for idx, group in enumerate(concept_groups)
-                                               if group & cand_body_toks[cid])
-                        best_file = max(sum(concept_idf[idx] for idx in covered) / total_idf
-                                        for covered in file_concepts.values())
-                        if not _is_answerable([coverage_by_id[cid] for cid in leading], best_file):
-                            ranked = []
+                        if len(active_idxs) < len(concept_groups):
+                            file_concepts: dict[str, set[int]] = {chunks[cid].path: set() for cid in leading}
+                            for cid in candidate_ids:
+                                covered = file_concepts.get(chunks[cid].path)
+                                if covered is not None:
+                                    covered.update(idx for idx in active_idxs
+                                                   if concept_groups[idx] & cand_body_toks[cid])
+                            best_file = max(sum(concept_idf[idx] for idx in covered) / active_total_idf
+                                            for covered in file_concepts.values())
+                            active_cov = [
+                                (
+                                    len((informative & active_idxs).intersection(
+                                        idx for idx in active_idxs if concept_groups[idx] & cand_body_toks[cid]
+                                    )),
+                                    (sum(concept_idf[idx] for idx in active_idxs if concept_groups[idx] & cand_body_toks[cid]) / active_total_idf),
+                                    (sum(concept_idf[idx] for idx in active_idxs if concept_groups[idx] & (cand_name_toks[cid] | _text_token_set(chunks[cid].path.rsplit("/", 1)[-1].rsplit(".", 1)[0]))) / active_total_idf),
+                                )
+                                for cid in leading
+                            ]
+                            if not _is_answerable(active_cov, best_file):
+                                ranked = []
+                        else:
+                            file_concepts = {chunks[cid].path: set() for cid in leading}
+                            for cid in candidate_ids:
+                                covered = file_concepts.get(chunks[cid].path)
+                                if covered is not None:
+                                    covered.update(idx for idx, group in enumerate(concept_groups)
+                                                   if group & cand_body_toks[cid])
+                            best_file = max(sum(concept_idf[idx] for idx in covered) / total_idf
+                                            for covered in file_concepts.values())
+                            if not _is_answerable([coverage_by_id[cid] for cid in leading], best_file):
+                                ranked = []
                     ranked = _prefer_methods_over_parent_classes(ranked, chunks, hit_meta, query_words)
                     lexical = ranked
             elif fts_scores:
