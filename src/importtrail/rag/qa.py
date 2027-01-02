@@ -973,21 +973,34 @@ def _merge_wiki_hint_candidates(
     *,
     limit: int,
     max_add: int = _WIKI_HINT_MAX_ADD,
+    rerank_tail: bool = False,
 ) -> list[_Candidate]:
-    """Conservatively append up to ``max_add`` novel-file DW-6.1 hinted chunks.
+    """Conservatively merge up to ``max_add`` novel-file DW-6.1 hinted chunks.
 
-    Preserves all primary hits in ``candidates[:limit]`` untouched, never duplicates an
-    existing chunk ID or file already present in ``candidates[:limit]``, and picks
-    at most one best implementation-like chunk per hinted file.
+    When ``rerank_tail=False`` (default): preserves all primary hits in ``candidates[:limit]``
+    untouched and appends novel hinted files after ``candidates[:limit]``.
+    When ``rerank_tail=True`` (guided candidate discovery): preserves the top-2 primary hits
+    intact, promotes existing ``candidates[2:]`` belonging to the matched Wiki feature ahead
+    of unrelated tail candidates, and appends up to ``max_add`` novel gap files.
     """
     ordered_paths = list(dict.fromkeys(hint_paths))
-    if not ordered_paths or not candidates or max_add <= 0:
+    if not ordered_paths or not candidates:
         return candidates
-    have_ids = {item[0].id for item in candidates}
-    have_paths = {item[0].path for item in candidates[:max(limit, 1)]}
+    hint_set = set(ordered_paths)
+    working = list(candidates)
+    if rerank_tail and len(working) >= 4:
+        head = working[:2]
+        tail = working[2:]
+        promoted = [item for item in tail if item[0].path in hint_set]
+        others = [item for item in tail if item[0].path not in hint_set]
+        working = head + promoted + others
+    if max_add <= 0:
+        return working
+    have_ids = {item[0].id for item in working}
+    have_paths = {item[0].path for item in working[:max(limit, 1)]}
     target_paths = {p for p in ordered_paths if p not in have_paths}
     if not target_paths:
-        return candidates
+        return working
     by_path: dict[str, list[Any]] = {}
     with index.snapshot():
         for chunk in index.list_chunks():
@@ -1008,9 +1021,10 @@ def _merge_wiki_hint_candidates(
         if len(additions) >= max_add:
             break
     if not additions:
-        return candidates
-    preserve_head = max(limit, 1)
-    return candidates[:preserve_head] + additions + candidates[preserve_head:]
+        return working
+    preserve_head = max(3, limit - 1) if rerank_tail else max(limit, 1)
+    preserve_head = min(preserve_head, len(working))
+    return working[:preserve_head] + additions + working[preserve_head:]
 
 
 def _wiki_guidance(index: SQLiteIndex, question: str) -> set[str]:
@@ -1124,6 +1138,7 @@ def _build_evidence_bundle(
     repo_scope: str,
     semantic: SemanticCandidates | None = None,
     force_wiki_hints: bool = False,
+    wiki_hint_strategy: Literal["unconditional", "selective", "guided_rerank"] = "selective",
     include_wiki_ai_summaries: bool = False,
     wiki_ai_model: str | None = None,
 ) -> _EvidenceBundle:
@@ -1152,6 +1167,7 @@ def _build_evidence_bundle(
             resolved_direction=resolved_direction, effective_query=effective_query,
             qterms=qterms, out_dir=out_dir,
             force_wiki_hints=force_wiki_hints,
+            wiki_hint_strategy=wiki_hint_strategy,
             include_wiki_ai_summaries=include_wiki_ai_summaries,
             wiki_ai_model=wiki_ai_model,
         )
@@ -1182,6 +1198,7 @@ def _build_evidence_bundle_inner(
     qterms: set[str],
     out_dir: TraversalDirection | None,
     force_wiki_hints: bool = False,
+    wiki_hint_strategy: Literal["unconditional", "selective", "guided_rerank"] = "selective",
     include_wiki_ai_summaries: bool = False,
     wiki_ai_model: str | None = None,
 ) -> _EvidenceBundle:
@@ -1368,9 +1385,32 @@ def _build_evidence_bundle_inner(
             )
             if hint_res.status == "hit":
                 hinted_paths = (*hint_res.hint_files, *hint_res.schema_files, *hint_res.edge_files)
-                candidates = _merge_wiki_hint_candidates(
-                    index, candidates, hinted_paths, qterms, limit=limit,
-                )
+                if wiki_hint_strategy == "unconditional":
+                    candidates = _merge_wiki_hint_candidates(
+                        index, candidates, hinted_paths, qterms, limit=limit,
+                    )
+                elif wiki_hint_strategy == "selective":
+                    gap = wiki_v2_hints.detect_evidence_gap(
+                        effective_query, candidates, hint_res, limit=limit,
+                    )
+                    if gap.should_consult:
+                        candidates = _merge_wiki_hint_candidates(
+                            index, candidates, gap.chain_gap_files, qterms, limit=limit,
+                        )
+                elif wiki_hint_strategy == "guided_rerank":
+                    gap = wiki_v2_hints.detect_evidence_gap(
+                        effective_query, candidates, hint_res, limit=limit,
+                    )
+                    feature_paths = (*hint_res.hint_files, *hint_res.schema_files)
+                    candidates = _merge_wiki_hint_candidates(
+                        index,
+                        candidates,
+                        gap.chain_gap_files if gap.should_consult else feature_paths,
+                        qterms,
+                        limit=limit,
+                        max_add=_WIKI_HINT_MAX_ADD if gap.should_consult else 0,
+                        rerank_tail=hint_res.confidence >= wiki_v2_hints._MIN_GAP_CONFIDENCE,
+                    )
                 if include_wiki_ai_summaries and hint_res.ai_summaries:
                     detailed_wiki_summaries = [
                         re.sub(r"\s*\[E[0-9]+\]", "", _clean_for_llm(s))[:500]

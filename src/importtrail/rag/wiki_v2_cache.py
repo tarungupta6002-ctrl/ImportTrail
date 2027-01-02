@@ -801,6 +801,15 @@ def _decode_structure(envelope: Mapping[str, Any]) -> dict[str, Any] | None:
     return decoded if isinstance(decoded, dict) else None
 
 
+def _invalidate_hints_safely(repo: str, commit_sha: str | None = None) -> None:
+    """Drop in-process Wiki hint LRU/negative-cache entries after cache writes or purges."""
+    import sys
+
+    mod = sys.modules.get("importtrail.rag.wiki_v2_hints")
+    if mod is not None and hasattr(mod, "invalidate_hint_cache"):
+        mod.invalidate_hint_cache(repo, commit_sha)
+
+
 def store_structure(
     *,
     repo: str,
@@ -841,6 +850,7 @@ def store_structure(
                 max_total_bytes=eff_total_cap,
                 retention_seconds=retention_s,
             )
+            _invalidate_hints_safely(repo, commit_sha)
             return encoded_bytes
         except ValueError:
             return 0
@@ -861,6 +871,7 @@ def store_structure(
         except BaseException:
             db.execute("ROLLBACK")
             raise
+    _invalidate_hints_safely(repo, commit_sha)
     return size
 
 
@@ -991,6 +1002,7 @@ def list_diagrams_for_commit(
 
 def purge_repo(repo: str) -> dict[str, int]:
     """Delete all Detailed Wiki v2 cached entries for ``repo`` (private-repo purge)."""
+    _invalidate_hints_safely(repo, None)
     if _pg.is_postgres_configured():
         try:
             return _pg.purge_wiki_v2_repo(repo)

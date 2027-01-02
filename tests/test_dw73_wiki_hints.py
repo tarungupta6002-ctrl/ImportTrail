@@ -291,17 +291,32 @@ def test_consent_digest_and_primary_hit_preserved(tmp_path: Path, monkeypatch: p
     assert prev_off.status == "ready"
     top_off_path = prev_off.evidence[0]["path"]
 
-    # Enable DW-7.3 opt-in hints.
+    # Enable DW-7.3 opt-in hints: selective mode skips redundant hints when evidence is complete.
     monkeypatch.setenv("IMPORTTRAIL_WIKI_DETAILED_HINTS", "1")
-    prev_on = qa.preview_codebase_evidence(
+    prev_sel = qa.preview_codebase_evidence(
         idx, "how does calculateInvoice work", retrieval="lexical_graph",
         provider="mock", model="mock-model", limit=4,
     )
-    assert prev_on.status == "ready"
-    # Primary #1 hit is NEVER displaced by Wiki hints.
-    assert prev_on.evidence[0]["path"] == top_off_path
-    # Wiki-suggested source excerpt enters preview and is covered by consent digest.
+    assert prev_sel.status == "ready"
+    assert prev_sel.evidence[0]["path"] == top_off_path
+    assert prev_sel.evidence_digest == prev_off.evidence_digest
+
+    # Unconditional mode adds src/audit.js, changing the digest and invalidating prior consent.
+    bundle_uncond = qa._build_evidence_bundle(
+        idx, "how does calculateInvoice work", None, retrieval="lexical_graph",
+        history=(), limit=4, max_context_chars=12_000, max_input_tokens=None,
+        direction=None, max_hops=2, seed_limit=5, context_limit=20, file_limit=50,
+        hint_chunk_ids=(), repo_scope=str(repo),
+        force_wiki_hints=True, wiki_hint_strategy="unconditional",
+    )
+    assert bundle_uncond.status == "ready"
+    assert bundle_uncond.evidence[0]["path"] == top_off_path
+    assert bundle_uncond.evidence_digest != prev_off.evidence_digest
+    assert any(it.get("reason") == "wiki_structure_hint" for it in bundle_uncond.evidence)
+
+    # Matching stale prev_off digest against unconditional bundle fails closed.
     llm = _RecordingLLM()
+    monkeypatch.setattr(qa, "_build_evidence_bundle", lambda *a, **kw: bundle_uncond)
     with pytest.raises(qa.ConsentMismatchError):
         qa.ask_codebase(
             idx, "how does calculateInvoice work", None, llm,
@@ -310,16 +325,26 @@ def test_consent_digest_and_primary_hit_preserved(tmp_path: Path, monkeypatch: p
             expected_evidence_digest=prev_off.evidence_digest,
             expected_consent_digest=prev_off.consent_digest,
             require_preview_consent=True,
-        ) if prev_on.evidence_digest != prev_off.evidence_digest else pytest.fail("Expected changed evidence digest with Wiki hint excerpt")
+        )
     assert llm.calls == 0
 
     # Matching fresh consent digest succeeds with zero drift.
+    fresh_consent = qa.compute_consent_digest(
+        repo_scope=str(repo),
+        snapshot_id=bundle_uncond.snapshot_id or "",
+        evidence_digest=bundle_uncond.evidence_digest or "",
+        question="how does calculateInvoice work",
+        history=(),
+        provider="mock",
+        model="mock-model",
+        semantic=bundle_uncond.semantic,
+    )
     ans = qa.ask_codebase(
         idx, "how does calculateInvoice work", None, llm,
         retrieval="lexical_graph",
-        expected_snapshot_id=prev_on.snapshot_id,
-        expected_evidence_digest=prev_on.evidence_digest,
-        expected_consent_digest=prev_on.consent_digest,
+        expected_snapshot_id=bundle_uncond.snapshot_id,
+        expected_evidence_digest=bundle_uncond.evidence_digest,
+        expected_consent_digest=fresh_consent,
         require_preview_consent=True,
     )
     assert ans.status == "answered"

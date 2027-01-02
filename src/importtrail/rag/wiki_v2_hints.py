@@ -19,6 +19,7 @@ from dataclasses import dataclass
 from pathlib import Path
 import re
 import threading
+import time
 from typing import Any
 
 from importtrail.rag import wiki, wiki_v2_cache
@@ -28,11 +29,23 @@ from importtrail.rag.storage import SQLiteIndex
 from importtrail.resolver import RESOLVER_VERSION
 
 _MAX_CACHED_INDEXES = 4
+_MAX_MISS_ENTRIES = 64
+_MISS_TTL_SECONDS = 30.0
 _MAX_HINT_FILES = 6
 _MAX_HINT_EDGES = 8
 _MAX_AI_SUMMARIES = 2
 _MAX_AI_SUMMARY_CHARS = 500
 _MIN_MATCH_SCORE = 1.6
+_MIN_GAP_CONFIDENCE = 0.55
+_MIN_CONCEPT_COVERAGE = 0.72
+_DOC_OR_TYPE_INTENT_RE = re.compile(
+    r"\b(?:types?|interfaces?|schema|readme|docs?|documentation|comments?|config|configuration|env)\b",
+    re.IGNORECASE,
+)
+_FLOW_INTENT_RE = re.compile(
+    r"\b(?:flow|workflow|architecture|lifecycle|pipeline|chain|end[- ]to[- ]end|connects?|calls?|callers?|callees?|how does|kaise)\b",
+    re.IGNORECASE,
+)
 
 # Generic hierarchy/domain labels that should never dominate feature matching.
 _GENERIC_FEATURE_LABELS = frozenset({
@@ -94,20 +107,53 @@ class WikiHintResult:
     ai_summaries: tuple[str, ...] = ()
 
 
+@dataclass(frozen=True, slots=True)
+class EvidenceGap:
+    """Generic assessment of whether primary retrieval has an evidence gap worth filling."""
+
+    should_consult: bool
+    reasons: tuple[str, ...]
+    concept_coverage: float
+    has_impl_def: bool
+    has_verified_link: bool
+    relevant_excerpts: int
+    chain_gap_files: tuple[str, ...] = ()
+
+
 _INDEX_LOCK = threading.Lock()
 _INDEX_LRU: OrderedDict[tuple[str, str, str, str], CompactWikiHintIndex] = OrderedDict()
+_MISS_LRU: OrderedDict[tuple[str, str, str, str], float] = OrderedDict()
 
 
 def clear_hint_cache() -> None:
-    """Clear the bounded in-memory hint LRU (used by tests and cleanup)."""
+    """Clear both positive and negative bounded hint caches (used by tests and cleanup)."""
     with _INDEX_LOCK:
         _INDEX_LRU.clear()
+        _MISS_LRU.clear()
+
+
+def invalidate_hint_cache(repo: str, commit_sha: str | None = None) -> None:
+    """Drop positive and negative cache entries for a repo (or specific commit) after writes."""
+    with _INDEX_LOCK:
+        for cache in (_INDEX_LRU, _MISS_LRU):
+            stale_keys = [
+                key for key in cache
+                if key[0] == repo and (commit_sha is None or key[1] == commit_sha)
+            ]
+            for key in stale_keys:
+                del cache[key]
 
 
 def hint_cache_size() -> int:
     """Current number of compact hint indexes held in memory."""
     with _INDEX_LOCK:
         return len(_INDEX_LRU)
+
+
+def hint_miss_cache_size() -> int:
+    """Current number of negative (miss/stale/corrupt) cache entries held in memory."""
+    with _INDEX_LOCK:
+        return len(_MISS_LRU)
 
 
 def _norm_tokens(text: str) -> frozenset[str]:
@@ -221,13 +267,20 @@ def _load_hint_index(
     commit_sha: str,
     fingerprint: str,
 ) -> tuple[CompactWikiHintIndex | None, bool]:
-    """Fetch bounded hint index from LRU or DW-6.1 persistent structure cache (read-only)."""
+    """Fetch bounded hint index from LRU, negative TTL cache, or DW-6.1 cache (read-only)."""
     lru_key = (repo, commit_sha, fingerprint, RESOLVER_VERSION)
+    now = time.monotonic()
     with _INDEX_LOCK:
         cached = _INDEX_LRU.get(lru_key)
         if cached is not None:
             _INDEX_LRU.move_to_end(lru_key)
             return cached, True
+        miss_ts = _MISS_LRU.get(lru_key)
+        if miss_ts is not None:
+            if now - miss_ts < _MISS_TTL_SECONDS:
+                _MISS_LRU.move_to_end(lru_key)
+                return None, True
+            del _MISS_LRU[lru_key]
     try:
         found = wiki_v2_cache.get_structure(
             repo=repo,
@@ -238,11 +291,14 @@ def _load_hint_index(
         )
     except wiki_v2_cache.WikiV2CacheError:
         return None, False
-    if found is None:
+    if found is None or not isinstance(found[0], Mapping) or not isinstance(found[0].get("pages"), list):
+        with _INDEX_LOCK:
+            _MISS_LRU[lru_key] = now
+            _MISS_LRU.move_to_end(lru_key)
+            while len(_MISS_LRU) > _MAX_MISS_ENTRIES:
+                _MISS_LRU.popitem(last=False)
         return None, False
     structure, _matched_commit = found
-    if not isinstance(structure, Mapping) or not isinstance(structure.get("pages"), list):
-        return None, False
     compiled = _compile_hint_index(
         repo=repo,
         commit_sha=commit_sha,
@@ -250,11 +306,111 @@ def _load_hint_index(
         structure=structure,
     )
     with _INDEX_LOCK:
+        _MISS_LRU.pop(lru_key, None)
         _INDEX_LRU[lru_key] = compiled
         _INDEX_LRU.move_to_end(lru_key)
         while len(_INDEX_LRU) > _MAX_CACHED_INDEXES:
             _INDEX_LRU.popitem(last=False)
     return compiled, False
+
+
+def detect_evidence_gap(
+    question: str,
+    candidates: Iterable[Any],
+    hint_result: WikiHintResult,
+    *,
+    limit: int = 6,
+) -> EvidenceGap:
+    """Decide generically whether primary retrieval exhibits an evidence gap worth filling.
+
+    Never relies solely on candidate count, never weakens the primary sufficiency gate,
+    and avoids adding Wiki-derived candidates when existing evidence is strong and complete.
+    """
+    leading = list(candidates)[:max(limit, 1)]
+    if not leading:
+        return EvidenceGap(False, ("no_primary_candidates",), 0.0, False, False, 0, ())
+
+    groups, _labels = _concept_groups(question)
+    active_groups = [g for g in groups if not (g <= _MULTILINGUAL_FILLER)]
+    q_all_toks = _norm_tokens(question)
+
+    leading_paths = {item[0].path for item in leading}
+    matched_group_idxs: set[int] = set()
+    relevant_excerpts = 0
+    has_impl_def = False
+    has_verified_link = False
+    top_name_overlap = 0
+
+    for rank, item in enumerate(leading):
+        chunk = item[0]
+        if getattr(chunk, "kind", None) in ("function", "method", "class"):
+            has_impl_def = True
+        if len(item) >= 3 and item[2]:
+            has_verified_link = True
+        if len(item) >= 6 and item[5]:
+            has_verified_link = True
+        name_toks = _norm_tokens(chunk.name or "")
+        body_toks = _norm_tokens((chunk.text or "")[:1500])
+        combined = name_toks | body_toks
+        if rank == 0:
+            top_name_overlap = len(name_toks & q_all_toks)
+        hit_any = False
+        for idx, grp in enumerate(active_groups):
+            if grp & combined:
+                matched_group_idxs.add(idx)
+                hit_any = True
+        if hit_any or (not active_groups and (q_all_toks & combined)):
+            relevant_excerpts += 1
+
+    concept_cov = (len(matched_group_idxs) / len(active_groups)) if active_groups else 1.0
+    if hint_result.status != "hit" or hint_result.confidence < _MIN_GAP_CONFIDENCE:
+        return EvidenceGap(
+            False, ("weak_or_absent_wiki_match",), round(concept_cov, 3),
+            has_impl_def, has_verified_link, relevant_excerpts, (),
+        )
+
+    reasons: list[str] = []
+    if len(active_groups) >= 2 and concept_cov < _MIN_CONCEPT_COVERAGE:
+        reasons.append("low_concept_coverage")
+    elif len(active_groups) == 1 and concept_cov < 1.0:
+        reasons.append("low_concept_coverage")
+
+    if not has_impl_def and not _DOC_OR_TYPE_INTENT_RE.search(question):
+        reasons.append("missing_impl_definition")
+
+    if relevant_excerpts < min(2, max(limit, 1)):
+        reasons.append("insufficient_relevant_excerpts")
+
+    if top_name_overlap == 0 and concept_cov < 0.85:
+        reasons.append("ambiguous_candidates")
+
+    # Feature-chain gap: matched Wiki feature spans multiple files, yet leading covers <2.
+    feature_files = [p for p in (*hint_result.hint_files, *hint_result.schema_files) if p]
+    covered_feature_files = leading_paths & set(feature_files)
+    novel_feature = [p for p in feature_files if p not in leading_paths]
+    novel_edges = [p for p in hint_result.edge_files if p not in leading_paths and p not in novel_feature]
+    if len(feature_files) >= 2 and len(covered_feature_files) < 2 and novel_feature:
+        reasons.append("incomplete_chain")
+
+    if (
+        (_FLOW_INTENT_RE.search(question) or len(feature_files) >= 2)
+        and not has_verified_link
+        and (novel_feature or novel_edges)
+    ):
+        reasons.append("missing_verified_relationship")
+
+    # Prioritize novel files from the matched feature before broader edge neighbors.
+    ordered_gaps = tuple(dict.fromkeys((*novel_feature, *novel_edges)))
+    should = bool(reasons) and bool(ordered_gaps)
+    return EvidenceGap(
+        should_consult=should,
+        reasons=tuple(reasons),
+        concept_coverage=round(concept_cov, 3),
+        has_impl_def=has_impl_def,
+        has_verified_link=has_verified_link,
+        relevant_excerpts=relevant_excerpts,
+        chain_gap_files=ordered_gaps if should else (),
+    )
 
 
 def query_detailed_wiki_hints(
