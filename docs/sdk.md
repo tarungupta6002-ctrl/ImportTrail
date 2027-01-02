@@ -1,19 +1,19 @@
 # Python SDK
 
 ImportTrail runs locally with Python 3.12 or newer. Public APIs are exported
-from `importtrail`; report paths are relative to the requested root.
+from `importtrail`; report paths are relative to the requested root. Run the examples from the ImportTrail checkout root.
 
 ```python
 from pathlib import Path
 from importtrail import analyze_repository, analyze_impact, find_cycles, graph_to_dict
 
-root = Path(r"D:\ImportTrail")
+root = Path.cwd() / "frontend"
 analysis = analyze_repository(root)
 print(analysis.to_dict()["dependencies"])
 print(graph_to_dict(analysis)["edges"])
 print(find_cycles(analysis, limit=100).to_dict())
 
-impact = analyze_impact(root, "frontend/src/main.tsx")
+impact = analyze_impact(root, "src/api/client.ts")
 print(impact.to_dict())
 ```
 
@@ -46,22 +46,20 @@ evidence, and ask cited questions without installing PyTorch or
 ```python
 from pathlib import Path
 from importtrail import (
-    answer_codebase_lexical,
     index_codebase_lexical,
     lexical_index_status,
     preview_codebase_lexical,
     search_codebase_lexical,
 )
-from importtrail.rag import GeminiProvider
 
-root = Path(r"D:\ImportTrail")
+root = Path.cwd() / "frontend"
 index_codebase_lexical(root)
 assert lexical_index_status(root)["indexed"]
 
 # Bounded GraphRAG search over SQLite FTS5 + call/dependency edges
 hits = search_codebase_lexical(
     root,
-    "finalizeOrder",
+    "analyzeRepository",
     graph=True,
     direction="dependencies",  # "dependencies" | "dependents" | "both"
     max_hops=2,                # 1..4
@@ -72,20 +70,33 @@ print(hits.to_dict())
 # Read-only preview (zero LLM calls): inspect exact redacted excerpts & digests
 preview = preview_codebase_lexical(
     root,
-    "How does finalizeOrder work?",
+    "How does analyzeRepository work?",
     retrieval="lexical_graph",
     direction="dependencies",
     max_hops=2,
     provider="gemini",
-    model="gemini-2.0-flash",
+    model="gemini-3.1-flash-lite",
 )
 print(preview.to_dict())
+```
 
-# Opt-in remote generation locked to the exact previewed digests
-llm = GeminiProvider(model="gemini-2.0-flash")
+The example above stops at the preview. Use a model available to your account.
+If you want a remote answer, [configure the provider](provider-env.md), review
+the preview and run this optional block in the same Python session. Approving
+the request sends the selected evidence to Gemini and may incur a charge.
+
+```python
+from importtrail import answer_codebase_lexical
+from importtrail.rag import GeminiProvider
+
+if preview.status != "ready":
+    raise SystemExit(preview.status)
+if input("Send the reviewed excerpts to Gemini? [y/N] ").strip().lower() != "y":
+    raise SystemExit("Cancelled")
+llm = GeminiProvider(model="gemini-3.1-flash-lite")
 report = answer_codebase_lexical(
     root,
-    "How does finalizeOrder work?",
+    "How does analyzeRepository work?",
     llm,
     retrieval="lexical_graph",
     direction="dependencies",

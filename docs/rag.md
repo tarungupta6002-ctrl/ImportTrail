@@ -1,8 +1,36 @@
-# Local indexing and hybrid retrieval
+# Code search and AI chat
 
-Phase 7 Milestones 1–4 provide a local SQLite index and retrieval API in
-`importtrail.rag`. No LLM is involved. Retrieval does not add dependency-graph
-edges or claim that a search hit answers a question.
+## Ask in English or Hinglish
+
+1. Analyze the repository. In **AI chat** or **ML insights**, build or refresh the keyword index. Both panels use the same index.
+2. Include a feature or a symbol from the project. For a checkout service, try `Where does finalizeOrder calculate the total?` or `finalizeOrder mein total kaise calculate hota hai?`. Quote a symbol in backticks when you mean its exact name.
+3. Select a remote provider and model if available. Choose **Preview evidence**. Check the files, line ranges, conversation context and estimated input tokens. A preview does not generate an answer.
+4. If the right evidence is missing, refine the question. Otherwise, approve the specific redacted payload before sending. Open the answer's citations and check that the lines support each important claim.
+
+To try the same workflow entirely offline, use [CLI preview](cli.md#lexical-graphrag-no-pytorch-or-ml-extras-required) or the [Python SDK](sdk.md#lexical-graphrag-sdk-no-ml-extras-required). Indexing and previewing with the lexical commands need neither an embedding model nor a provider key.
+
+### How evidence is selected
+
+SQLite FTS5 finds matching code. Graph retrieval can add supporting files through indexed imports and call relationships. The lexical checks can discount common Hinglish grammar and conversational wording when those terms have no matching evidence. Keep domain names and identifiers in the question. This helps mixed-language search, but does not translate arbitrary languages or guarantee that a term is understood.
+
+Set `IMPORTTRAIL_EXPERIMENTAL_RETRIEVAL=1` **before indexing** to enable additional relationships and adaptive selection. After switching modes, refresh the index. Questions about startup order can use more of the available context than a narrow lookup. The packer can replace a redundant excerpt with a compact module definition. The number of excerpts varies with the query and available budget.
+
+Quick Wiki summaries may supply background context. A separate opt-in flag, `IMPORTTRAIL_WIKI_DETAILED_HINTS=1`, lets chat consult cached Detailed Wiki relationships after the initial evidence checks. It does not generate a Wiki or automatically send Detailed Wiki prose. You can use [Detailed Wiki](wiki.md) with this flag off.
+
+### Interpret the preview
+
+| Result | Next step |
+| --- | --- |
+| `ready` | Review the source. A matching file alone cannot establish the answer. |
+| `insufficient_evidence` | Check the selected revision and index. Try a function, route or filename. A refusal does not establish that the feature is absent. |
+| `retrieval_error` | Inspect the error, then check index freshness and configuration before retrying. |
+| Consent conflict | Preview again after changing the repository, model, question, history or evidence. Never reuse old consent for a different payload. |
+
+For integrations, use `POST /api/lexical/index`, then `POST /api/lexical/chat/preview` with the same `path`. Supply `question`, `provider` and `model` to bind the preview to the intended model. Read available options from `GET /api/lexical/chat/config`. Use the imported ID and session cookie for a GitHub snapshot, or the absolute folder path on a local backend. Keep API keys on the server. See [provider setup](provider-env.md) and [evaluation limits](retrieval-evaluation.md).
+
+## Local embedding index
+
+The following example uses the optional `importtrail[ml]` extra and a cached embedding model. A search does not call a generative model or change the dependency graph.
 
 ```python
 from pathlib import Path
@@ -10,7 +38,7 @@ from pathlib import Path
 from importtrail.ml import MLConfig, SentenceTransformerProvider
 from importtrail.rag import index_repository, open_repository_index, retrieve
 
-root = Path(r"D:\ImportTrail").resolve()
+root = Path.cwd().resolve()
 provider = SentenceTransformerProvider(MLConfig(allow_download=False))
 report = index_repository(root, provider)
 with open_repository_index(root, provider) as index:
@@ -117,7 +145,7 @@ from importtrail.ml import MLConfig, SentenceTransformerProvider
 from importtrail.rag import (ConversationTurn, OllamaProvider, ask_codebase,
                              open_repository_index)
 
-root = Path(r"D:\ImportTrail")
+root = Path(r".")
 embeddings = SentenceTransformerProvider(MLConfig(allow_download=False))
 llm = OllamaProvider(model="your-already-installed-local-model")
 with open_repository_index(root, embeddings) as index:
@@ -164,9 +192,9 @@ The optional custom OpenAI-compatible adapter requires an explicit HTTPS
 `base_url` and `api_key_env`. API calls are made only by `generate`; constructing
 a provider or importing `importtrail.rag` makes no network request. Redirects
 are refused to avoid forwarding source code or credentials to another host.
-This milestone adds a Python API; website and CLI behavior remain unchanged.
 
-## SDK, CLI, API, and website (Milestone 6)
+
+## Embedding APIs and lexical alternatives
 
 The public SDK offers `index_codebase(root, embeddings)`,
 `index_status(root, embeddings)`, `search_codebase(root, query, embeddings,
@@ -176,9 +204,9 @@ retrieval engine. Pass `database_path` when an isolated index location is
 needed. Each index is scoped to the canonical repository root and exclusions.
 
 ```powershell
-.venv\Scripts\importtrail-cli.exe rag index D:\ImportTrail
-.venv\Scripts\importtrail-cli.exe rag search D:\ImportTrail "resolve imports" --graph
-.venv\Scripts\importtrail-cli.exe rag ask D:\ImportTrail "Where are imports resolved?" --provider ollama --model YOUR_LOCAL_MODEL
+.venv\Scripts\importtrail-cli.exe rag index .
+.venv\Scripts\importtrail-cli.exe rag search . "resolve imports" --graph
+.venv\Scripts\importtrail-cli.exe rag ask . "Where are imports resolved?" --provider ollama --model YOUR_LOCAL_MODEL
 ```
 
 The `rag ask` command supports `--provider gemini|openai|groq|openrouter` and
@@ -197,7 +225,7 @@ provide full parity. Missing cached embedding models, missing keys, unavailable
 providers, stale indexes, and consent mismatches are reported without silently
 downloading models or calling remote providers.
 
-The loopback FastAPI backend provides `GET /api/rag/providers` (booleans only),
+For the embedding-backed workflow, the loopback FastAPI backend provides `GET /api/rag/providers` (booleans only),
 and `POST /api/rag/status`, `/api/rag/index`, `/api/rag/search`, and
 `/api/rag/chat`. All POST requests require an absolute local `path`; chat also
 requires `question`, `provider`, and `model`. Set `consent_remote_source: true`

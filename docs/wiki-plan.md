@@ -1,6 +1,6 @@
-# Automatic Repository Wiki: implementation plan
+# Quick Wiki design history
 
-Status: the three milestones are implemented behind `IMPORTTRAIL_WIKI=1` (off by default). AI generation has been tested only with a mocked model.
+This document records the original design and milestones. For current setup, generation, storage and limitations, use the [Repository Wiki guide](wiki.md) and [deployment settings](deployment.md). Detailed Wiki is an additional opt-in view.
 
 ## Enable it
 

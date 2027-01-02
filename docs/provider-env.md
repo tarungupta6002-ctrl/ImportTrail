@@ -1,29 +1,36 @@
-# Local Gemini and Groq configuration
+# Configure optional AI providers
 
-ImportTrail reads a `.env` file from the directory where you start the CLI or
-backend. Copy `.env.example` to `.env`, then put your real keys in `.env` using
-the exact names `GEMINI_API_KEY` and `GROQ_API_KEY`. The repository's
-`.gitignore` excludes `.env` and `.env.*` while keeping `.env.example`
-trackable. Do not paste keys into chat, shell command arguments, Git, or the
-browser. Existing nonempty process environment variables take precedence.
+Dependency analysis, keyword search, lexical evidence preview and Wiki structure work without a provider key. For local Studio, place only the keys you use in the ignored `.env` file in the directory where you start the backend. Remove unused placeholder assignments. An existing nonempty environment variable takes precedence.
 
-The loader reads only recognized provider key names; it does not evaluate
-shell expressions or expand variables. The website's provider endpoint returns
-configuration booleans, never key values. Check without printing credentials:
+| Provider | Server-side key | Supported use |
+| --- | --- | --- |
+| Gemini | `GEMINI_API_KEY` | AI chat and optional Wiki generation |
+| Groq | `GROQ_API_KEY` | AI chat |
+| OpenAI | `OPENAI_API_KEY` | AI chat |
+| OpenRouter | `OPENROUTER_API_KEY` | AI chat |
+
+The built-in loader reads only these key names. Set feature switches, database URLs and model names in the process environment. Never put a real key in Git, a browser variable, a shell command or a screenshot. On hosted deployments, inject secrets on the backend.
+
+## Enable models for Studio
+
+Configure the provider and model IDs supported by your account. This PowerShell example uses the same Gemini model for chat and Wiki explanations. Run it in the terminal that starts the backend.
 
 ```powershell
-.venv\Scripts\python.exe -c "from importtrail.rag.service import provider_status; s=provider_status(); print({'gemini': s['gemini'], 'groq': s['groq']})"
+$env:IMPORTTRAIL_CHAT_MODELS = "gemini:gemini-3.1-flash-lite"
+$env:IMPORTTRAIL_WIKI_MODEL = "gemini-3.1-flash-lite"
 ```
 
-Restart the backend after editing `.env`. Run it from `D:\ImportTrail` so the
-loader reads that directory's `.env`. A direct Python SDK call also loads the
-local file when a remote provider generates an answer. If you start ImportTrail
-from another directory, use a `.env` in that working directory or set the
-process environment variables there.
+Restart the backend. Check `GET /api/rag/providers` for key presence, `GET /api/lexical/chat/config` for available chat options and `GET /api/wiki/config` for Wiki flags, model and any disabled reason. These checks do not validate billing or issue generation requests. To enable the Wiki views, see [source setup](../README.md#run-from-source-or-docker).
+
+For a local check in an activated virtual environment, run this from the directory containing your `.env`.
+
+```powershell
+python -c "from importtrail.rag.service import provider_status; s=provider_status(); print({'gemini': s['gemini'], 'groq': s['groq']})"
+```
 
 ## Prepare the non-sensitive sample locally
 
-From `D:\ImportTrail`, create an ignored temporary repository. This step is
+From the checkout root, create an ignored temporary repository. This step is
 local only and does not contact Gemini or Groq:
 
 ```powershell
@@ -57,15 +64,15 @@ line 1 and returns the sum of its two arguments. A supported answer should
 cite `math.ts:L1`; `main.js` imports and calls it. The sample has no private
 repository content.
 
-## Live test procedure — requires separate approval
+## Optional live test
 
 Only after the local preparation above, these commands send retrieved sample
 source to the selected provider. Do not execute them until you explicitly
 approve source sharing and have filled the local `.env` file. From
-`D:\ImportTrail` in the same PowerShell session:
+the checkout root in the same PowerShell session:
 
 ```powershell
-.venv\Scripts\python.exe -m importtrail.sdk_cli.app rag ask .pytest_cache\live_llm_sample "Which file defines the add function, and what does it return?" --provider gemini --model gemini-3.5-flash-lite --share-source
+.venv\Scripts\python.exe -m importtrail.sdk_cli.app rag ask .pytest_cache\live_llm_sample "Which file defines the add function, and what does it return?" --provider gemini --model gemini-3.1-flash-lite --share-source
 .venv\Scripts\python.exe -m importtrail.sdk_cli.app rag ask .pytest_cache\live_llm_sample "Which file defines the add function, and what does it return?" --provider groq --model openai/gpt-oss-20b --share-source
 ```
 
@@ -79,7 +86,7 @@ or an uncited answer, record that result rather than claiming success.
 Citation checks prove the file span exists; they do not prove every generated
 claim is correct.
 
-## Approved live sample result
+## Historical live sample result
 
 With explicit user approval, both providers were called using only the two
 sample files above. The local embedding model was warmed before timing. In one

@@ -1,70 +1,62 @@
 # ImportTrail
 
-**Follow the imports. See what a change could affect.**
+**Trace JavaScript and TypeScript imports, see what a change could break, and check answers against the code.**
 
-ImportTrail is an open-source toolkit for JavaScript and TypeScript that combines static analysis with AI-powered code search and chat. Open a local project or a public GitHub repository in Studio to visualize dependencies, spot circular imports, and see which files a change could affect.
-
-Search by keyword or enable **Transformer-based semantic search** in your browser to find code by describing what it does. Compare similar code side by side, explore groups of related code with **K-means clustering**, or use **AI chat** to get answers with citations to the source code.
-
-[Live demo](https://importtrail.onrender.com/) · [Source tag v0.6.2](https://github.com/tarungupta6002-ctrl/ImportTrail/tree/v0.6.2) · [Release notes](https://github.com/tarungupta6002-ctrl/ImportTrail/blob/v0.6.2/docs/releases/0.6.2.md) · [Changes since v0.6.1](https://github.com/tarungupta6002-ctrl/ImportTrail/compare/v0.6.1...v0.6.2)
-
-The hosted demo accepts public GitHub repositories. The first request may take longer while the server starts.
+[Open Studio](https://importtrail.onrender.com/) · [Run from source](#run-from-source-or-docker) · [Wiki guide](docs/wiki.md) · [Chat guide](docs/rag.md) · [CLI](docs/cli.md) · [Python SDK](docs/sdk.md)
 
 [![Python 3.12+](https://img.shields.io/badge/python-3.12%2B-265fbb.svg)](https://www.python.org/downloads/)
 [![PyPI version](https://img.shields.io/pypi/v/importtrail.svg)](https://pypi.org/project/importtrail/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-087f76.svg)](LICENSE)
 [![CI](https://github.com/tarungupta6002-ctrl/ImportTrail/actions/workflows/ci.yml/badge.svg)](https://github.com/tarungupta6002-ctrl/ImportTrail/actions/workflows/ci.yml)
 
-![Studio highlights the files that depend on src/api/client.ts and shows its imports and exports in the Inspector](docs/images/studio-impact-dark.png)
-
-*The screenshot shows an earlier revision. In the [v0.6.2 frontend](https://github.com/tarungupta6002-ctrl/ImportTrail/tree/v0.6.2/frontend), changing `src/api/client.ts` could affect **18 files**. **7** import it directly and **11** depend on it indirectly.*
-
 ## Quick start
 
-Install [ImportTrail from PyPI](https://pypi.org/project/importtrail/) in a Python 3.12+ virtual environment. The package bundles the built React Studio, so no Node.js, npm, or Docker is required.
+| What you want | Where to start |
+| --- | --- |
+| Explore a public GitHub repository | [Hosted Studio](https://importtrail.onrender.com/) processes the snapshot on the server. The first load can take longer while it starts. |
+| Analyze a private folder on your machine | [Install the published package](#install-from-pypi). The wheel includes Studio. |
+| Run Detailed Wiki or the latest chat retrieval locally | [Run this checkout](#run-from-source-or-docker). The instructions below cover `main`, which includes changes after [PyPI v0.6.2](https://pypi.org/project/importtrail/0.6.2/). |
+
+### Try it without an AI key
+
+1. In hosted Studio, paste `https://github.com/ai/nanoid` and choose **Analyze repository**. Check the commit shown under the URL.
+2. In **Dependency graph**, select `index.js`. Open **Change impact** and choose **Analyze Impact** to see which files depend on it.
+3. Open **Repository wiki**. Use **Build wiki** for a quick map or **Detailed Wiki → Load Detailed Wiki** for feature pages. Open **Reader mode** to follow diagrams and source references.
+4. In **AI chat**, try `How does nanoid generate an ID?` or `nanoid ID kaise generate karta hai?`. Preview the evidence and open a cited line. Stop at the preview to avoid a model call.
+
+A public GitHub import contacts GitHub. Remote AI generation is a separate opt-in action. For sensitive projects, run locally and review the [data-sharing rules](#privacy-resource-limits--known-limitations).
+
+### Install from PyPI
+
+Use Python 3.12 or newer in a virtual environment.
 
 ```bash
-pip install importtrail
+python -m pip install importtrail
 importtrail-cli serve
 ```
 
-To upgrade an existing installation, run `python -m pip install --upgrade importtrail`. To install this exact release, run `python -m pip install importtrail==0.6.2`.
+Open [local Studio](http://127.0.0.1:8000), choose **Local repository**, enter an absolute path and click **Analyze repository**. To use a different port, run `importtrail-cli serve --port 8080`. See the [0.6.2 release notes](docs/releases/0.6.2.md) for the published feature set.
 
-Open [Studio at http://127.0.0.1:8000](http://127.0.0.1:8000) (or pass `--port 8080`). Choose **Local repository**, enter a full path to a JS/TS project, and click **Analyze repository**. Select a file and click **Analyze Impact** to inspect dependents.
-
-For optional local Python ML embeddings (`sentence-transformers`, NumPy, scikit-learn):
-
-```bash
-pip install "importtrail[ml]"
-```
-
-## What's included (v0.6.2 + Beta features)
-
-- **Live hosted demo:** [importtrail.onrender.com](https://importtrail.onrender.com/) (512 MB hosted container, zero heavy server ML dependencies).
-- **Dependency graph & change impact:** Interactive React Flow graph with fullscreen/focus/connected-only controls, circular import diagnostics, and direct/indirect dependent tracing.
-- **SQLite FTS5 / BM25 keyword search (schema v3):** Incremental SHA-256 indexing with exact-definition prioritization, `camelCase`/`snake_case` tokenization, declaration/test/barrel links, and commit-pinned GitHub citations.
-- **GraphRAG & AI codebase chat:** Grounded answers using SQLite-backed caller/callee relationships, evidence preview before sharing, digest-matched per-question consent, secret redaction, prompt-injection framing, metadata-only live progress streaming, and strict clickable line citations.
-- **Hosted ML insights (independent readiness):** Pure-stdlib sparse TF-IDF **Similar code** (overlap exclusion) and deterministic **Clusters** (centroid labels, module-only files retained), plus offline **Anomalies**.
-- **Opt-in browser-local semantic search:** `@huggingface/transformers` (`4.3.2`, Apache-2.0) running pinned `Xenova/all-MiniLM-L6-v2` (`q8-onnx@751bff37182d`, Apache-2.0) inside a Web Worker — **`~28 MB`** first-time download (`22.6 MB` model/tokenizer + `5.3 MB` ONNX WASM runtime). Paginated chunk loading keeps embeddings strictly in your browser.
-- **Optional Automatic Repository Wiki (Beta, off by default):** Enable with `IMPORTTRAIL_WIKI=1`. Generates topic trees, route maps, and import diagrams purely from code analysis, with optional consent-gated AI explanations cached per commit (shared only for verifiably public GitHub repos) and lexical citation pruning.
-- **Optional Experimental Retrieval (off by default):** Enable with `IMPORTTRAIL_EXPERIMENTAL_RETRIEVAL=1` for multi-hop call/reference expansion, junk/generated-code filtering, coverage-aware re-ranking, and project-doc context (increases outbound context up to `32,000` chars / `10,000` input tokens).
-- **Hardened GitHub snapshot importer:** Skips unnecessary binary/non-source asset downloads (preserving asset import resolution), caches verified public blobs, and respects rate-limit `Retry-After` headers.
-
-See [docs/releases/0.6.2.md](docs/releases/0.6.2.md) for the 0.6.2 changelog and [docs/wiki-plan.md](docs/wiki-plan.md) for Wiki design details.
+For optional local Python embeddings, install `python -m pip install "importtrail[ml]"`. Keyword search and dependency analysis work without the ML extra. The source checkout also supports Wiki structure without it.
 
 ## What can I use it for?
 
 | Task | Where to start |
 | --- | --- |
-| Onboard to a project | Open a local folder or public GitHub snapshot and trace imports from entry points. |
-| Review a pull request | Select a changed file, trace direct and indirect dependents, and pick tests to run. |
-| Debug circular imports | Toggle **Cycles only** to isolate loops, or fail CI with `importtrail-cli cycles . --fail-on-cycles`. |
-| Search without API keys | Build the FTS5/BM25 keyword index for ranked snippets and commit-pinned citations. |
-| Find related code | Compare TF-IDF **Similar code** pairs side by side or review sparse **Clusters**. |
-| Search by intent privately | Opt in to **Browser-local semantic search** (`~28 MB` download, runs inside your browser). |
-| Ask cited questions | Opt in per question to send up to 6 retrieved excerpts to a configured LLM provider. |
+| Review a change | Select a file in the graph. Check direct and indirect dependents, then use those paths to choose tests. |
+| Debug circular imports | Toggle **Cycles only** or run `importtrail-cli cycles . --fail-on-cycles` in CI. |
+| Understand a feature | Search the [Detailed Wiki](docs/wiki.md) by file or symbol, follow a call or route, and inspect the cited source. |
+| Search without sending code to an LLM | Use SQLite FTS5 keyword search or opt into [browser semantic search](docs/ml.md). |
+| Find related implementations | Compare **Similar code** pairs or explore TF-IDF **Clusters** in **ML insights**. |
+| Ask how code works | Use [AI chat](docs/rag.md) in English or Hinglish. Review the selected excerpts before authorizing a remote request. |
 
 ## Explore Studio
+
+### Change impact
+
+![Studio highlights the files that depend on src/api/client.ts and shows its imports and exports in the Inspector](docs/images/studio-impact-dark.png)
+
+*The screenshot shows an earlier revision. In the [v0.6.2 frontend](https://github.com/tarungupta6002-ctrl/ImportTrail/tree/v0.6.2/frontend), changing `src/api/client.ts` could affect **18 files**. **7** import it directly and **11** depend on it indirectly.*
 
 ### Dependency graph & GitHub snapshots
 
@@ -74,7 +66,13 @@ Enter a public GitHub URL and optional branch or commit. Snapshots and source li
 
 ![The public js-types demo showing test.js importing index.js and the ava package](docs/images/landing-github-demo.png)
 
-### Keyword search (FTS5 · BM25) & synced chat
+### Repository wiki
+
+**Quick Wiki** opens by default when the Wiki is enabled. **Detailed Wiki** groups files by feature, with a searchable sidebar, section links, source tables and expandable diagrams. On mobile, use **Features** and **Sections**. Press Escape to close a full-screen diagram before leaving Reader mode.
+
+**Cached** means the server reused the structure. An indicator such as `0/17 AI` means none of the 17 optional AI sections are loaded. Use **Refresh structure** to recompute the map. [See what gets saved and when generation costs apply](docs/wiki.md#what-gets-saved).
+
+### Keyword search and AI chat
 
 Build the lightweight keyword index from **either** ML insights or Codebase search and chat — both panels stay synchronized live without reloading or navigating away.
 
@@ -104,6 +102,8 @@ The rating describes the code that was found, not whether an AI answer will be c
 
 ## Python SDK and CLI
 
+Run these examples from the `frontend` directory of this checkout, or replace `src/api/client.ts` with a file relative to your own project root.
+
 ```python
 from importtrail import analyze_impact, analyze_repository, export_graph, find_cycles
 
@@ -121,44 +121,66 @@ importtrail-cli cycles . --fail-on-cycles
 importtrail-cli export . --format graphml --output dependencies.graphml
 ```
 
-`cycles --fail-on-cycles` exits with code `3` when cycles exist. Exports protect existing files by default.
+For a model-free search example, follow the [CLI walkthrough](docs/cli.md#lexical-graphrag-no-pytorch-or-ml-extras-required). `cycles --fail-on-cycles` exits with code `3` when cycles exist. Exports protect existing files by default.
 
 ## Architecture
 
 ```mermaid
-flowchart LR
-    A["JS / TS Repository<br/>(Local or Public GitHub Snapshot)"] --> B["Scanner & Tree-sitter Core<br/>(parse · resolve · assets · cycles)"]
-    B --> C["NetworkX DiGraph<br/>& Impact Analyzer"]
-    B --> D["SQLite FTS5 Lexical Index<br/>(SHA-256 incremental cache)"]
-    B --> E["Optional Local Embeddings<br/>(separate SQLite index)"]
-    D --> F["FastAPI Backend<br/>(rate limits · quotas · snapshot holds)"]
-    E --> F
-    C --> F
-    F --> G["React + React Flow Studio<br/>(synced state · lazy Web Worker ONNX)"]
-    C --> H["Python SDK & Typer CLI<br/>(JSON / GraphML export)"]
+flowchart TD
+    A["Local JS/TS folder or public GitHub snapshot"] --> B["Scanner and Tree-sitter parser"]
+    B --> C["Dependency graph"]
+    B --> D["SQLite keyword and call index"]
+    C --> E["Cycles and change impact"]
+    D --> F["Wiki structure and diagrams"]
+    D --> G["Chat evidence preview"]
+    F <--> H["Wiki cache in SQLite or PostgreSQL"]
+    F --> I["Optional generation after consent"]
+    G --> I
 ```
 
 ## Run from source or Docker
 
-### Source checkout (Python 3.12+ and Node.js 22+)
+### Source checkout
+
+Use Python 3.12+ and Node.js 22+. Start from the repository root. If needed, first run `git clone https://github.com/tarungupta6002-ctrl/ImportTrail.git` and `cd ImportTrail`.
+
+**Terminal 1 · PowerShell**
 
 ```powershell
 py -3.12 -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -e ".[dev]"
+$env:IMPORTTRAIL_WIKI = "1"
+$env:IMPORTTRAIL_WIKI_DETAILED = "1"
+$env:IMPORTTRAIL_EXPERIMENTAL_RETRIEVAL = "1"
 .\.venv\Scripts\python.exe -m importtrail.api.serve
 ```
 
-In a second terminal:
+**Terminal 1 · macOS or Linux**
 
-```powershell
+```bash
+python3.12 -m venv .venv
+. .venv/bin/activate
+python -m pip install -e ".[dev]"
+export IMPORTTRAIL_WIKI=1 IMPORTTRAIL_WIKI_DETAILED=1
+export IMPORTTRAIL_EXPERIMENTAL_RETRIEVAL=1
+python -m importtrail.api.serve
+```
+
+**Terminal 2 · from the same repository root**
+
+```bash
 cd frontend
 npm ci
 npm run dev
 ```
 
-Open [http://127.0.0.1:5173](http://127.0.0.1:5173) (Vite proxies `/api` to `127.0.0.1:8000`).
+Open [Vite Studio](http://127.0.0.1:5173). Vite forwards `/api` to `127.0.0.1:8000`. Check [Wiki configuration](http://127.0.0.1:8000/api/wiki/config) for `enabled` and `detailed_enabled`. Both can be true even if no AI model is configured.
+
+Set feature flags in the backend process environment before indexing. The built-in [local .env loader](docs/provider-env.md) reads provider keys only. To run with the defaults, omit the three flags in a fresh terminal.
 
 ### Docker (hosted mode by default)
+
+For Wiki and chat flags in Compose, see the [deployment guide](docs/deployment.md#enable-wiki-in-compose).
 
 ```bash
 docker compose up --build
@@ -177,9 +199,12 @@ Runs as a non-root user with a read-only root filesystem, health checks, and per
 | Syntax anomaly metrics | Yes | Yes |
 | Browser-local semantic search (`~28 MB`) | Yes (opt-in) | Yes (opt-in) |
 | Server-side Python ML (`importtrail[ml]`) | Yes (local cache only) | Not installed (512 MB tier) |
-| Ollama local AI chat | Yes (when running locally) | Local setup required |
+| Ollama local AI chat | Yes (when running locally) | Unavailable |
 | Hosted AI chat (Gemini/Groq/OpenAI/OpenRouter) | Optional (with consent) | When server allowlist configured (with consent) |
-| Automatic Repository Wiki (Beta) | Opt-in (`IMPORTTRAIL_WIKI=1`) | Opt-in (`IMPORTTRAIL_WIKI=1`, Gemini server key) |
+| Quick Wiki (Beta) | Optional | Optional |
+| Detailed Wiki (Beta) | Requires both Wiki flags | Requires both Wiki flags |
+| Wiki persistence | SQLite by default | SQLite on durable storage or PostgreSQL |
+| Wiki AI explanations | Optional server-side Gemini configuration | Optional server-side Gemini configuration |
 | Experimental Retrieval (Beta) | Opt-in (`IMPORTTRAIL_EXPERIMENTAL_RETRIEVAL=1`) | Opt-in (`IMPORTTRAIL_EXPERIMENTAL_RETRIEVAL=1`) |
 | Session cookie `Secure` flag | Off (loopback HTTP) | On (HTTPS) |
 
@@ -187,16 +212,19 @@ Runs as a non-root user with a read-only root filesystem, health checks, and per
 
 | Variable | Default | Purpose |
 | --- | :---: | --- |
-| `IMPORTTRAIL_WIKI=1` | Off | Enables `/api/wiki/*` and the **Repository wiki (Beta)** panel in Studio. |
-| `IMPORTTRAIL_WIKI_GUIDANCE=1` | Off | Reorders chat candidates toward Wiki-linked files (kept off: measured slightly worse on dev questions). |
-| `IMPORTTRAIL_EXPERIMENTAL_RETRIEVAL=1` | Off | Enables wider multi-hop retrieval, junk filtering, coverage re-ranking, and project-doc context (`32,000` chars / `10,000` input tokens). |
-| `IMPORTTRAIL_CHAT_503_RETRIES=1` | Off | Enables one automatic retry on provider HTTP `503` (capped at `5/hour`; off by default to avoid double billing). |
+| `IMPORTTRAIL_WIKI=1` | Off | Show Repository wiki with Quick Wiki as the default. |
+| `IMPORTTRAIL_WIKI_DETAILED=1` | Off | Add Detailed Wiki when the Wiki is enabled. |
+| `IMPORTTRAIL_WIKI_DETAILED_HINTS=1` | Off | Let chat consult existing Detailed Wiki structure without building a Wiki. |
+| `IMPORTTRAIL_WIKI_GUIDANCE=1` | Off | Use Quick Wiki matches to reorder chat candidates. |
+| `IMPORTTRAIL_EXPERIMENTAL_RETRIEVAL=1` | Off | Expand graph retrieval and adapt the evidence budget to the question. |
+| `IMPORTTRAIL_CHAT_503_RETRIES=1` | Off | Allow a retry on provider HTTP 503. Retrying may incur charges. |
 
 ## Privacy, resource limits & known limitations
 
 - **No code execution:** Static analysis uses Tree-sitter only; imported repository code is never executed.
 - **Browser semantic privacy:** The hosted server processes public repositories and sends paginated indexed snippets to your browser. A Web Worker computes embeddings locally without contacting an external embedding provider.
-- **Remote AI consent & evidence preview:** Code excerpts are previewed (redacted) and sent to a remote LLM **only** when the user explicitly confirms consent for that specific question and evidence digest. Wiki generation shows every excerpt before sending and requires explicit consent (plus share consent for public GitHub commits); on Gemini's free tier, Google may use submitted content to improve its products.
+- **Remote AI consent** — Chat previews show redacted evidence. Review the excerpts and the selected provider. A changed request can require a new preview. [Wiki generation](docs/wiki.md#review-before-generation) has a separate consent flow. Generated material for public GitHub commits can be shared with other visitors. Redaction can miss secrets.
+
 - **Resource & API budgets:**
   - GitHub snapshot import: defaults to `600` source files (hard max `1,000`), `12 MB` total (hard max `24 MB`), `256 KB`/file, `64` config files, and `2,000` asset metadata entries.
   - Hosted analysis: defaults to `1,000` files / `32 MB`.
@@ -204,9 +232,8 @@ Runs as a non-root user with a read-only root filesystem, health checks, and per
   - Hosted AI chat: `20` req/IP/day, `200` req/global/day, `4` concurrent, `45s` timeout, `1,000` char question, `8,000` char context (`32,000` with experimental retrieval).
   - Repository Wiki (Beta): `6` RPM default (`12` hard max), `40` req/visitor/day, `250` req/global/day, `2.5M` tokens/day, server-side Gemini key only (visitor keys rejected).
 - **Known limitations:**
-  - **Lexical claim checks are not proof of meaning:** Both AI chat and Wiki citation checks verify cited IDs and lexical word overlap only—they cannot guarantee semantic entailment or catch every inaccurate statement. In the saved Stage 2 live Wiki audit (`evaluation/wiki_live/VERIFY2.md`), 3 of 5 false statements were not caught by text checks, and 2 of 12 answerable questions were wrong on the main point (while 3/3 unsupported questions were refused).
-  - **Offline fixes pending live re-check:** The release-blocker fixes in commit `86e2aa0` were verified offline against saved replies and tests, not yet re-run against a live LLM.
-  - **Wiki cache & unbuilt items:** Public-repo status is re-checked every `10` minutes (`600s`; `3,600s` for chat background summaries). Browser IndexedDB Wiki storage and JSON export are not built yet.
+  - **Check citations.** A valid reference can still omit a branch or misinterpret a function. Check source lines and callers before acting on an answer.
+  - **Cache lifetime.** A server can evict expired or oversized entries. Keep the underlying source available for [citation lookup](docs/wiki.md#what-gets-saved).
   - Lexical TF-IDF similarity/clustering measures token overlap, not semantic equivalence (silhouette on `frontend/src` is `0.107`).
   - Browser semantic search requires outbound access to Hugging Face and jsDelivr on first load (falls back to keyword search when offline or blocked).
   - Hosted deployments enforce `IMPORTTRAIL_WORKERS=1` for in-memory sessions, snapshot holds, quotas, and rate limiting.
@@ -214,6 +241,10 @@ Runs as a non-root user with a read-only root filesystem, health checks, and per
   - Prompt-injection defenses (framing, sanitization, citation verification, secret redaction) are defense-in-depth, not a guarantee.
 
 ## Retrieval benchmark
+
+See the [current retrieval evaluation](docs/retrieval-evaluation.md) for the 80-question comparison on four repositories, including English and Hinglish queries, negative cases and multi-file limitations.
+
+### Historical embedding benchmark
 
 From one local Windows run ([docs/evaluation-milestone7.md](docs/evaluation-milestone7.md)) on **12 JS/TS files and 14 manually labeled queries** using cached `flax-sentence-embeddings/st-codesearch-distilroberta-base`:
 
@@ -231,6 +262,8 @@ From one local Windows run ([docs/evaluation-milestone7.md](docs/evaluation-mile
 | Guide | Contents |
 | --- | --- |
 | [docs/releases/0.6.2.md](docs/releases/0.6.2.md) | 0.6.2 changelog and known limitations |
+| [Repository Wiki](docs/wiki.md) | Quick vs. Detailed Wiki, cache behavior, diagrams and consent |
+| [Retrieval evaluation](docs/retrieval-evaluation.md) | What the retrieval comparisons measured |
 | [docs/sdk.md](docs/sdk.md) | Typed Python SDK reference & examples |
 | [docs/cli.md](docs/cli.md) | CLI commands, formats, and exit codes |
 | [docs/github.md](docs/github.md) | Public GitHub snapshot security model & limits |

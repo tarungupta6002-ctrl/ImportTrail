@@ -33,7 +33,9 @@ retrieval errors, or an existing export destination, and `3` when
 
 Pass `--lexical` to `rag index`, `rag search`, and `rag ask` to use the
 lightweight SQLite FTS5/BM25 + GraphRAG index without installing `importtrail[ml]`
-or downloading an embedding model:
+or downloading an embedding model. Run these commands in a project that defines
+`finalizeOrder`, or substitute a symbol from your project. Steps 1–3 stay local.
+Use the same provider and model for the preview and the optional remote request.
 
 ```powershell
 # 1. Build the lightweight lexical + graph index
@@ -43,11 +45,17 @@ importtrail-cli rag index . --lexical
 importtrail-cli rag search . "finalizeOrder" --lexical --graph --direction dependencies --hops 2 --limit 5
 
 # 3. Preview exact redacted excerpts & consent digests (zero LLM calls)
-importtrail-cli rag preview . "How does finalizeOrder work?" --graph --provider gemini --model gemini-2.0-flash
+importtrail-cli rag preview . "How does finalizeOrder work?" --graph --provider gemini --model gemini-3.1-flash-lite
+```
 
+Only continue if the preview is `ready` and you approve sharing the displayed
+excerpts. Configure the [server-side key](provider-env.md) and replace the
+three placeholders with values from that preview. The request may incur charges.
+
+```powershell
 # 4. Ask a remote provider with explicit consent and digest lock
 importtrail-cli rag ask . "How does finalizeOrder work?" --lexical --graph `
-  --provider gemini --model gemini-2.0-flash `
+  --provider gemini --model gemini-3.1-flash-lite `
   --consent-remote-source `
   --expected-snapshot-id SNAPSHOT_ID `
   --expected-evidence-digest EVIDENCE_DIGEST `
