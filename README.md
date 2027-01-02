@@ -110,6 +110,18 @@ Enter a public GitHub URL and optional branch or commit. Snapshots and source li
 
 **Quick Wiki** opens by default when the Wiki is enabled. **Detailed Wiki** groups files by feature, with a searchable sidebar, section links, source tables and expandable diagrams. On mobile, use **Features** and **Sections**. Press Escape to close a full-screen diagram before leaving Reader mode.
 
+#### Quick Wiki
+
+ImportTrail's own frontend has five code areas in this snapshot. Open **Api** to find the client and Wiki modules, or **Graph** to explore the layout code. This overview was built locally with AI generation disabled.
+
+![Quick Wiki overview of importtrail-web with navigation and five code areas](docs/images/wiki-quick-overview.png)
+
+#### Detailed Wiki
+
+Searching for `cart` in the commerce example finds both the interface and the Shopify modules. The selected **Cart** page links the generated explanation to specific lines in `actions.ts` and `modal.tsx`.
+
+![Detailed Wiki with five search matches, the Cart explanation, source citations and a module diagram](docs/images/wiki-detailed-cart.webp)
+
 **Cached** means the server reused the structure. An indicator such as `0/17 AI` means none of the 17 optional AI sections are loaded. Use **Refresh structure** to recompute the map. [See what gets saved and when generation costs apply](docs/wiki.md#what-gets-saved).
 
 | Example badge | What happened |
@@ -120,6 +132,38 @@ Enter a public GitHub URL and optional branch or commit. Snapshots and source li
 
 To pick up where you left off, analyze the same revision and choose **Load Detailed Wiki**. Compatible AI explanations can reload even after a structure refresh. Changes to the source evidence, model or prompt can invalidate an explanation. A cache entry can also expire. Loading a Wiki does not automatically generate missing explanations.
 
+#### Reader mode
+
+<details>
+<summary>Light theme · Cart actions and session persistence</summary>
+
+![Light Reader mode with a feature tree, the Cart article and an on-page outline](docs/images/wiki-reader-light.webp)
+
+</details>
+
+<details>
+<summary>Dark theme · Model pagination and dependencies</summary>
+
+![Dark Reader mode showing the pagination plugin citation and the relationship between data and infrastructure modules](docs/images/wiki-reader-dark.webp)
+
+</details>
+
+On mobile, open **Features** to find a page, then use **Sections** to jump within it.
+
+| Feature drawer | Cart in Reader mode |
+| :---: | :---: |
+| ![Mobile feature drawer with Cart selected](docs/images/wiki-mobile-features.webp) | ![Mobile Cart explanation with inline file and line references in dark mode](docs/images/wiki-mobile-reader.png) |
+
+#### Interactive diagrams
+
+Open **Full screen** to inspect how the layers connect. In this snapshot of ImportTrail's frontend, the solid lines count calls and the dashed lines show imports. In the Cart example, select a group in Studio to explore the individual modules.
+
+| Frontend architecture | Cart module dependencies |
+| :---: | :---: |
+| ![Full-screen architecture diagram of ImportTrail showing UI, data, logic and API layers](docs/images/wiki-architecture.png) | ![Interactive Cart diagram grouping nine UI modules, one logic module and three infrastructure modules](docs/images/wiki-cart-dependencies.webp) |
+
+The screenshots show static views. [Open Studio](https://importtrail.onrender.com/) to interact with the diagrams.
+
 ### Keyword search (FTS5 · BM25) & synced chat
 
 Build the lightweight keyword index from **either** ML insights or Codebase search and chat — both panels stay synchronized live without reloading or navigating away.
@@ -129,6 +173,10 @@ Build the lightweight keyword index from **either** ML insights or Codebase sear
 ### Ask a question in English or Hinglish
 
 Try `How does nanoid generate an ID?` and `nanoid ID kaise generate karta hai?` on the same snapshot. Choose **Preview evidence** and compare the files and line ranges. If the result is `insufficient_evidence`, check the revision and keyword index, then try a more specific function name. A `ready` preview means there is evidence to review. Check the cited lines before relying on the answer.
+
+In this example, the answer traces error handling from `dispatchRequest` to `formatError`. Use **View excerpt** to check a cited line or **Show in graph** to see how the files connect.
+
+![AI chat answer with source citations in router.ts and errors.ts, line ranges and links to inspect the evidence](docs/images/chat-cited-answer.webp)
 
 ### Hosted TF-IDF similarity, clusters & browser semantic search
 
