@@ -86,6 +86,11 @@ _COMPLEX_QUERY_RE = re.compile(
     r"checkout|transaction|frontend|backend|server action|api route|and|both)\b",
     re.IGNORECASE,
 )
+_ARCH_STARTUP_RE = re.compile(
+    r"\b(?:startup|start[- ]up|bootstrap\w*|initializ\w*|entry\s*point|ordered|order\s+at|"
+    r"mount(?:ed|ing)?|regist(?:er|ered|ration)|middleware\s+order)\b",
+    re.IGNORECASE,
+)
 
 
 def adaptive_budget(
@@ -97,6 +102,8 @@ def adaptive_budget(
     """Return ``(target_chars, target_tokens, max_items)`` scaled by question complexity."""
     if not _ENABLE_ADAPTIVE_PACK:
         return max_context_chars, max_input_tokens, MAX_ITEMS
+    if _ARCH_STARTUP_RE.search(query):
+        return min(max_context_chars, 28_000), min(max_input_tokens, MAX_INPUT_TOKENS), 16
     complex_q = bool(_COMPLEX_QUERY_RE.search(query)) or len(query.split()) >= 11
     if complex_q:
         return min(max_context_chars, 24_000), min(max_input_tokens, 7_200), 16
