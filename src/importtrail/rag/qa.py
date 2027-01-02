@@ -27,7 +27,7 @@ from importtrail.rag.config import KEY_VARIABLES, experimental_retrieval_enabled
 from importtrail.rag.graph_retrieval import GraphStep, TraversalDirection, retrieve_graph
 from importtrail.rag.llm import LLMMessage, LLMProvider, LLMProviderError
 from importtrail.rag.priority import package_scripts
-from importtrail.rag.retrieval import extract_query_terms, retrieve
+from importtrail.rag.retrieval import extract_query_terms, fresh_paths_memo, retrieve
 from importtrail.rag.route_facts import complete_paths, repository_routes, route_facts
 from importtrail.rag.semantic_fusion import (SemanticAssessment, SemanticCandidates,
                                              fuse_semantic_candidates)
@@ -1088,6 +1088,45 @@ def _build_evidence_bundle(
     effective_query = _condense_followup_query(question, history)
     qterms = _query_terms_set(effective_query)
     out_dir = resolved_direction if retrieval in ("graph", "lexical_graph", "browser_hybrid_graph") else None
+    with fresh_paths_memo():
+        return _build_evidence_bundle_inner(
+            index, question, embedding_provider,
+            retrieval=retrieval, history=history, limit=limit,
+            max_context_chars=max_context_chars, max_input_tokens=max_input_tokens,
+            direction=direction, max_hops=max_hops, seed_limit=seed_limit,
+            context_limit=context_limit, file_limit=file_limit,
+            hint_chunk_ids=hint_chunk_ids, repo_scope=repo_scope, semantic=semantic,
+            assessment=assessment, clean_hints=clean_hints,
+            resolved_direction=resolved_direction, effective_query=effective_query,
+            qterms=qterms, out_dir=out_dir,
+        )
+
+
+def _build_evidence_bundle_inner(
+    index: SQLiteIndex,
+    question: str,
+    embedding_provider: EmbeddingProvider | None,
+    *,
+    retrieval: RetrievalKind,
+    history: tuple[ConversationTurn, ...],
+    limit: int,
+    max_context_chars: int,
+    max_input_tokens: int | None,
+    direction: TraversalDirection | None,
+    max_hops: int,
+    seed_limit: int,
+    context_limit: int,
+    file_limit: int,
+    hint_chunk_ids: Iterable[str],
+    repo_scope: str,
+    semantic: SemanticCandidates | None,
+    assessment: SemanticAssessment | None,
+    clean_hints: tuple[str, ...],
+    resolved_direction: TraversalDirection,
+    effective_query: str,
+    qterms: set[str],
+    out_dir: TraversalDirection | None,
+) -> _EvidenceBundle:
     try:
         snapshot_id = compute_snapshot_id(index)
         valid_hint_ids: tuple[str, ...] = ()

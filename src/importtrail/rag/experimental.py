@@ -62,10 +62,14 @@ _HELPERS_CHARS = 2_000     # all helpers together, so that they cannot crowd out
 _OWN_CALL = re.compile(r"(?:(?<![\w$.#])|\bthis\.#?)([A-Za-z_$][\w$]*)\s*\(")
 _MACRO_SECTIONS = 1
 _MACRO_SUPPORT = 0.45      # share of the question a section must cover to join a code question
-# Internal DW-7.1 ablation toggles (default True; zero env var changes).
+# Internal DW-7.1 / DW-7.2 ablation toggles (default True; zero env var changes).
 _ENABLE_STRICT_JUNK_FILTER = True
 _ENABLE_ADAPTIVE_PACK = True
 _ENABLE_IMPL_OWNERSHIP = False
+_ENABLE_DW72_FUSION = True
+_ENABLE_DW72_MONOREPO = True
+_IMPORT_ONLY_LINE_RE = re.compile(r"^\s*(?:import\b|export\s+(?:type\s+)?\{|export\s+\*|const\s+\w+\s*=\s*require\(|//|\*|/\*|$)")
+_NON_CORE_MONOREPO_RE = re.compile(r"(^|/)(?:bench|benchmarks?|examples?|fixtures?|__mocks__|test-d)/", re.I)
 _COMPLEX_QUERY_RE = re.compile(
     r"\b(?:flow|end[- ]to[- ]end|lifecycle|across|between|calls?|callers?|depend\w*|"
     r"impact|breaks?|auth\w*|login|token|session|middleware|database|schema|migration|"
@@ -250,6 +254,17 @@ def search(index: SQLiteIndex, query: str, semantic: SemanticCandidates | None, 
     order = _rrf(chosen, keyword, list(cosine), expanded)
     priority = Priority((chunk.path for chunk in all_chunks), words)
     weight = {chunk_id: priority.weight(chunk.path) for chunk_id, chunk in chunks.items()}
+    if _ENABLE_DW72_MONOREPO and not keep_tests:
+        for cid, chunk in chunks.items():
+            if _NON_CORE_MONOREPO_RE.search(chunk.path):
+                weight[cid] *= 0.45
+    if _ENABLE_DW72_FUSION:
+        # Generic executable-code signal: gently dampen pure import/re-export barrel chunks
+        # relative to chunks containing executable statements (no filename/stem hardcoding).
+        for cid, chunk in chunks.items():
+            non_import = sum(1 for ln in chunk.text.splitlines()[:40] if not _IMPORT_ONLY_LINE_RE.match(ln))
+            if non_import == 0:
+                weight[cid] *= 0.65
     if _ENABLE_IMPL_OWNERSHIP and not re.search(r"\b(?:who calls|callers?|dependents?|consumers?|importers?|impact of|breaks? if|usages? of)\b", query, re.IGNORECASE):
         q_tokens = {tok.lower() for tok in _QUERY_TERMS.findall(query) if len(tok) >= 3}
         for cid, chunk in chunks.items():
@@ -266,18 +281,26 @@ def search(index: SQLiteIndex, query: str, semantic: SemanticCandidates | None, 
 
     if "hops" in COMPONENTS and order:
         links = _Links(index, chunks)
+        wants_callers = bool(re.search(r"\b(?:who calls|callers?|dependents?|consumers?|importers?|impact of|breaks? if|usages? of)\b", query, re.IGNORECASE))
         expanded_ids: set[str] = set()
         for _ in range(_HOPS):
             beam = [c for c in sorted(relevance, key=lambda c: (-relevance[c], c))
                     if c not in expanded_ids][:_BEAM]
             for parent in beam:
                 expanded_ids.add(parent)
-                scored = sorted(((table.support(c), c) for c in links.of(parent)),
+                neighbors = links.of(parent)
+                scored = sorted(((table.support(c), c) for c in neighbors),
                                 key=lambda pair: (-pair[0], pair[1]))
                 for support, linked in scored[:_FANOUT]:
                     if support < _LINKED_FLOOR and parent != order[0]:
                         continue
-                    value = relevance[parent] * (_DECAY + (1 - _DECAY) * support) * weight[linked]
+                    # Generic hub damping during expansion when query is not asking for callers/impact.
+                    hub = 1.0
+                    if _ENABLE_DW72_FUSION and not wants_callers:
+                        deg = len(links._calls.get(linked, ()))
+                        if deg > 6:
+                            hub = 1.0 / (1.0 + 0.12 * (deg - 6))
+                    value = relevance[parent] * (_DECAY + (1 - _DECAY) * support) * weight[linked] * hub
                     relevance[linked] = max(relevance.get(linked, 0.0), value)
 
     ranked = sorted(relevance, key=lambda c: (-relevance[c], c))[:2 * MAX_CANDIDATES]

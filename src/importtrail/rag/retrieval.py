@@ -1,6 +1,9 @@
 """Local lexical, semantic, and reciprocal-rank-fused code retrieval."""
 
 from collections import Counter
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from functools import lru_cache
 from hashlib import sha256
@@ -219,11 +222,38 @@ _GENERIC_COVERAGE_TERMS = frozenset({
     "step", "system", "test", "testing", "tests", "type", "types", "update", "user", "users",
     "util", "utils", "value", "values", "view", "work", "works",
 })
-_MID_SENTENCE_PROPER_RE = re.compile(r"(?<!^)(?<![.!?]\s)\b([A-Z][A-Za-z0-9]{2,})\b")
+# Common Hinglish/Hindi Romanized question words ignored during specificity checks (zero parity drift).
+_MULTILINGUAL_FILLER = frozenset({
+    "kaise", "kaisa", "kaisi", "kaha", "kahan", "kya", "kyu", "kyun", "kaun", "kab",
+    "hai", "hain", "hota", "hoti", "hote", "karta", "karti", "karte", "karna", "kare",
+    "kaam", "aur", "mein", "par", "se", "ko", "ka", "ki", "ke", "ye", "yeh", "wo", "woh",
+    "iske", "iska", "iski", "isme", "batao", "bataiye", "samjhao", "dikhao", "wala", "wali",
+})
+_MID_SENTENCE_PROPER_RE = re.compile(r"(?<!^)(?<![.!?]\s)\b([A-Z][A-Za-z0-9]{2,}(?:\.[A-Za-z0-9]+)?)\b")
 _VERBS_AFTER_START = frozenset({"What", "Where", "When", "Which", "How", "Why", "Who", "Does", "Do", "Did", "Can", "Will", "Would", "Could", "Should", "Explain", "Describe", "Show", "Find", "List", "Give", "Tell", "Are", "Is"})
 
-# Internal ablation toggle (default True; never reads production env vars).
+# Internal ablation toggles (default True; never reads production env vars).
 _ENABLE_SUFFICIENCY_GUARD = True
+_ENABLE_DW72_MONOREPO = True
+_ENABLE_DW72_DOTTED_PROPER = True
+
+# Per-request memoization for disk freshness checks so one query never re-hashes the whole repo 3-4x.
+_FRESH_MEMO: ContextVar[dict[tuple[str, int, str, str], tuple[set[str], set[str]]] | None] = ContextVar(
+    "_importtrail_fresh_memo", default=None
+)
+
+
+@contextmanager
+def fresh_paths_memo() -> Iterator[None]:
+    """Share disk freshness verification within a single retrieval/preview request."""
+    if _FRESH_MEMO.get() is not None:
+        yield
+        return
+    token = _FRESH_MEMO.set({})
+    try:
+        yield
+    finally:
+        _FRESH_MEMO.reset(token)
 
 
 def _repo_name_tokens(root: Path) -> set[str]:
@@ -258,10 +288,20 @@ def _insufficient_specificity(
     repo_toks = _repo_name_tokens(root)
     # Identify mid-sentence capitalized proper nouns (excluding start words & repo name).
     proper_labels: set[str] = set()
+    dotted_missing = 0
     stripped = query.strip()
     for match in _MID_SENTENCE_PROPER_RE.finditer(stripped):
         tok = match.group(1)
-        if tok in _VERBS_AFTER_START or tok.lower() in _STOP_WORDS:
+        if tok in _VERBS_AFTER_START or tok.lower() in _STOP_WORDS or tok.lower() in _MULTILINGUAL_FILLER:
+            continue
+        if _ENABLE_DW72_DOTTED_PROPER and "." in tok:
+            head, _tail = tok.split(".", 1)
+            head_low = head.lower()
+            if len(head_low) >= 3 and head_low not in repo_toks:
+                idx_head = concept_labels.index(head_low) if head_low in concept_labels else -1
+                if idx_head >= 0 and doc_freq[idx_head] == 0:
+                    dotted_missing += 1
+                    proper_labels.add(head_low)
             continue
         low = tok.lower()
         if low in repo_toks:
@@ -274,19 +314,18 @@ def _insufficient_specificity(
     ]
     matched_non_generic = [
         lbl for idx, lbl in enumerate(concept_labels)
-        if doc_freq[idx] > 0 and lbl not in _GENERIC_COVERAGE_TERMS and lbl not in repo_toks
+        if doc_freq[idx] > 0 and lbl not in _GENERIC_COVERAGE_TERMS and lbl not in _MULTILINGUAL_FILLER and lbl not in repo_toks
     ]
     missing_non_generic = [
         lbl for idx, lbl in enumerate(concept_labels)
-        if doc_freq[idx] == 0 and lbl not in _GENERIC_COVERAGE_TERMS and lbl not in repo_toks
+        if doc_freq[idx] == 0 and lbl not in _GENERIC_COVERAGE_TERMS and lbl not in _MULTILINGUAL_FILLER and lbl not in repo_toks
     ]
-    # 2+ absent proper nouns (e.g., two missing named concepts) -> insufficient evidence.
     if len(missing_proper) >= 2:
         return True
-    # 1 absent proper noun + almost no distinctive matched concepts (only generic words matched).
+    if _ENABLE_DW72_DOTTED_PROPER and dotted_missing >= 1 and len(matched_non_generic) <= 1:
+        return True
     if len(missing_proper) == 1 and len(matched_non_generic) <= 1:
         return True
-    # 1 absent proper noun + >=1 additional absent non-generic concept and <=2 distinctive hits.
     if len(missing_proper) == 1 and len(missing_non_generic) >= 2 and len(matched_non_generic) <= 2:
         return True
     return False
@@ -416,6 +455,11 @@ def _cosine(left: list[float], right: tuple[float, ...]) -> float:
 
 def _fresh_paths(root: Path, files: tuple[FileMetadata, ...]) -> tuple[set[str], set[str]]:
     """Compare current source bytes with the indexed hashes without following escapes."""
+    memo = _FRESH_MEMO.get()
+    memo_key = (str(root), len(files), files[0].content_hash if files else "", files[-1].content_hash if files else "")
+    if memo is not None and memo_key in memo:
+        v, s = memo[memo_key]
+        return set(v), set(s)
     valid: set[str] = set()
     stale: set[str] = set()
     try:
@@ -443,6 +487,8 @@ def _fresh_paths(root: Path, files: tuple[FileMetadata, ...]) -> tuple[set[str],
             valid.add(file.path)
         else:
             stale.add(file.path)
+    if memo is not None:
+        memo[memo_key] = (set(valid), set(stale))
     return valid, stale
 
 
@@ -683,8 +729,9 @@ def retrieve(index: SQLiteIndex, query: str, *, mode: RetrievalMode = "hybrid",
                     # Candidate selection: top weighted FTS5 recall matches plus path/symbol matches.
                     # Scoring uses body-only BM25 (fts_scores) so path/symbol bonuses are never double-counted.
                     concept_union = set().union(*concept_groups)
+                    cand_cap = min(400, max(180, len(chunks) // 10)) if _ENABLE_DW72_MONOREPO else 180
                     candidate_ids: set[str] = {
-                        cid for cid, _ in sorted(fts_recall_scores.items(), key=lambda kv: (-kv[1], kv[0]))[:180]
+                        cid for cid, _ in sorted(fts_recall_scores.items(), key=lambda kv: (-kv[1], kv[0]))[:cand_cap]
                     }
                     # Cheap lowercase substring pre-filter avoids tokenizing thousands of unrelated chunks.
                     for cid, chunk in chunks.items():

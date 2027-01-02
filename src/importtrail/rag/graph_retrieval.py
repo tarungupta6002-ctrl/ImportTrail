@@ -2,6 +2,7 @@
 
 from collections import defaultdict, deque
 from dataclasses import dataclass, replace
+from functools import lru_cache
 import math
 from pathlib import Path
 import re
@@ -204,7 +205,8 @@ _STOP = frozenset({
 })
 
 
-def _query_terms(text: str) -> set[str]:
+@lru_cache(maxsize=16_384)
+def _query_terms_cached(text: str) -> frozenset[str]:
     out: set[str] = set()
     for raw in _QUERY_TOKEN_RE.findall(text):
         low = raw.lower()
@@ -220,7 +222,11 @@ def _query_terms(text: str) -> set[str]:
                 pl = piece.lower()
                 if len(pl) >= 2 and pl not in _STOP:
                     out.add(pl)
-    return out
+    return frozenset(out)
+
+
+def _query_terms(text: str) -> set[str]:
+    return set(_query_terms_cached(text))
 
 
 def _hub_damp(degree: int) -> float:
