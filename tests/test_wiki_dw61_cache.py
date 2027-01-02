@@ -273,3 +273,29 @@ def test_postgres_dw61_structure_cache_restart_privacy_and_outage(
             assert "secretpw" not in str(exc.value)
     finally:
         postgres.close_pool()
+
+
+def test_structure_decode_rejects_gzip_bomb_and_corrupted_envelopes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Oversized decompressed payload must be rejected even if declared raw_bytes lies.
+    bomb_raw = b" " * 256_000
+    bomb_b64 = base64.b64encode(gzip.compress(bomb_raw, compresslevel=9)).decode("ascii")
+    monkeypatch.setenv("IMPORTTRAIL_WIKI_V2_MAX_RAW_STRUCTURE_BYTES", "65536")
+    assert (
+        wiki_v2_cache._decode_structure(
+            {
+                "encoding": "gzip+b64",
+                "v": wiki_v2_cache.STRUCTURE_CACHE_VERSION,
+                "raw_bytes": 10,
+                "data": bomb_b64,
+            }
+        )
+        is None
+    )
+    # Wrong version, wrong encoding, invalid base64, and non-dict JSON all return None cleanly.
+    assert wiki_v2_cache._decode_structure({"encoding": "raw", "v": wiki_v2_cache.STRUCTURE_CACHE_VERSION, "data": "e30="}) is None
+    assert wiki_v2_cache._decode_structure({"encoding": "gzip+b64", "v": "dw0.0", "data": "e30="}) is None
+    assert wiki_v2_cache._decode_structure({"encoding": "gzip+b64", "v": wiki_v2_cache.STRUCTURE_CACHE_VERSION, "data": "!!!not-b64!!!"}) is None
+    list_b64 = base64.b64encode(gzip.compress(b"[1,2,3]")).decode("ascii")
+    assert wiki_v2_cache._decode_structure({"encoding": "gzip+b64", "v": wiki_v2_cache.STRUCTURE_CACHE_VERSION, "data": list_b64}) is None

@@ -732,7 +732,11 @@ def get_wiki_v2_manifest(
                         "UPDATE wiki_v2_manifests SET last_accessed_at = %s WHERE repo = %s AND commit_sha = %s AND discovery_version = %s",
                         (now, repo, str(row[1]), discovery_version),
                     )
-                    return json.loads(row[0]), str(row[1])
+                    try:
+                        parsed = json.loads(row[0])
+                    except ValueError:
+                        return None
+                    return parsed, str(row[1])
     except PostgresUnavailableError:
         raise
     except Exception as exc:
@@ -825,7 +829,11 @@ def get_wiki_v2_section(
                         "UPDATE wiki_v2_sections SET last_accessed_at = %s WHERE repo = %s AND commit_sha = %s AND section_id = %s",
                         (now, repo, str(row[3]), str(row[4])),
                     )
-                    return json.loads(row[0]), str(row[1]), str(row[2]), str(row[3])
+                    try:
+                        parsed = json.loads(row[0])
+                    except ValueError:
+                        return None
+                    return parsed, str(row[1]), str(row[2]), str(row[3])
     except PostgresUnavailableError:
         raise
     except Exception as exc:
@@ -918,7 +926,11 @@ def get_wiki_v2_diagram(
                         "UPDATE wiki_v2_diagrams SET last_accessed_at = %s WHERE repo = %s AND commit_sha = %s AND section_id = %s AND diagram_type = %s",
                         (now, repo, str(row[3]), str(row[4]), diagram_type),
                     )
-                    return json.loads(row[0]), str(row[1]), str(row[2]), str(row[3])
+                    try:
+                        parsed = json.loads(row[0])
+                    except ValueError:
+                        return None
+                    return parsed, str(row[1]), str(row[2]), str(row[3])
     except PostgresUnavailableError:
         raise
     except Exception as exc:
@@ -1014,10 +1026,15 @@ def list_wiki_v2_sections_for_commit(
                        WHERE repo = %s AND commit_sha = %s AND model = %s""",
                     (repo, commit_sha, model),
                 )
-                return {
-                    str(sid): (json.loads(body), str(ck), str(res))
-                    for sid, body, ck, res in cur.fetchall()
-                }
+                out: dict[str, tuple[dict[str, Any], str, str]] = {}
+                for sid, body, ck, res in cur.fetchall():
+                    try:
+                        parsed = json.loads(body)
+                    except ValueError:
+                        continue
+                    if isinstance(parsed, dict):
+                        out[str(sid)] = (parsed, str(ck), str(res))
+                return out
     except PostgresUnavailableError:
         raise
     except Exception as exc:
@@ -1044,9 +1061,14 @@ def list_wiki_v2_diagrams_for_commit(
                     (repo, commit_sha, model),
                 )
                 for sid, dtype, ck, spec_json, res in cur.fetchall():
-                    out.setdefault(str(sid), []).append(
-                        (str(dtype), str(ck), json.loads(spec_json), str(res))
-                    )
+                    try:
+                        parsed = json.loads(spec_json)
+                    except ValueError:
+                        continue
+                    if isinstance(parsed, dict):
+                        out.setdefault(str(sid), []).append(
+                            (str(dtype), str(ck), parsed, str(res))
+                        )
         return out
     except PostgresUnavailableError:
         raise

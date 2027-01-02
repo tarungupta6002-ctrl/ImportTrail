@@ -20,6 +20,7 @@ from collections.abc import Iterable, Iterator, Mapping
 from contextlib import contextmanager
 import gzip
 from hashlib import sha256
+import io
 import json
 import os
 from pathlib import Path
@@ -41,6 +42,7 @@ _DEFAULT_MAX_TOTAL_BYTES = 50_000_000
 _DEFAULT_MAX_REPO_BYTES = 10_000_000
 _DEFAULT_MAX_ITEM_BYTES = 512_000
 _DEFAULT_MAX_STRUCTURE_BYTES = 2_000_000
+_DEFAULT_MAX_RAW_STRUCTURE_BYTES = 20_000_000
 
 
 class WikiV2CacheError(RuntimeError):
@@ -774,10 +776,27 @@ def _decode_structure(envelope: Mapping[str, Any]) -> dict[str, Any] | None:
     b64 = envelope.get("data")
     if not isinstance(b64, str) or not b64:
         return None
+    max_raw = _env_int(
+        "IMPORTTRAIL_WIKI_V2_MAX_RAW_STRUCTURE_BYTES",
+        _DEFAULT_MAX_RAW_STRUCTURE_BYTES,
+        minimum=1024,
+        maximum=50_000_000,
+    )
+    declared_raw = envelope.get("raw_bytes")
+    if declared_raw is not None:
+        try:
+            if int(declared_raw) < 0 or int(declared_raw) > max_raw:
+                return None
+        except (ValueError, TypeError):
+            return None
     try:
-        raw = gzip.decompress(base64.b64decode(b64.encode("ascii")))
+        compressed = base64.b64decode(b64.encode("ascii"), validate=True)
+        with gzip.GzipFile(fileobj=io.BytesIO(compressed), mode="rb") as gz:
+            raw = gz.read(max_raw + 1)
+        if len(raw) > max_raw:
+            return None
         decoded = json.loads(raw.decode("utf-8"))
-    except (ValueError, OSError):
+    except (ValueError, OSError, EOFError):
         return None
     return decoded if isinstance(decoded, dict) else None
 
