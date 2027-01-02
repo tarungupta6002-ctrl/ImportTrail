@@ -109,6 +109,7 @@ def test_adversarial_unsupported_and_mixed_multihop_queries(
             max_context_chars=32000,
         )
         assert lc.status == "insufficient_evidence"
+        # Quoted absent symbol must NOT be silently discarded
         quoted_neg = qa.preview_codebase_evidence(
             cidx,
             "How does 'nonExistentWidgetXyz' update the cart total?",
@@ -117,6 +118,17 @@ def test_adversarial_unsupported_and_mixed_multihop_queries(
             max_context_chars=32000,
         )
         assert quoted_neg.status == "insufficient_evidence"
+        # Exact symbol paired with a single capitalized format/value token (e.g. NaN, JSON)
+        # remains answerable, whereas 2+ absent proper nouns stay rejected.
+        exact_single_tok = qa.preview_codebase_evidence(
+            cidx,
+            "How does addCartItem guard against NaN?",
+            retrieval="lexical_graph",
+            limit=6,
+            max_context_chars=32000,
+        )
+        assert exact_single_tok.status == "ready"
+        assert exact_single_tok.evidence[0]["symbol_name"] == "addCartItem"
 
     with open_lexical_index(tmp_path / "r_adv", database_path=db) as idx:
         # 1. Mixed-language multi-hop positive query succeeds and finds cart + api!

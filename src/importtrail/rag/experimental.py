@@ -71,6 +71,8 @@ _ENABLE_DW72_MONOREPO = True
 _ENABLE_DW75_MODULE_DEFS = False
 _ENABLE_DW75_ENTRYPOINT_HOPS = False
 _ENABLE_DW751_SPARE_MOD_DEFS = False
+_ENABLE_DW752_REDUNDANCY_REPLACE = True
+_ENABLE_DW752_ADAPTIVE_ITEMS = False
 _IMPORT_ONLY_LINE_RE = re.compile(r"^\s*(?:import\b|export\s+(?:type\s+)?\{|export\s+\*|const\s+\w+\s*=\s*require\(|//|\*|/\*|$)")
 
 
@@ -633,4 +635,116 @@ def pack(candidates: list[Any], qterms: set[str], max_chars: int, max_input_toke
                 packed.append((item, candidate))
                 packed_ids.add(chunk.id)
                 used += len(code)
+    # DW-7.5.2 (redundancy replace ON, adaptive items OFF): preserve compact module-level definitions belonging
+    # to already-packed top-3 files without displacing unique symbols or breaking multi-file chains.
+    if (_ENABLE_DW752_REDUNDANCY_REPLACE or _ENABLE_DW752_ADAPTIVE_ITEMS) and packed:
+        top_packed_paths = {item["path"] for item, _ in packed[:3]}
+        packed_ids = {cand[0].id for _, cand in packed}
+
+        def _eligible_mod_defs() -> list[tuple[Any, Any, str]]:
+            found: list[tuple[Any, Any, str]] = []
+            for candidate in candidates:
+                chunk, *context = candidate
+                if chunk.id in packed_ids or chunk.kind != "module" or chunk.path not in top_packed_paths:
+                    continue
+                span = chunk.end_line - chunk.start_line + 1
+                if span > 80 or len(chunk.text) > 2_400 or _is_import_only_chunk(chunk):
+                    continue
+                c_len = max(1, span)
+                if any(
+                    item["path"] == chunk.path
+                    and (min(chunk.end_line, item["end_line"]) - max(chunk.start_line, item["start_line"]) + 1)
+                    >= 0.70 * c_len
+                    for item, _ in packed
+                ):
+                    continue
+                piece = excerpt(chunk, qterms, len(chunk.text))
+                if piece is None:
+                    continue
+                found.append((candidate, piece, clean(piece[0], multiline=True)))
+            return found
+
+        def _term_set(text: str) -> set[str]:
+            return {tok.lower() for tok in _QUERY_TERMS.findall(text)} & qterms
+
+        mod_defs = _eligible_mod_defs()
+        if _ENABLE_DW752_ADAPTIVE_ITEMS and mod_defs:
+            extra_cap = min(MAX_ITEMS, cap_items + 2)
+            for candidate, piece, code in mod_defs:
+                if len(packed) >= extra_cap:
+                    break
+                cur_tokens = budgeted(total_tokens([i for i, _ in packed]))
+                if max_input_tokens - cur_tokens < 400 or used + len(code) > max_chars:
+                    continue
+                chunk, *context = candidate
+                item = build_item(f"E{len(packed) + 1}", chunk, *context, code, piece[1])
+                if budgeted(total_tokens([i for i, _ in packed] + [item])) <= max_input_tokens:
+                    packed.append((item, candidate))
+                    packed_ids.add(chunk.id)
+                    used += len(code)
+        elif _ENABLE_DW752_REDUNDANCY_REPLACE and mod_defs:
+            # Replace only a genuinely redundant tail chunk (same file has >=2 packed chunks AND
+            # chunk adds zero novel query terms beyond the other packed chunks in that same file).
+            by_file: dict[str, list[int]] = {}
+            for idx, (item, _c) in enumerate(packed):
+                by_file.setdefault(item["path"], []).append(idx)
+            replaced = 0
+            for candidate, piece, code in mod_defs[:2]:
+                if len(packed) < cap_items and used + len(code) <= max_chars:
+                    chunk, *context = candidate
+                    item = build_item(f"E{len(packed) + 1}", chunk, *context, code, piece[1])
+                    if budgeted(total_tokens([i for i, _ in packed] + [item])) <= max_input_tokens:
+                        packed.append((item, candidate))
+                        packed_ids.add(chunk.id)
+                        used += len(code)
+                        continue
+                victim_idx: int | None = None
+                top_code_blob = "\n".join(it.get("code", "") for it, _ in packed[:6])
+                for idx in range(len(packed) - 1, 5, -1):
+                    v_item, _vc = packed[idx]
+                    v_path = v_item["path"]
+                    if v_path in top_packed_paths or len(by_file.get(v_path, ())) < 2:
+                        continue
+                    # Never evict a chunk that carries a verified graph edge or call chain.
+                    if v_item.get("graph_evidence") or v_item.get("call_edges"):
+                        continue
+                    v_sym = v_item.get("symbol_name")
+                    # Never evict a unique symbol referenced directly inside leading evidence.
+                    if v_sym and len(v_sym) >= 3 and re.search(rf"\b{re.escape(v_sym)}\b", top_code_blob):
+                        continue
+                    v_terms = _term_set(v_item.get("code", ""))
+                    other_terms: set[str] = set()
+                    vs, ve = int(v_item["start_line"]), int(v_item["end_line"])
+                    v_span = max(1, ve - vs + 1)
+                    overlaps_peer = False
+                    for oidx in by_file[v_path]:
+                        if oidx == idx:
+                            continue
+                        o_item = packed[oidx][0]
+                        other_terms |= _term_set(o_item.get("code", ""))
+                        os_, oe = int(o_item["start_line"]), int(o_item["end_line"])
+                        if min(ve, oe) - max(vs, os_) + 1 >= 0.5 * v_span:
+                            overlaps_peer = True
+                    # Zero novel query terms alone is NOT sufficient: require either >=50% line
+                    # overlap with a same-file peer OR an unreferenced compact helper/wrapper.
+                    if v_terms <= other_terms and (overlaps_peer or v_span <= 15):
+                        victim_idx = idx
+                        break
+                if victim_idx is None:
+                    continue
+                chunk, *context = candidate
+                trial = list(packed)
+                new_item = build_item(f"E{victim_idx + 1}", chunk, *context, code, piece[1])
+                old_len = len(trial[victim_idx][0].get("code", ""))
+                trial[victim_idx] = (new_item, candidate)
+                if used - old_len + len(code) <= max_chars and budgeted(total_tokens([i for i, _ in trial])) <= max_input_tokens:
+                    packed = trial
+                    packed_ids.add(chunk.id)
+                    used = used - old_len + len(code)
+                    by_file = {}
+                    for i2, (it2, _c2) in enumerate(packed):
+                        by_file.setdefault(it2["path"], []).append(i2)
+                    replaced += 1
+            if replaced:
+                packed = [({**it, "id": f"E{i + 1}"}, cand) for i, (it, cand) in enumerate(packed)]
     return packed

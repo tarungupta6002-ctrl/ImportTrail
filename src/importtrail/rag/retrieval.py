@@ -307,6 +307,8 @@ def _insufficient_specificity(
     concept_labels: list[str],
     doc_freq: Counter[int],
     all_chunks_lower_cache: str | None = None,
+    *,
+    has_exact_name: bool = False,
 ) -> bool:
     """Reject queries whose distinctive proper nouns / rare terms have zero repo support.
 
@@ -354,6 +356,11 @@ def _insufficient_specificity(
         return True
     if _ENABLE_DW72_DOTTED_PROPER and dotted_missing >= 1 and len(matched_non_generic) <= 1:
         return True
+    # When the query names an exact repository symbol, a single missing capitalized
+    # token may legitimately be a language value, protocol, or format (e.g. NaN, JSON).
+    # Keep rejecting 2+ absent proper nouns and dotted absent references above.
+    if has_exact_name:
+        return False
     if len(missing_proper) == 1 and len(matched_non_generic) <= 1:
         return True
     if len(missing_proper) == 1 and len(missing_non_generic) >= 2 and len(matched_non_generic) <= 2:
@@ -993,7 +1000,10 @@ def retrieve(index: SQLiteIndex, query: str, *, mode: RetrievalMode = "hybrid",
                     # Never let a valid symbol name bypass absent proper-noun / technology
                     # checks (e.g. "How does addCartItem publish Kafka events to Stripe?").
                     if (require_coverage and ranked
-                            and _insufficient_specificity(query, root, concept_groups, concept_labels, corpus_doc_freq)):
+                            and _insufficient_specificity(
+                                query, root, concept_groups, concept_labels, corpus_doc_freq,
+                                has_exact_name=has_exact_name,
+                            )):
                         ranked = []
                     # Contextual denominator adjustment: drop Romanized Hinglish grammar words
                     # and discourse framing words ONLY when they have zero corpus occurrences and
