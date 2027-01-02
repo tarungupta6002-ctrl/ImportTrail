@@ -354,4 +354,35 @@ describe('DetailedWikiView (Phase DW-6)', () => {
     expect(screen.getByText('publicFn3')).toBeInTheDocument();
     expect(screen.queryByText('publicFn4')).not.toBeInTheDocument();
   });
+
+  it('displays owner/repo displayName instead of internal gh: token and supports force refresh', async () => {
+    vi.mocked(readDetailedWiki).mockResolvedValue({
+      ...SAMPLE_WIKI,
+      cache: {
+        status: 'hit',
+        source: 'postgres',
+        hit_commit: 'abc123def456',
+        ai_sections_loaded: 0,
+        ai_diagrams_loaded: 0,
+        build_ms: 84.2,
+      },
+    });
+    const onIndex = vi.fn().mockResolvedValue({ indexed: true });
+    render(
+      <DetailedWikiView
+        root="gh:a6d73bdbf7afd1cc17f8659188f6645f4"
+        displayName="acme/widgets"
+        model="gemini-3.1-flash-lite"
+        reason={null}
+        onRunLexicalIndex={onIndex}
+      />,
+    );
+    fireEvent.click(screen.getAllByRole('button', { name: 'Load Detailed Wiki' })[0]);
+    await waitFor(() => expect(screen.getByText('acme/widgets')).toBeInTheDocument());
+    expect(screen.queryByText(/gh:a6d73/)).not.toBeInTheDocument();
+    expect(screen.getByText(/Cached · 84ms/i)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh structure' }));
+    await waitFor(() => expect(readDetailedWiki).toHaveBeenLastCalledWith('gh:a6d73bdbf7afd1cc17f8659188f6645f4', true));
+  });
 });

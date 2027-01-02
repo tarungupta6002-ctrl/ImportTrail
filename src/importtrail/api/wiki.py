@@ -28,6 +28,10 @@ class WikiGenerateRequest(WikiRequest):
     consent_share: bool = False
 
 
+class DetailedWikiReadRequest(WikiRequest):
+    refresh: bool = False
+
+
 class DetailedWikiPreviewRequest(WikiRequest):
     feature_ids: list[str] | None = Field(default=None, max_length=200)
     include_subfeatures: bool = False
@@ -177,11 +181,31 @@ def create_wiki_router(hold_root: Callable[[str, Request], AbstractContextManage
     # --- Detailed Wiki v2 endpoints (gated behind IMPORTTRAIL_WIKI_DETAILED=1) -----------------
 
     @router.post("/v2")
-    async def read_v2(payload: WikiRequest, request: Request) -> dict[str, Any]:
+    async def read_v2(payload: DetailedWikiReadRequest, request: Request) -> dict[str, Any]:
+        if not wiki.wiki_enabled() or not detailed_wiki_enabled():
+            raise HTTPException(status_code=404, detail="Detailed Wiki is not enabled.")
         model, _reason = wiki_model()
-        return await with_detailed_plan(
-            payload.path, request, lambda plan, idx: wiki_v2.read_detailed_wiki(plan, idx, model=model)
-        )
+
+        def run() -> Any:
+            with hold_root(payload.path, request) as root:
+                if not lexical_index_status(root)["indexed"]:
+                    raise HTTPException(status_code=409, detail="Index this repository first.")
+                with open_lexical_index(root) as index:
+                    snap_id = wiki_v2.compute_snapshot_id(index)
+                    key = wiki.repository_key(root, snap_id)
+                    if not wiki.verify_public(github_client(), key):
+                        raise HTTPException(status_code=403, detail="Could not confirm that this repository is public.")
+                    return wiki_v2.read_detailed_wiki_cached(index, model=model, refresh=payload.refresh)
+
+        try:
+            return await run_in_threadpool(run)
+        except wiki.WikiError as error:
+            headers = {"Retry-After": str(error.retry_after)} if error.retry_after else None
+            raise HTTPException(status_code=error.status_code, detail=str(error), headers=headers) from error
+        except HTTPException:
+            raise
+        except (OSError, ValueError, RuntimeError) as error:
+            raise HTTPException(status_code=422, detail="Detailed Wiki could not be built for this repository.") from error
 
     @router.post("/v2/preview")
     async def preview_v2(payload: DetailedWikiPreviewRequest, request: Request) -> dict[str, Any]:

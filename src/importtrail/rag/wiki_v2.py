@@ -19,6 +19,7 @@ import json
 from pathlib import Path
 import re
 import threading
+import time
 from typing import Any
 
 from importtrail.ml.models import Chunk
@@ -110,6 +111,7 @@ class _SingleFlight:
 
 
 _BATCH_FLIGHT = _SingleFlight()
+_READ_FLIGHT = _SingleFlight()
 
 
 @dataclass(frozen=True, slots=True)
@@ -249,9 +251,13 @@ def build_detailed_plan(index: SQLiteIndex) -> DetailedPlan:
                 )
 
     # 3. ALL discovered features & subfeatures (zero silent drops!)
+    # Compute symbol edges ONCE across the entire repository instead of once per page!
+    shared_sym_edges = wiki_sections.extract_symbol_edges(index)
     for node in report.features:
         sections = wiki_sections.plan_feature_sections(report, node, chunks)
-        diags = wiki_diagrams.build_feature_diagrams(report, node, index, sections)
+        diags = wiki_diagrams.build_feature_diagrams(
+            report, node, index, sections, chunks=chunks, sym_edges=shared_sym_edges
+        )
         pages.append(
             DetailedPageSpec(
                 page_id=node.id,
@@ -271,7 +277,9 @@ def build_detailed_plan(index: SQLiteIndex) -> DetailedPlan:
         )
         for sub in node.subfeatures:
             sub_sections = wiki_sections.plan_feature_sections(report, sub, chunks)
-            sub_diags = wiki_diagrams.build_feature_diagrams(report, sub, index, sub_sections)
+            sub_diags = wiki_diagrams.build_feature_diagrams(
+                report, sub, index, sub_sections, chunks=chunks, sym_edges=shared_sym_edges
+            )
             pages.append(
                 DetailedPageSpec(
                     page_id=sub.id,
@@ -645,6 +653,269 @@ def read_detailed_wiki(
         },
         "pages": out_pages,
     }
+
+
+def _edges_to_compact(edges: Iterable[wiki_discover.CrossLayerEdge]) -> list[list[Any]]:
+    return [[e.source, e.target, e.kind, e.source_layer, e.target_layer, e.detail, e.line] for e in edges]
+
+
+def _edges_from_compact(rows: Iterable[Any]) -> tuple[wiki_discover.CrossLayerEdge, ...]:
+    out: list[wiki_discover.CrossLayerEdge] = []
+    for row in rows:
+        if isinstance(row, (list, tuple)) and len(row) >= 5:
+            out.append(
+                wiki_discover.CrossLayerEdge(
+                    source=str(row[0]),
+                    target=str(row[1]),
+                    kind=str(row[2]),
+                    source_layer=str(row[3]),
+                    target_layer=str(row[4]),
+                    detail=str(row[5]) if len(row) > 5 and row[5] is not None else "",
+                    line=int(row[6]) if len(row) > 6 and row[6] is not None else 0,
+                )
+            )
+    return tuple(out)
+
+
+def _strip_pages_for_cache(pages: Iterable[Mapping[str, Any]]) -> list[dict[str, Any]]:
+    """Persist ONLY deterministic structure (zero AI prose, zero raw citation code)."""
+    out: list[dict[str, Any]] = []
+    for page in pages:
+        secs: list[dict[str, Any]] = []
+        for sec in page.get("sections") or ():
+            det_diags = [
+                d for d in (sec.get("diagrams") or ())
+                if str(d.get("source_mode", "deterministic")) != "ai_structured"
+            ]
+            secs.append({
+                "section_id": sec["section_id"],
+                "kind": sec["kind"],
+                "title": sec["title"],
+                "level": sec["level"],
+                "files": list(sec.get("files") or ()),
+                "suggested_diagrams": list(sec.get("suggested_diagrams") or ()),
+                "has_table": bool(sec.get("has_table")),
+                "requires_ai": bool(sec.get("requires_ai")),
+                "table": sec.get("table"),
+                "diagrams": det_diags,
+            })
+        out.append({
+            "page_id": page["page_id"],
+            "title": page["title"],
+            "domain": page["domain"],
+            "level": page["level"],
+            "tier": page["tier"],
+            "page_group": page["page_group"],
+            "parent_id": page.get("parent_id"),
+            "files": list(page.get("files") or ()),
+            "shared_files": list(page.get("shared_files") or ()),
+            "routes": list(page.get("routes") or ()),
+            "related_ids": list(page.get("related_ids") or ()),
+            "sections": secs,
+        })
+    return out
+
+
+def _attach_ai_from_batch_cache(
+    base: Mapping[str, Any],
+    *,
+    repo: str,
+    commit_sha: str,
+    root: Path,
+    model: str | None,
+    index: SQLiteIndex,
+    verified_edges: Iterable[wiki_discover.CrossLayerEdge],
+) -> tuple[dict[str, Any], int, int]:
+    """Hydrate deterministic diagrams & attach cached AI prose/diagrams in 2 SQL queries total."""
+    pages_in = base.get("pages") or []
+    sec_rows: dict[str, tuple[dict[str, Any], str, str]] = {}
+    diag_rows: dict[str, list[tuple[str, str, dict[str, Any], str]]] = {}
+    if model:
+        try:
+            sec_rows = wiki_v2_cache.list_sections_for_commit(repo=repo, commit_sha=commit_sha, model=model)
+            diag_rows = wiki_v2_cache.list_diagrams_for_commit(repo=repo, commit_sha=commit_sha, model=model)
+        except wiki_v2_cache.WikiV2CacheError as exc:
+            raise wiki.WikiError(str(exc), exc.status_code) from exc
+
+    # Extract symbol edges lazily ONCE only if cached AI diagrams actually need re-validation!
+    intra_syms: set[tuple[str, str, str]] | None = None
+    if diag_rows:
+        intra_syms = wiki_sections.extract_symbol_edges(index)[0]
+
+    total_ai = 0
+    cached_ai = 0
+    ai_diags_loaded = 0
+    out_pages: list[dict[str, Any]] = []
+    file_cache: dict[str, list[str] | None] = {}
+
+    for page in pages_in:
+        out_secs: list[dict[str, Any]] = []
+        for sec in page.get("sections") or ():
+            sid = str(sec["section_id"])
+            req_ai = bool(sec.get("requires_ai"))
+            if req_ai:
+                total_ai += 1
+            det_diags = [
+                wiki_v2_cache.rehydrate_citations(d, root, file_cache=file_cache)
+                for d in (sec.get("diagrams") or ())
+                if isinstance(d, Mapping)
+            ]
+            seen_ids = {str(d.get("id")) for d in det_diags if d.get("id")}
+            seen_sigs = {
+                (str(d.get("type") or ""), str(d.get("title") or "").strip().lower())
+                for d in det_diags
+            }
+
+            content: dict[str, Any] | None = None
+            if req_ai and sid in sec_rows:
+                raw_body, _ck, row_res = sec_rows[sid]
+                if row_res == RESOLVER_VERSION:
+                    content = wiki_v2_cache.rehydrate_citations(raw_body, root, file_cache=file_cache)
+                    cached_ai += 1
+                    for _dtype, _dck, dspec, dres in diag_rows.get(sid, ()):
+                        if dres != RESOLVER_VERSION:
+                            continue
+                        hydrated = wiki_v2_cache.rehydrate_citations(dspec, root, file_cache=file_cache)
+                        ok, _errs = wiki_diagrams.validate_diagram_ir(
+                            hydrated,
+                            verified_edges=verified_edges,
+                            verified_symbol_edges=intra_syms,
+                        )
+                        if not ok:
+                            continue
+                        did = str(hydrated.get("id") or "")
+                        dsig = (str(hydrated.get("type") or ""), str(hydrated.get("title") or "").strip().lower())
+                        if did in seen_ids or dsig in seen_sigs:
+                            continue
+                        seen_ids.add(did)
+                        seen_sigs.add(dsig)
+                        det_diags.append(hydrated)
+                        ai_diags_loaded += 1
+
+            out_secs.append({**sec, "content": content, "diagrams": det_diags})
+        out_pages.append({**page, "sections": out_secs})
+
+    result = {
+        "mode": "detailed",
+        "commit": commit_sha,
+        "shared": bool(base.get("shared", False)),
+        "archetypes": dict(base.get("archetypes") or {}),
+        "excluded_counts": dict(base.get("excluded_counts") or {}),
+        "missing_core_files": list(base.get("missing_core_files") or ()),
+        "progress": {"cached_sections": cached_ai, "total_ai_sections": total_ai},
+        "pages": out_pages,
+    }
+    return result, cached_ai, ai_diags_loaded
+
+
+def read_detailed_wiki_cached(
+    index: SQLiteIndex,
+    *,
+    model: str | None = None,
+    settings: Mapping[str, Any] | None = None,
+    refresh: bool = False,
+) -> dict[str, Any]:
+    """Read Detailed Wiki using persistent gzip structure caching & single-flight coalescing.
+
+    Invariants:
+    - Fast path skips discovery, section planning, and diagram building completely on cache hit.
+    - Raw citation source code is NEVER stored in the structure cache; rehydrated from local snapshot.
+    - Cached AI prose & diagrams load in 2 batched queries and are re-validated before return.
+    - Cross-commit AI reuse remains active when source evidence is unchanged.
+    - ``refresh=True`` forces a fresh structure rebuild without losing valid AI explanations.
+    """
+    t0 = time.perf_counter()
+    root = Path(index.metadata.repository_root)
+    with index.snapshot():
+        indexed = index.list_files()
+    hashes = {f.path: f.content_hash for f in indexed}
+    snap_id = compute_snapshot_id(index)
+    key = wiki.repository_key(root, snap_id)
+    fp = wiki_v2_cache.manifest_fingerprint(hashes)
+    source = "postgres" if wiki_v2_cache._pg.is_postgres_configured() else "sqlite"
+    shash = wiki_v2_cache.generation_settings_hash(settings)
+    flight_key = ("read_v2", key.repo, key.commit, fp, model or "", shash, bool(refresh))
+
+    def _run() -> dict[str, Any]:
+        if not refresh:
+            try:
+                hit = wiki_v2_cache.get_structure(repo=key.repo, commit_sha=key.commit, fingerprint=fp)
+            except wiki_v2_cache.WikiV2CacheError as exc:
+                raise wiki.WikiError(str(exc), exc.status_code) from exc
+            if hit is not None:
+                cached_struct, hit_commit = hit
+                edges = _edges_from_compact(cached_struct.get("edges") or ())
+                assembled, ai_secs, ai_diags = _attach_ai_from_batch_cache(
+                    cached_struct,
+                    repo=key.repo,
+                    commit_sha=key.commit,
+                    root=root,
+                    model=model,
+                    index=index,
+                    verified_edges=edges,
+                )
+                assembled["cache"] = {
+                    "status": "hit",
+                    "source": source,
+                    "hit_commit": hit_commit,
+                    "ai_sections_loaded": ai_secs,
+                    "ai_diagrams_loaded": ai_diags,
+                    "build_ms": round((time.perf_counter() - t0) * 1000, 1),
+                }
+                return assembled
+
+        plan = build_detailed_plan(index)
+        has_ai = False
+        if model:
+            try:
+                has_ai = wiki_v2_cache.has_any_sections(repo=plan.key.repo, model=model)
+            except wiki_v2_cache.WikiV2CacheError as exc:
+                raise wiki.WikiError(str(exc), exc.status_code) from exc
+        # Skip 400+ redundant build_section_payload() calls when repo has ZERO cached AI sections;
+        # still invoke read_detailed_wiki() when AI exists so cross-commit reuse works identically.
+        full = read_detailed_wiki(plan, index, model=model if has_ai else None, settings=settings)
+        struct_payload = {
+            "shared": bool(plan.key.shared),
+            "archetypes": full["archetypes"],
+            "excluded_counts": full["excluded_counts"],
+            "missing_core_files": full["missing_core_files"],
+            "edges": _edges_to_compact(plan.report.cross_layer_edges),
+            "pages": _strip_pages_for_cache(full["pages"]),
+        }
+        stored_bytes = 0
+        try:
+            stored_bytes = wiki_v2_cache.store_structure(
+                repo=plan.key.repo,
+                commit_sha=plan.key.commit,
+                fingerprint=plan.fingerprint,
+                payload=struct_payload,
+            )
+        except wiki_v2_cache.WikiV2CacheError:
+            pass
+        ai_secs = int(full["progress"]["cached_sections"])
+        ai_diags = sum(
+            1
+            for pg in full["pages"]
+            for sec in pg["sections"]
+            for d in sec["diagrams"]
+            if d.get("source_mode") == "ai_structured"
+        )
+        full["cache"] = {
+            "status": "refreshed" if refresh else "miss",
+            "source": source,
+            "hit_commit": plan.key.commit,
+            "stored_bytes": stored_bytes,
+            "ai_sections_loaded": ai_secs,
+            "ai_diagrams_loaded": ai_diags,
+            "build_ms": round((time.perf_counter() - t0) * 1000, 1),
+        }
+        return full
+
+    result, coalesced = _READ_FLIGHT.run(flight_key, _run)
+    if coalesced:
+        result = dict(result)
+        result["cache"] = {**(result.get("cache") or {}), "coalesced": True}
+    return result
 
 
 def _cost_estimate(input_tokens: int, max_output_tokens: int) -> dict[str, float]:

@@ -213,6 +213,7 @@ export function WikiPanel({ root, github, onRunLexicalIndex, onSelectFile }: Pro
       {mode === 'detailed' && config.detailed_enabled ? (
         <DetailedWikiView
           root={root}
+          displayName={github ? `${github.owner}/${github.repo}` : undefined}
           model={config.model}
           reason={config.reason}
           onRunLexicalIndex={onRunLexicalIndex}

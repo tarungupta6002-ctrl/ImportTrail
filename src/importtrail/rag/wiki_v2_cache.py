@@ -15,8 +15,10 @@ Privacy, safety, and compatibility invariants:
 
 from __future__ import annotations
 
+import base64
 from collections.abc import Iterable, Iterator, Mapping
 from contextlib import contextmanager
+import gzip
 from hashlib import sha256
 import json
 import os
@@ -31,12 +33,14 @@ from importtrail.rag.wiki_discover import CrossLayerEdge
 from importtrail.resolver import RESOLVER_VERSION
 
 DISCOVERY_VERSION = "dw2.1"
+STRUCTURE_CACHE_VERSION = "dw6.1"
 PROMPT_VERSION = "dw2.1"
 
 _DEFAULT_RETENTION_DAYS = 90
 _DEFAULT_MAX_TOTAL_BYTES = 50_000_000
 _DEFAULT_MAX_REPO_BYTES = 10_000_000
 _DEFAULT_MAX_ITEM_BYTES = 512_000
+_DEFAULT_MAX_STRUCTURE_BYTES = 2_000_000
 
 
 class WikiV2CacheError(RuntimeError):
@@ -162,7 +166,12 @@ def diagram_cache_key(
 # --- Citation rehydration (local snapshot only, traversal-protected) ---------------------------
 
 
-def rehydrate_citations(body: Mapping[str, Any], root: Path) -> dict[str, Any]:
+def rehydrate_citations(
+    body: Mapping[str, Any],
+    root: Path,
+    *,
+    file_cache: dict[str, list[str] | None] | None = None,
+) -> dict[str, Any]:
     """Restore citation ``code`` snippets from the active local repository snapshot."""
     hydrated = dict(body)
     citations = hydrated.get("citations")
@@ -182,10 +191,20 @@ def rehydrate_citations(body: Mapping[str, Any], root: Path) -> dict[str, Any]:
         ranges = entry.get("excerpt_ranges")
         snippet = ""
         if rel_path and isinstance(ranges, list) and ranges:
-            try:
-                target = (root / rel_path).resolve()
-                if target.is_relative_to(root_resolved) and target.is_file():
-                    lines = target.read_text(encoding="utf-8", errors="replace").splitlines()
+            lines: list[str] | None = None
+            if file_cache is not None and rel_path in file_cache:
+                lines = file_cache[rel_path]
+            else:
+                try:
+                    target = (root / rel_path).resolve()
+                    if target.is_relative_to(root_resolved) and target.is_file():
+                        lines = target.read_text(encoding="utf-8", errors="replace").splitlines()
+                except (OSError, ValueError, TypeError):
+                    lines = None
+                if file_cache is not None:
+                    file_cache[rel_path] = lines
+            if lines is not None:
+                try:
                     chunks: list[str] = []
                     for span in ranges:
                         if isinstance(span, (list, tuple)) and len(span) == 2:
@@ -194,8 +213,8 @@ def rehydrate_citations(body: Mapping[str, Any], root: Path) -> dict[str, Any]:
                             if start <= end:
                                 chunks.append("\n".join(lines[start - 1 : end]))
                     snippet = "\n...\n".join(chunks)
-            except (OSError, ValueError, TypeError):
-                snippet = ""
+                except (ValueError, TypeError):
+                    snippet = ""
         entry["code"] = snippet
         out.append(entry)
     hydrated["citations"] = out
@@ -734,6 +753,221 @@ def list_section_diagrams(
                 (now, *key_tuple),
             )
     return matched
+
+
+def _encode_structure(payload: Mapping[str, Any]) -> dict[str, Any]:
+    """Strip ALL raw citation code and gzip-compress deterministic Wiki structure JSON."""
+    sanitized = _pg.strip_citation_code(payload)
+    raw = json.dumps(sanitized, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    compressed = gzip.compress(raw, compresslevel=5)
+    return {
+        "encoding": "gzip+b64",
+        "v": STRUCTURE_CACHE_VERSION,
+        "raw_bytes": len(raw),
+        "data": base64.b64encode(compressed).decode("ascii"),
+    }
+
+
+def _decode_structure(envelope: Mapping[str, Any]) -> dict[str, Any] | None:
+    if envelope.get("encoding") != "gzip+b64" or envelope.get("v") != STRUCTURE_CACHE_VERSION:
+        return None
+    b64 = envelope.get("data")
+    if not isinstance(b64, str) or not b64:
+        return None
+    try:
+        raw = gzip.decompress(base64.b64decode(b64.encode("ascii")))
+        decoded = json.loads(raw.decode("utf-8"))
+    except (ValueError, OSError):
+        return None
+    return decoded if isinstance(decoded, dict) else None
+
+
+def store_structure(
+    *,
+    repo: str,
+    commit_sha: str,
+    fingerprint: str,
+    payload: Mapping[str, Any],
+    discovery_version: str = STRUCTURE_CACHE_VERSION,
+    resolver: str = RESOLVER_VERSION,
+) -> int:
+    """Persist full deterministic Wiki structure (raw source stripped, gzip-compressed).
+
+    Returns stored UTF-8 envelope byte size (0 if safely skipped when exceeding item cap).
+    """
+    retention_s, _max_item, max_repo, max_total = _limits()
+    max_struct = _env_int(
+        "IMPORTTRAIL_WIKI_V2_MAX_STRUCTURE_BYTES",
+        _DEFAULT_MAX_STRUCTURE_BYTES,
+        minimum=1024,
+        maximum=20_000_000,
+    )
+    envelope = _encode_structure(payload)
+    encoded_bytes = len(json.dumps(envelope, ensure_ascii=False).encode("utf-8"))
+    if encoded_bytes > max_struct:
+        return 0
+    eff_repo_cap = max(max_repo, max_struct * 2)
+    eff_total_cap = max(max_total, eff_repo_cap)
+    if _pg.is_postgres_configured():
+        try:
+            _pg.store_wiki_v2_manifest(
+                repo=repo,
+                commit_sha=commit_sha,
+                discovery_version=discovery_version,
+                resolver=resolver,
+                fingerprint=fingerprint,
+                body=envelope,
+                max_item_bytes=max_struct,
+                max_repo_bytes=eff_repo_cap,
+                max_total_bytes=eff_total_cap,
+                retention_seconds=retention_s,
+            )
+            return encoded_bytes
+        except ValueError:
+            return 0
+        except _pg.PostgresUnavailableError as error:
+            raise WikiV2CacheError("Persistent storage is temporarily unavailable.", 503) from error
+    raw_json = json.dumps(envelope, ensure_ascii=False)
+    size = len(raw_json.encode("utf-8"))
+    now = time.time()
+    with _sqlite_db() as db:
+        db.execute("BEGIN IMMEDIATE")
+        try:
+            db.execute(
+                "INSERT OR REPLACE INTO wiki_v2_manifests VALUES (?,?,?,?,?,?,?,?,?)",
+                (repo, commit_sha, discovery_version, resolver, fingerprint, raw_json, size, now, now),
+            )
+            _enforce_sqlite_limits(db, repo=repo, cutoff=now - retention_s, max_repo_bytes=eff_repo_cap, max_total_bytes=eff_total_cap)
+            db.execute("COMMIT")
+        except BaseException:
+            db.execute("ROLLBACK")
+            raise
+    return size
+
+
+def get_structure(
+    *,
+    repo: str,
+    commit_sha: str,
+    fingerprint: str,
+    discovery_version: str = STRUCTURE_CACHE_VERSION,
+    resolver: str = RESOLVER_VERSION,
+) -> tuple[dict[str, Any], str] | None:
+    """Fetch cached deterministic structure matching ``(repo, fingerprint, resolver)``."""
+    if _pg.is_postgres_configured():
+        try:
+            found = _pg.get_wiki_v2_manifest(
+                repo=repo,
+                commit_sha=commit_sha,
+                discovery_version=discovery_version,
+                fingerprint=fingerprint,
+                resolver=resolver,
+            )
+        except _pg.PostgresUnavailableError as error:
+            raise WikiV2CacheError("Persistent storage is temporarily unavailable.", 503) from error
+        if found is None:
+            return None
+        envelope, matched_commit = found
+        decoded = _decode_structure(envelope)
+        if decoded is None:
+            return None
+        return decoded, matched_commit
+    with _sqlite_db() as db:
+        row = db.execute(
+            "SELECT body, commit_sha FROM wiki_v2_manifests "
+            "WHERE repo=? AND discovery_version=? AND fingerprint=? AND resolver=? "
+            "ORDER BY commit_sha=? DESC, created_at DESC LIMIT 1",
+            (repo, discovery_version, fingerprint, resolver, commit_sha),
+        ).fetchone()
+        if row is None:
+            return None
+        db.execute(
+            "UPDATE wiki_v2_manifests SET last_accessed_at=? WHERE repo=? AND commit_sha=? AND discovery_version=?",
+            (time.time(), repo, row[1], discovery_version),
+        )
+    try:
+        envelope = json.loads(row[0])
+    except ValueError:
+        return None
+    if not isinstance(envelope, Mapping):
+        return None
+    decoded = _decode_structure(envelope)
+    if decoded is None:
+        return None
+    return decoded, str(row[1])
+
+
+def has_any_sections(*, repo: str, model: str) -> bool:
+    """Return True if ANY cached AI section exists for ``(repo, model)`` (1 indexed lookup)."""
+    if _pg.is_postgres_configured():
+        try:
+            return _pg.has_wiki_v2_sections(repo=repo, model=model)
+        except _pg.PostgresUnavailableError as error:
+            raise WikiV2CacheError("Persistent storage is temporarily unavailable.", 503) from error
+    with _sqlite_db() as db:
+        row = db.execute(
+            "SELECT 1 FROM wiki_v2_sections WHERE repo=? AND model=? LIMIT 1",
+            (repo, model),
+        ).fetchone()
+    return row is not None
+
+
+def list_sections_for_commit(
+    *,
+    repo: str,
+    commit_sha: str,
+    model: str,
+) -> dict[str, tuple[dict[str, Any], str, str]]:
+    """Batch-fetch ALL cached AI sections for ``(repo, commit_sha, model)`` in ONE query."""
+    if _pg.is_postgres_configured():
+        try:
+            return _pg.list_wiki_v2_sections_for_commit(repo=repo, commit_sha=commit_sha, model=model)
+        except _pg.PostgresUnavailableError as error:
+            raise WikiV2CacheError("Persistent storage is temporarily unavailable.", 503) from error
+    with _sqlite_db() as db:
+        rows = db.execute(
+            "SELECT section_id, body, cache_key, resolver FROM wiki_v2_sections "
+            "WHERE repo=? AND commit_sha=? AND model=?",
+            (repo, commit_sha, model),
+        ).fetchall()
+    out: dict[str, tuple[dict[str, Any], str, str]] = {}
+    for sid, body_json, ck, res in rows:
+        try:
+            parsed = json.loads(body_json)
+        except ValueError:
+            continue
+        if isinstance(parsed, dict):
+            out[str(sid)] = (parsed, str(ck), str(res))
+    return out
+
+
+def list_diagrams_for_commit(
+    *,
+    repo: str,
+    commit_sha: str,
+    model: str,
+) -> dict[str, list[tuple[str, str, dict[str, Any], str]]]:
+    """Batch-fetch ALL cached AI diagrams for ``(repo, commit_sha, model)`` in ONE query."""
+    if _pg.is_postgres_configured():
+        try:
+            return _pg.list_wiki_v2_diagrams_for_commit(repo=repo, commit_sha=commit_sha, model=model)
+        except _pg.PostgresUnavailableError as error:
+            raise WikiV2CacheError("Persistent storage is temporarily unavailable.", 503) from error
+    with _sqlite_db() as db:
+        rows = db.execute(
+            "SELECT section_id, diagram_type, cache_key, spec_json, resolver FROM wiki_v2_diagrams "
+            "WHERE repo=? AND commit_sha=? AND model=?",
+            (repo, commit_sha, model),
+        ).fetchall()
+    out: dict[str, list[tuple[str, str, dict[str, Any], str]]] = {}
+    for sid, dtype, ck, spec_json, res in rows:
+        try:
+            parsed = json.loads(spec_json)
+        except ValueError:
+            continue
+        if isinstance(parsed, dict):
+            out.setdefault(str(sid), []).append((str(dtype), str(ck), parsed, str(res)))
+    return out
 
 
 def purge_repo(repo: str) -> dict[str, int]:

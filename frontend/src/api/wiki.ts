@@ -139,6 +139,16 @@ export interface DetailedWikiPage {
   related_ids: string[];
   sections: DetailedWikiSection[];
 }
+export interface DetailedWikiCacheInfo {
+  status: 'hit' | 'miss' | 'refreshed';
+  source: 'postgres' | 'sqlite';
+  hit_commit: string;
+  stored_bytes?: number;
+  ai_sections_loaded: number;
+  ai_diagrams_loaded: number;
+  build_ms: number;
+  coalesced?: boolean;
+}
 export interface DetailedWiki {
   mode: 'detailed';
   commit: string;
@@ -147,6 +157,7 @@ export interface DetailedWiki {
   excluded_counts: Record<string, number>;
   missing_core_files: string[];
   progress: { cached_sections: number; total_ai_sections: number };
+  cache?: DetailedWikiCacheInfo;
   pages: DetailedWikiPage[];
 }
 export interface DetailedWikiPreviewItem {
@@ -235,7 +246,8 @@ export const generateWikiPage = (path: string, pageId: string, consentDigest: st
     path, page_id: pageId, consent_digest: consentDigest, consent_remote_source: true, consent_share: share,
   });
 
-export const readDetailedWiki = (path: string) => request<DetailedWiki>('/api/wiki/v2', { path });
+export const readDetailedWiki = (path: string, refresh = false) =>
+  request<DetailedWiki>('/api/wiki/v2', refresh ? { path, refresh: true } : { path });
 export const previewDetailedWiki = (
   path: string,
   featureIds?: string[] | null,

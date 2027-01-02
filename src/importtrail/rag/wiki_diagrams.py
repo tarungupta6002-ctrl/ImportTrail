@@ -1941,12 +1941,20 @@ def build_feature_diagrams(
     node: FeatureNode,
     index: SQLiteIndex,
     section_plans: Iterable[SectionPlan],
+    *,
+    chunks: list[Any] | None = None,
+    sym_edges: tuple[set[tuple[str, str, str]], set[tuple[str, str, str, str]]] | None = None,
 ) -> list[dict[str, Any]]:
     """Automatically generate & validate ALL non-trivial, evidence-backed diagrams for one feature."""
     root = Path(report.repository_root)
-    with index.snapshot():
-        chunks = [c for c in index.list_chunks() if c.path in set(node.files)]
-    intra_syms, cross_syms = extract_symbol_edges(index)
+    if chunks is None:
+        with index.snapshot():
+            feat_files = set(node.files)
+            feat_chunks = [c for c in index.list_chunks() if c.path in feat_files]
+    else:
+        feat_files = set(node.files)
+        feat_chunks = [c for c in chunks if c.path in feat_files]
+    intra_syms, cross_syms = sym_edges if sym_edges is not None else extract_symbol_edges(index)
     sec_by_kind = {s.kind: s.section_id for s in section_plans}
 
     diagrams: list[dict[str, Any]] = []
@@ -1976,11 +1984,11 @@ def build_feature_diagrams(
         _keep(build_er_diagram(report, node, root, section_id=sec_by_kind["database"], feature_only=True))
     if "workflows" in sec_by_kind:
         _keep(build_sequence_diagram(report, node, root, section_id=sec_by_kind["workflows"]))
-    _keep(build_flowchart_diagram(node, chunks, section_id=sec_by_kind.get("workflows") or sec_by_kind.get("responsibilities", "")))
+    _keep(build_flowchart_diagram(node, feat_chunks, section_id=sec_by_kind.get("workflows") or sec_by_kind.get("responsibilities", "")))
     if "business_rules" in sec_by_kind or "error_handling" in sec_by_kind:
-        _keep(build_decision_diagram(node, chunks, section_id=sec_by_kind.get("business_rules") or sec_by_kind["error_handling"]))
+        _keep(build_decision_diagram(node, feat_chunks, section_id=sec_by_kind.get("business_rules") or sec_by_kind["error_handling"]))
     if "data_flow" in sec_by_kind:
-        _keep(build_dataflow_diagram(node, chunks, section_id=sec_by_kind["data_flow"], verified_edges=report.cross_layer_edges))
+        _keep(build_dataflow_diagram(node, feat_chunks, section_id=sec_by_kind["data_flow"], verified_edges=report.cross_layer_edges))
     _keep(build_state_diagram(node, root, section_id=sec_by_kind.get("data_flow") or sec_by_kind.get("workflows", "")))
 
     return diagrams

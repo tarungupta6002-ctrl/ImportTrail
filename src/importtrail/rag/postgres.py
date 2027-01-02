@@ -65,19 +65,29 @@ def _safe_error_message(prefix: str, exc: BaseException) -> str:
     return f"{prefix} ({type(exc).__name__})."
 
 
-def strip_citation_code(body: dict[str, Any]) -> dict[str, Any]:
-    """Return a copy of a Wiki page body with raw citation ``code`` removed."""
-    cleaned = dict(body)
-    citations = cleaned.get("citations")
-    if isinstance(citations, list):
-        safe_citations: list[Any] = []
-        for item in citations:
-            if isinstance(item, dict):
-                safe_citations.append({k: v for k, v in item.items() if k != "code"})
+def _strip_nested_citation_code(value: Any) -> Any:
+    """Recursively remove raw ``code`` fields from any ``citations`` list."""
+    if isinstance(value, dict):
+        out: dict[str, Any] = {}
+        for k, v in value.items():
+            if k == "citations" and isinstance(v, list):
+                out[k] = [
+                    {ck: cv for ck, cv in item.items() if ck != "code"}
+                    if isinstance(item, dict)
+                    else _strip_nested_citation_code(item)
+                    for item in v
+                ]
             else:
-                safe_citations.append(item)
-        cleaned["citations"] = safe_citations
-    return cleaned
+                out[k] = _strip_nested_citation_code(v)
+        return out
+    if isinstance(value, list):
+        return [_strip_nested_citation_code(item) for item in value]
+    return value
+
+
+def strip_citation_code(body: dict[str, Any]) -> dict[str, Any]:
+    """Return a copy of a Wiki payload with raw citation ``code`` removed recursively."""
+    return _strip_nested_citation_code(body)
 
 
 def _pool_env_int(name: str, default: int, *, minimum: int = 1, maximum: int = 16) -> int:
@@ -967,6 +977,82 @@ def get_wiki_v2_section_diagrams(
     except Exception as exc:
         raise PostgresUnavailableError(
             _safe_error_message("Persistent PostgreSQL Wiki v2 section diagram read failed", exc)
+        ) from None
+
+
+def has_wiki_v2_sections(*, repo: str, model: str) -> bool:
+    """Return True if ANY cached AI section exists for ``(repo, model)`` (1 indexed lookup)."""
+    try:
+        with connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "SELECT 1 FROM wiki_v2_sections WHERE repo = %s AND model = %s LIMIT 1",
+                    (repo, model),
+                )
+                return cur.fetchone() is not None
+    except PostgresUnavailableError:
+        raise
+    except Exception as exc:
+        raise PostgresUnavailableError(
+            _safe_error_message("Persistent PostgreSQL Wiki v2 section existence check failed", exc)
+        ) from None
+
+
+def list_wiki_v2_sections_for_commit(
+    *,
+    repo: str,
+    commit_sha: str,
+    model: str,
+) -> dict[str, tuple[dict[str, Any], str, str]]:
+    """Batch-fetch ALL cached AI sections for ``(repo, commit_sha, model)`` in ONE query."""
+    try:
+        with connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """SELECT section_id, body, cache_key, resolver
+                       FROM wiki_v2_sections
+                       WHERE repo = %s AND commit_sha = %s AND model = %s""",
+                    (repo, commit_sha, model),
+                )
+                return {
+                    str(sid): (json.loads(body), str(ck), str(res))
+                    for sid, body, ck, res in cur.fetchall()
+                }
+    except PostgresUnavailableError:
+        raise
+    except Exception as exc:
+        raise PostgresUnavailableError(
+            _safe_error_message("Persistent PostgreSQL Wiki v2 batch section read failed", exc)
+        ) from None
+
+
+def list_wiki_v2_diagrams_for_commit(
+    *,
+    repo: str,
+    commit_sha: str,
+    model: str,
+) -> dict[str, list[tuple[str, str, dict[str, Any], str]]]:
+    """Batch-fetch ALL cached AI diagrams for ``(repo, commit_sha, model)`` in ONE query."""
+    out: dict[str, list[tuple[str, str, dict[str, Any], str]]] = {}
+    try:
+        with connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """SELECT section_id, diagram_type, cache_key, spec_json, resolver
+                       FROM wiki_v2_diagrams
+                       WHERE repo = %s AND commit_sha = %s AND model = %s""",
+                    (repo, commit_sha, model),
+                )
+                for sid, dtype, ck, spec_json, res in cur.fetchall():
+                    out.setdefault(str(sid), []).append(
+                        (str(dtype), str(ck), json.loads(spec_json), str(res))
+                    )
+        return out
+    except PostgresUnavailableError:
+        raise
+    except Exception as exc:
+        raise PostgresUnavailableError(
+            _safe_error_message("Persistent PostgreSQL Wiki v2 batch diagram read failed", exc)
         ) from None
 
 

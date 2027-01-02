@@ -21,6 +21,7 @@ import { WikiToc } from './WikiToc';
 
 interface Props {
   root: string;
+  displayName?: string;
   model: string | null;
   reason: string | null;
   onRunLexicalIndex: (root: string) => Promise<unknown>;
@@ -35,14 +36,16 @@ function prefersReducedMotion(): boolean {
     && Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches);
 }
 
-function repoShortName(root: string): string {
+function repoShortName(root: string, displayName?: string): string {
+  if (displayName && displayName.trim()) return displayName.trim();
   const clean = root.replace(/\\/g, '/').replace(/\/+$/, '');
   const parts = clean.split('/').filter(Boolean);
   if (parts.length >= 2 && root.startsWith('http')) return `${parts[parts.length - 2]}/${parts[parts.length - 1]}`;
+  if (/^gh:[a-f0-9]{12,}$/i.test(clean)) return 'Public Repository';
   return parts[parts.length - 1] || 'Repository Wiki';
 }
 
-export function DetailedWikiView({ root, model, reason, onRunLexicalIndex, onSelectFile }: Props) {
+export function DetailedWikiView({ root, displayName, model, reason, onRunLexicalIndex, onSelectFile }: Props) {
   const [wiki, setWiki] = useState<DetailedWiki | null>(null);
   const [pageId, setPageId] = useState('overview');
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
@@ -378,12 +381,12 @@ export function DetailedWikiView({ root, model, reason, onRunLexicalIndex, onSel
     setSource({ citation: chosen, excerpts: matching.length ? matching : [chosen] });
   }, [activePage, onSelectFile]);
 
-  const loadDetailed = async () => {
-    setBusy('Building detailed hierarchy and diagrams…');
+  const loadDetailed = async (forceRefresh = false) => {
+    setBusy(forceRefresh ? 'Rebuilding fresh Wiki structure…' : 'Loading Detailed Wiki (checking cache)…');
     setError('');
     try {
       await onRunLexicalIndex(root);
-      const data = await readDetailedWiki(root);
+      const data = await readDetailedWiki(root, forceRefresh);
       if (!liveRef.current) return;
       setWiki(data);
       setExpanded((prev) => (prev.size > 0 ? prev : new Set(data.pages.filter((p) => p.level <= 2).map((p) => p.page_id))));
@@ -525,7 +528,15 @@ export function DetailedWikiView({ root, model, reason, onRunLexicalIndex, onSel
     return { total: aiSecs.length, done };
   }, [activePage]);
 
-  const titleLabel = useMemo(() => repoShortName(root), [root]);
+  const titleLabel = useMemo(() => repoShortName(root, displayName), [root, displayName]);
+  const cacheBadge = useMemo(() => {
+    const c = wiki?.cache;
+    if (!c) return '';
+    const dur = c.build_ms >= 1000 ? `${(c.build_ms / 1000).toFixed(1)}s` : `${Math.round(c.build_ms)}ms`;
+    if (c.status === 'hit') return `Cached · ${dur}`;
+    if (c.status === 'refreshed') return `Refreshed · ${dur}`;
+    return `Fresh · ${dur}`;
+  }, [wiki?.cache]);
 
   const workspace = (
     <div
@@ -589,6 +600,15 @@ export function DetailedWikiView({ root, model, reason, onRunLexicalIndex, onSel
                       <div><dt>AI sections</dt><dd>{wiki.progress.cached_sections}/{wiki.progress.total_ai_sections} cached</dd></div>
                       <div><dt>Archetypes</dt><dd>{wiki.archetypes.labels.join(', ') || 'general'}</dd></div>
                       <div><dt>Snapshot</dt><dd><code>{wiki.commit.slice(0, 10)}</code></dd></div>
+                      {wiki.cache && (
+                        <div>
+                          <dt>Cache</dt>
+                          <dd>
+                            {wiki.cache.status === 'hit' ? 'Hit' : wiki.cache.status === 'refreshed' ? 'Refreshed' : 'Built fresh'}
+                            {' '}({wiki.cache.source}, {wiki.cache.build_ms >= 1000 ? `${(wiki.cache.build_ms / 1000).toFixed(1)}s` : `${Math.round(wiki.cache.build_ms)}ms`})
+                          </dd>
+                        </div>
+                      )}
                     </dl>
                   </div>
                 )}
@@ -596,15 +616,16 @@ export function DetailedWikiView({ root, model, reason, onRunLexicalIndex, onSel
             )}
           </div>
           {wiki && (
-            <span className="dw6-compact-stat">
+            <span className="dw6-compact-stat" title={cacheBadge || undefined}>
               {wiki.pages.length} pages · {wiki.progress.cached_sections}/{wiki.progress.total_ai_sections} AI
+              {cacheBadge ? ` · ${cacheBadge}` : ''}
             </span>
           )}
         </div>
 
         <div className="dw6-toolbar-right">
           {!wiki ? (
-            <button type="button" className="button button-primary dw6-tb-btn" disabled={Boolean(busy)} onClick={loadDetailed}>
+            <button type="button" className="button button-primary dw6-tb-btn" disabled={Boolean(busy)} onClick={() => void loadDetailed(false)}>
               Load Detailed Wiki
             </button>
           ) : (
@@ -623,8 +644,8 @@ export function DetailedWikiView({ root, model, reason, onRunLexicalIndex, onSel
                 type="button"
                 className="button button-ghost dw6-tb-btn dw6-hide-xs"
                 disabled={Boolean(busy)}
-                onClick={loadDetailed}
-                title="Refresh deterministic structure and diagrams"
+                onClick={() => void loadDetailed(true)}
+                title="Force rebuild deterministic structure and diagrams (keeps valid AI explanations)"
               >
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
                   <path d="M21 12a9 9 0 1 1-2.64-6.36" />
@@ -817,7 +838,7 @@ export function DetailedWikiView({ root, model, reason, onRunLexicalIndex, onSel
         <div className="dw6-empty-start">
           <strong>Detailed repository documentation</strong>
           <p>Build a hierarchical feature map, execution workflows, API references, and source-grounded diagrams with zero AI calls.</p>
-          <button type="button" className="button button-primary" onClick={loadDetailed}>
+          <button type="button" className="button button-primary" onClick={() => void loadDetailed(false)}>
             Load Detailed Wiki
           </button>
         </div>
