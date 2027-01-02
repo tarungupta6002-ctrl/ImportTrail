@@ -300,25 +300,24 @@ def _repo_name_tokens(root: Path) -> set[str]:
     return names
 
 
-def _insufficient_specificity(
-    query: str,
-    root: Path,
-    concept_groups: list[frozenset[str]],
-    concept_labels: list[str],
-    doc_freq: Counter[int],
-    all_chunks_lower_cache: str | None = None,
-    *,
-    has_exact_name: bool = False,
-) -> bool:
-    """Reject queries whose distinctive proper nouns / rare terms have zero repo support.
+@lru_cache(maxsize=32_768)
+def _unstemmed_token_forms(raw: str) -> frozenset[str]:
+    """Return lowercase exact and camelCase/snake_case split parts without stemming."""
+    low = raw.lower()
+    forms = {low}
+    if not raw.islower() or "_" in raw:
+        for part in _split_identifier(raw):
+            forms.add(part)
+    return frozenset(forms)
 
-    Uses purely generic structural signals (mid-sentence capitalization + zero corpus
-    frequency + generic-word ratio) — zero hardcoded technology or framework names.
-    """
-    if not _ENABLE_SUFFICIENCY_GUARD or not concept_groups:
-        return False
+
+def _unstemmed_text_tokens(text: str) -> set[str]:
+    return set().union(*map(_unstemmed_token_forms, set(_QUERY_TERMS.findall(text))))
+
+
+def _extract_proper_labels(query: str, root: Path, concept_labels: list[str], doc_freq: Counter[int]) -> tuple[set[str], int]:
+    """Extract mid-sentence capitalized proper nouns (excluding start words & repo name)."""
     repo_toks = _repo_name_tokens(root)
-    # Identify mid-sentence capitalized proper nouns (excluding start words & repo name).
     proper_labels: set[str] = set()
     dotted_missing = 0
     stripped = query.strip()
@@ -339,10 +338,39 @@ def _insufficient_specificity(
         if low in repo_toks:
             continue
         proper_labels.add(low)
+    return proper_labels, dotted_missing
+
+
+def _insufficient_specificity(
+    query: str,
+    root: Path,
+    concept_groups: list[frozenset[str]],
+    concept_labels: list[str],
+    doc_freq: Counter[int],
+    all_chunks_lower_cache: str | None = None,
+    *,
+    has_exact_name: bool = False,
+    exact_proper_present: set[str] | None = None,
+) -> bool:
+    """Reject queries whose distinctive proper nouns / rare terms have zero repo support.
+
+    Uses purely generic structural signals (mid-sentence capitalization + zero corpus
+    frequency + generic-word ratio) — zero hardcoded technology or framework names.
+    """
+    if not _ENABLE_SUFFICIENCY_GUARD or not concept_groups:
+        return False
+    repo_toks = _repo_name_tokens(root)
+    # Identify mid-sentence capitalized proper nouns (excluding start words & repo name).
+    proper_labels, dotted_missing = _extract_proper_labels(query, root, concept_labels, doc_freq)
+
+    def _proper_absent(idx: int, lbl: str) -> bool:
+        if exact_proper_present is not None:
+            return lbl not in exact_proper_present
+        return doc_freq[idx] == 0
 
     missing_proper = [
         lbl for idx, lbl in enumerate(concept_labels)
-        if lbl in proper_labels and doc_freq[idx] == 0
+        if lbl in proper_labels and _proper_absent(idx, lbl)
     ]
     matched_non_generic = [
         lbl for idx, lbl in enumerate(concept_labels)
@@ -979,7 +1007,8 @@ def retrieve(index: SQLiteIndex, query: str, *, mode: RetrievalMode = "hybrid",
                         coverage_by_id[cid] = (
                             len(informative.intersection(matched_idxs)), idf_coverage, named_idf / total_idf)
                     ranked.sort(key=lambda item: (-item[1], item[0]))
-                    # Check missing corpus-wide occurrences for proper-noun / specificity guard
+                    # Check missing corpus-wide occurrences using whole-token matching
+                    # (never raw substring containment!) for proper-noun / specificity guard
                     # and contextual multilingual/discourse filtering (never drops real identifiers!).
                     corpus_doc_freq: Counter[int] = Counter(doc_freq)
                     if require_coverage and (
@@ -990,19 +1019,39 @@ def retrieve(index: SQLiteIndex, query: str, *, mode: RetrievalMode = "hybrid",
                             for cid, ch in chunks.items():
                                 if cid in candidate_ids:
                                     continue
-                                hay = f"{ch.path} {ch.name or ''} {ch.text[:2500]}".lower()
+                                hay_toks = _text_token_set(f"{ch.path} {ch.name or ''} {ch.text[:2500]}")
                                 for idx in list(missing_idxs):
-                                    if any(tok in hay for tok in concept_groups[idx]):
+                                    if concept_groups[idx] & hay_toks:
                                         corpus_doc_freq[idx] += 1
                                         missing_idxs.remove(idx)
                                 if not missing_idxs:
                                     break
+                    # For mid-sentence capitalized proper nouns / technology names, verify
+                    # unstemmed whole-token presence (preserving camelCase, snake_case, dotted
+                    # identifiers, and hyphenated package names) so e.g. "Redis"->"redi" never
+                    # falsely matches "redirect" or "renderedEditor".
+                    exact_proper_present: set[str] | None = None
+                    if require_coverage and ranked and _ENABLE_SUFFICIENCY_GUARD:
+                        proper_lbls, _ = _extract_proper_labels(query, root, concept_labels, corpus_doc_freq)
+                        if proper_lbls:
+                            remaining_proper = set(proper_lbls)
+                            found_proper: set[str] = set()
+                            for ch in chunks.values():
+                                raw_toks = _unstemmed_text_tokens(f"{ch.path} {ch.name or ''} {ch.text[:2500]}")
+                                hit = remaining_proper & raw_toks
+                                if hit:
+                                    found_proper |= hit
+                                    remaining_proper -= hit
+                                    if not remaining_proper:
+                                        break
+                            exact_proper_present = found_proper
                     # Never let a valid symbol name bypass absent proper-noun / technology
                     # checks (e.g. "How does addCartItem publish Kafka events to Stripe?").
                     if (require_coverage and ranked
                             and _insufficient_specificity(
                                 query, root, concept_groups, concept_labels, corpus_doc_freq,
                                 has_exact_name=has_exact_name,
+                                exact_proper_present=exact_proper_present,
                             )):
                         ranked = []
                     # Contextual denominator adjustment: drop Romanized Hinglish grammar words
